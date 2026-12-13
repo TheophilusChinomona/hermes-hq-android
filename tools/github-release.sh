@@ -31,12 +31,13 @@ ASSET="$(mktemp -d)/HQ-$VERSION.apk"
 cp "$APK" "$ASSET"
 SHA="$(shasum -a 256 "$ASSET" | awk '{print $1}')"
 # update.json for the in-app updater (Settings › About › Updates). The app reads
-# https://github.com/<repo>/releases/latest/download/update.json, and the apk name resolves next to it.
+# https://github.com/<repo>/releases/latest/download/update.json. The apk address is pinned to this tag, so an
+# offer made just before the next release still downloads after "latest" moves on.
 FEED="$(dirname "$ASSET")/update.json"
 AAPT2="$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/aapt2 | sort -V | tail -1)"
 CODE="$("$AAPT2" dump badging "$APK" 2>/dev/null | head -1 | sed -E "s/.*versionCode='([0-9]+)'.*/\1/" || true)"
 [[ "$CODE" =~ ^[0-9]+$ ]] || { echo "Couldn't read the APK's versionCode" >&2; exit 1; }
-python3 - "$FEED" "$CODE" "$VERSION" "HQ-$VERSION.apk" "$SHA" "$(stat -f %z "$ASSET")" "$NOTES" <<'PY'
+python3 - "$FEED" "$CODE" "$VERSION" "https://github.com/$REPO/releases/download/$TAG/HQ-$VERSION.apk" "$SHA" "$(stat -f %z "$ASSET")" "$NOTES" <<'PY'
 import json, sys
 out, code, name, apk, sha, size, notes = sys.argv[1:]
 body = open(notes).read().split("\n---\n")[0].strip()
