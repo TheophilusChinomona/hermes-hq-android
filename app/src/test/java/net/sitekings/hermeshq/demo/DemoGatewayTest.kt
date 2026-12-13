@@ -8,6 +8,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.sitekings.hermeshq.AppModel
@@ -48,8 +50,16 @@ import javax.crypto.KeyGenerator
 @Config(sdk = [35])
 class DemoGatewayTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /**
+     * A ChatSession is confined to one thread (the app runs it on Main.immediate): its state writes are read-modify-write
+     * copies. Driving it from the test thread while its own coroutines run on Default's pool lost the sent bubble when
+     * `open()`'s trailing `copy(loading = false)` raced `send()`'s append. Here it gets one thread, as in the app.
+     */
+    private val chatThread = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "demo-chat").apply { isDaemon = true } }
+        .asCoroutineDispatcher()
+    private val chatScope = CoroutineScope(SupervisorJob() + chatThread)
 
-    @After fun tearDown() { scope.cancel() }
+    @After fun tearDown() { scope.cancel(); chatScope.cancel(); chatThread.close() }
 
     private fun connected(): GatewayConnection {
         val http = GatewayHttp(DemoGateway.account(), onAccountChanged = {}, onRejected = {})
@@ -119,17 +129,17 @@ class DemoGatewayTest {
     @Test fun aSendGetsTheCannedReply() = runBlocking {
         val conn = connected()
         assertTrue(conn.awaitReady(10_000))
-        val chat = ChatSession("chat-nova", "nova", "Nova", conn, TranscriptCache(Files.createTempDirectory("demo-tc").toFile()), scope)
-        chat.open()
+        val chat = ChatSession("chat-nova", "nova", "Nova", conn, TranscriptCache(Files.createTempDirectory("demo-tc").toFile()), chatScope)
+        withContext(chatThread) { chat.open() }
         withTimeout(10_000) { chat.state.first { !it.loading } }
         assertTrue(chat.messages.any { it.role == Role.ASSISTANT && it.text.contains("newsletter") })
         val before = chat.messages.count { it.role == Role.ASSISTANT }
-        chat.send("Hello, Nova")
+        withContext(chatThread) { chat.send("Hello, Nova") }
         withTimeout(10_000) { chat.state.first { it.busy } }
         withTimeout(20_000) { chat.state.first { s -> !s.busy && s.messages.count { it.role == Role.ASSISTANT } > before } }
         assertEquals(DemoGateway.REPLY, chat.messages.last { it.role == Role.ASSISTANT }.text.trim())
         assertEquals("Hello, Nova", chat.messages.last { it.role == Role.USER }.text.trim())
-        chat.close(); conn.stop()
+        withContext(chatThread) { chat.close() }; conn.stop()
     }
 
     @Test fun statusAndMaintenanceLookFull() = runBlocking {
