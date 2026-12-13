@@ -69,8 +69,12 @@ internal class DemoState(val startedAt: Double) {
     val chats = LinkedHashMap<String, DemoChat>()
     val jobs = ArrayList<JsonObject>()
     val tasks = ArrayList<JsonObject>()
+    val goals = ArrayList<net.sitekings.hermeshq.more.Goal>()
     var tasksRev = 1
-    var taskSettings: JsonObject = buildJsonObject { put("enabled", true); put("ideas", false); put("sort", "smart") }
+    var taskSettings: JsonObject = buildJsonObject {
+        put("enabled", true); put("ideas", false); put("sort", "smart"); put("capture", "ask"); put("prep_per_day", 6)
+        put("quiet_start", "22:00"); put("quiet_end", "08:00"); put("ideas_bot", "default"); put("ideas_at", "07:30"); put("ideas_max", 3)
+    }
     var config: JsonObject = HermesJson.parseToJsonElement(CONFIG).let { it as JsonObject }
     var anchorRow = 0L
 
@@ -281,22 +285,48 @@ internal class DemoState(val startedAt: Double) {
         job("backup-verify", "Backup restore drill", "scout", "30 2 * * 0", "Sundays at 2:30", 7 * 86400, at(2, 30, DayOfWeek.SUNDAY), enabled = false)
 
         val today = ZonedDateTime.now().toLocalDate()
-        fun task(title: String, who: String, bot: String?, due: String?, notes: String = "", done: Boolean = false, priority: Int = 0) {
+        val nowAt = Instant.ofEpochSecond(startedAt.toLong())
+        fun ago(days: Long, hours: Long = 0) = nowAt.minusSeconds(days * 86400 + hours * 3600).toString()
+        fun task(
+            title: String, who: String, bot: String?, due: String?, notes: String = "", done: Boolean = false, priority: Int = 0,
+            goal: String? = null, milestone: String? = null, tags: List<String> = emptyList(), doneDaysAgo: Long = 0,
+            log: List<Triple<Long, String, String>> = emptyList(), watch: String? = null,
+        ) {
             tasks += buildJsonObject {
                 put("id", newId("task")); put("rev", 1); put("title", title); put("notes", notes); put("who", who)
                 bot?.let { put("bot", it) }
                 put("status", if (done) "done" else "open")
                 due?.let { put("due", it) }
                 put("priority", priority); put("position", tasks.size + 1.0)
-                put("created_at", Instant.ofEpochSecond((startedAt - 86400).toLong()).toString())
-                if (done) put("done_at", Instant.ofEpochSecond((startedAt - 3600).toLong()).toString())
+                put("created_at", ago(maxOf(doneDaysAgo + 1, 1)))
+                if (done) put("done_at", ago(doneDaysAgo, 1))
                 put("created_by", "demo")
+                goal?.let { put("goal", it) }
+                milestone?.let { put("milestone", it) }
+                if (tags.isNotEmpty()) put("tags", JsonArray(tags.map(::JsonPrimitive)))
+                watch?.let { put("watch", it) }
+                if (log.isNotEmpty()) put("log", JsonArray(log.map { (days, by, text) ->
+                    buildJsonObject { put("at", ago(days, 2)); put("by", by); put("text", text) }
+                }))
             }
         }
-        task("Pay invoice #1042", "bot", "ledger", today.plusDays(2).toString(), "Schedule the payment once the PO is approved.", priority = 2)
-        task("Book the team offsite venue", "together", "juniper", today.plusDays(7).toString())
+        task("Pay invoice #1042", "bot", "ledger", today.plusDays(2).toString(), "Schedule the payment once the PO is approved.", priority = 2,
+            tags = listOf("finance"), log = listOf(Triple(3L, "you", "Added this task"), Triple(1L, "ledger", "Found the invoice and drafted the payment")),
+            watch = "the PO approval email")
+        task("Book the team offsite venue", "together", "juniper", today.plusDays(7).toString(), tags = listOf("office"))
         task("Review the 2.4 release notes", "me", null, today.toString(), priority = 1)
-        task("Renew the domain", "me", null, null, done = true)
+        task("Renew the domain", "me", null, null, done = true, tags = listOf("office"))
+        // The beta goal's tasks: one done under the first milestone, two under the next, one with no milestone.
+        task("Write the beta FAQ", "me", null, null, done = true, goal = "goal-beta", milestone = "goal-beta-m1", doneDaysAgo = 6,
+            log = listOf(Triple(8L, "you", "Added this task"), Triple(6L, "you", "Marked it done")))
+        task("Send the second round of invites", "bot", "juniper", today.plusDays(3).toString(), goal = "goal-beta", milestone = "goal-beta-m2",
+            tags = listOf("beta", "email"), log = listOf(Triple(2L, "juniper", "Added this task"), Triple(1L, "juniper", "Drafted the invite email")))
+        task("Set up the crash report digest", "bot", "scout", null, goal = "goal-beta", milestone = "goal-beta-m2", tags = listOf("beta"))
+        task("Post the build notes", "me", null, today.plusDays(1).toString(), goal = "goal-beta", tags = listOf("beta"))
+        task("Archive last quarter’s receipts", "me", null, null, done = true, doneDaysAgo = 1, tags = listOf("finance"))
+        task("Order new office chairs", "me", null, null, done = true, doneDaysAgo = 40, tags = listOf("office"))
+        goals += net.sitekings.hermeshq.demo.DemoGoals.seed(nowAt, today)
+        goals += net.sitekings.hermeshq.demo.DemoGoals.someday(nowAt)
     }
 
     /** The first minute after now that [matches] (local time), as the gateway writes it; [back] earlier for the last run. */

@@ -126,6 +126,29 @@ class DemoGatewayTest {
         conn.stop()
     }
 
+    @Test fun goalsAndTasksAnswerEveryNewScreen() = runBlocking {
+        val http = GatewayHttp(DemoGateway.account(), onAccountChanged = {}, onRejected = {})
+        val api = TasksApi(http)
+        val list = api.list()
+        assertTrue(list.goalBots)
+        val goal = list.goals.orEmpty().first { it.id == "goal-beta" }
+        assertTrue(goal.measure != null && goal.milestones.size == 3 && goal.lead == "juniper" && goal.helpers == listOf("scout"))
+        val tasks = list.tasks.orEmpty()
+        assertTrue(tasks.any { it.goal == goal.id && it.milestone != null } && tasks.any { it.tags.isNotEmpty() } && tasks.any { it.log.isNotEmpty() })
+        assertTrue(tasks.count { it.isDone } >= 3)
+        assertTrue(list.goals.orEmpty().any { it.state == net.sitekings.hermeshq.more.GoalState.PAUSED })
+        // Pause, a stale rev's 409, a new goal and its delete.
+        val paused = api.patchGoal(goal.id, goal.rev, mapOf("status" to kotlinx.serialization.json.JsonPrimitive("paused")))
+        assertEquals("paused", paused.status)
+        try { api.patchGoal(goal.id, goal.rev, mapOf("title" to kotlinx.serialization.json.JsonPrimitive("x"))); fail("stale rev") }
+        catch (e: net.sitekings.hermeshq.more.GoalConflict) { assertEquals(paused.rev, e.current.rev) }
+        val made = api.createGoal(net.sitekings.hermeshq.more.GoalWire.newGoal("Run a 10K", "Fitness"))
+        assertEquals("Run a 10K", made.title)
+        api.deleteGoal(made.id)
+        assertFalse(api.list().goals.orEmpty().any { it.id == made.id })
+        assertTrue(api.settings().raw.containsKey("capture"))
+    }
+
     @Test fun aSendGetsTheCannedReply() = runBlocking {
         val conn = connected()
         assertTrue(conn.awaitReady(10_000))

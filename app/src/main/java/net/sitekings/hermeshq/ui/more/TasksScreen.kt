@@ -74,7 +74,6 @@ import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.AppModel
 import net.sitekings.hermeshq.more.TasksApi
 import net.sitekings.hermeshq.more.TasksStore
-import net.sitekings.hermeshq.more.TodoGoal
 import net.sitekings.hermeshq.more.TodoGroupKind
 import net.sitekings.hermeshq.more.TodoIdea
 import net.sitekings.hermeshq.more.TodoTask
@@ -104,6 +103,32 @@ internal sealed class TasksRoute {
     data class New(val section: String?, val due: String?) : TasksRoute()
     data object Suggested : TasksRoute()
     data object Goals : TasksRoute()
+    data class Goal(val id: String) : TasksRoute()
+    data object NewGoal : TasksRoute()
+    data class EditGoal(val id: String) : TasksRoute()
+    data class GoalTeam(val id: String) : TasksRoute()
+    data class GoalNumber(val id: String) : TasksRoute()
+}
+
+/** What the Tasks pages share: the store, the bots, the route stack and the way to a chat. */
+internal class TasksEnv(
+    val store: TasksStore,
+    val model: AppModel,
+    val zone: ZoneId,
+    val bots: List<Pair<String, String>>,
+    val botName: (String?) -> String,
+    val push: (TasksRoute) -> Unit,
+    val pop: () -> Unit,
+    val replaceTop: (TasksRoute) -> Unit,
+    /** Drops a deleted goal's page from under the top. */
+    val popGoal: (String) -> Unit,
+    val openChat: (String, String, String) -> Unit,
+) {
+    /** With the add-on's goal bots (lead, helpers, check-ins, the goal's chat). */
+    val goalBots: Boolean get() = store.state.value.goalBots
+    fun connection(): net.sitekings.hermeshq.net.GatewayConnection =
+        model.connection ?: throw net.sitekings.hermeshq.net.GatewayError("signed-out", "Not connected.")
+    fun notice(words: String) = store.notice(words)
 }
 
 /** The smart views' looks (upstream `TasksSmartTileModel.uiTint` / `TasksNavigationLayout.symbol`). */
@@ -163,6 +188,10 @@ fun TasksScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
     val roster by model.roster.collectAsState()
     val bots = roster.bots.filter { !it.meta.hidden }.let { b -> b.filter { it.isDefault } + b.filter { !it.isDefault } }
     val botName: (String?) -> String = { p -> model.ownerName(p ?: "default") }
+    val env = TasksEnv(store, model, zone, bots.map { it.profile to it.name }, botName, ::push, ::pop,
+        replaceTop = { r -> stack[stack.lastIndex] = r },
+        popGoal = { id -> stack.removeAll { it == TasksRoute.Goal(id) || it == TasksRoute.EditGoal(id) }; if (stack.isEmpty()) stack.add(TasksRoute.Overview) },
+        openChat = openChat)
 
     when (val top = stack.last()) {
         TasksRoute.Overview -> TasksOverview(store, zone, botName, ::push, ::pop)
@@ -172,7 +201,12 @@ fun TasksScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
         } ?: run { LaunchedEffect(top) { pop() } }
         is TasksRoute.New -> TaskEditor(store, null, bots.map { it.profile to it.name }, zone, ::pop, openChat, newSection = top.section, newDue = top.due)
         TasksRoute.Suggested -> SuggestedPage(store, botName, ::pop)
-        TasksRoute.Goals -> GoalsPage(store, ::pop)
+        TasksRoute.Goals -> GoalsPage(env)
+        is TasksRoute.Goal -> GoalPage(env, top.id)
+        TasksRoute.NewGoal -> NewGoalPage(env)
+        is TasksRoute.EditGoal -> EditGoalPage(env, top.id)
+        is TasksRoute.GoalTeam -> GoalTeamPage(env, top.id)
+        is TasksRoute.GoalNumber -> GoalNumberPage(env, top.id)
     }
     st.notice?.let { n ->
         net.sitekings.hermeshq.ui.kit.HQAlertDialog(onDismissRequest = store::clearNotice, confirmButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onClick = store::clearNotice) { Text("OK") } },
@@ -449,7 +483,7 @@ private fun TaskGroupCard(
 }
 
 @Composable
-private fun TaskRow(t: TodoTask, store: TasksStore, zone: ZoneId, botName: (String?) -> String, list: TodoUserSection?, listName: String?, onClick: () -> Unit) {
+internal fun TaskRow(t: TodoTask, store: TasksStore, zone: ZoneId, botName: (String?) -> String, list: TodoUserSection?, listName: String?, onClick: () -> Unit) {
     val scope = rememberCoroutineScope()
     val now = Instant.now()
     val tint = TasksLook.listTint(list)
@@ -528,57 +562,6 @@ private fun SuggestedPage(store: TasksStore, botName: (String?) -> String, back:
                 }
             }
         }
-    }
-}
-
-/** Goals: each goal with its milestones' progress; New Goal. */
-@Composable
-private fun GoalsPage(store: TasksStore, back: () -> Unit) {
-    val st by store.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    var naming by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        TasksBar("Goals", back) { if (st.goals != null) GlassCircleButton(Icons.Rounded.Add, "New Goal") { naming = true } }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = TabBarClearance)) {
-            val goals = st.goals
-            when {
-                goals == null -> item { PageState("Goals Need an Update", "Update the Hermes HQ add-on on your gateway to keep goals.", Icons.Filled.RadioButtonChecked) }
-                goals.isEmpty() -> item { PageState("No Goals", "A goal is something bigger you’re working toward. Your tasks can move it along.", Icons.Filled.RadioButtonChecked) }
-                else -> listOf("Active" to goals.filter { it.isActive }, "Other" to goals.filter { !it.isActive }).filter { it.second.isNotEmpty() }.forEach { (h, list) ->
-                    item(key = h) {
-                        MoreGroup(header = h) {
-                            list.sortedBy { it.position }.forEachIndexed { i, g -> if (i > 0) RowDivider(16); GoalRow(g, st.tasks.count { it.goal == g.id && !it.isDone }) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (naming) NameDialog("New Goal", "", "Add", { naming = false }) { title -> naming = false; scope.launch { store.addGoal(title, "") } }
-}
-
-@Composable
-private fun GoalRow(g: TodoGoal, open: Int) {
-    val dark = LocalHQDark.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(SysColors.named(g.color ?: "green", dark, SysColors.green(dark))))
-            Spacer(Modifier.width(10.dp))
-            Text(g.title, style = HQType.headline, color = HQColors.label, modifier = Modifier.weight(1f))
-            if (!g.isActive) Pill(g.statusWord)
-        }
-        if (g.why.isNotBlank()) Text(g.why, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(top = 2.dp))
-        val done = g.milestones.count { it.done }
-        val words = listOfNotNull(
-            if (g.milestones.isNotEmpty()) "$done of ${g.milestones.size} milestones" else null,
-            if (open > 0) "$open open ${if (open == 1) "task" else "tasks"}" else null,
-        ).joinToString(" · ")
-        if (g.milestones.isNotEmpty()) {
-            Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(HQColors.fill3)) {
-                Box(Modifier.fillMaxWidth(done.toFloat() / g.milestones.size).height(6.dp).clip(CircleShape).background(SysColors.green(dark)))
-            }
-        }
-        if (words.isNotEmpty()) Text(words, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
