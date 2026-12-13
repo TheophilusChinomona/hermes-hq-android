@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
 ### Changed
 - HQ now looks and feels like the iPhone app: iOS system colours (true black in dark, system blue, grey detail text),
   large titles that fold into a centred title as you scroll, glass back buttons with the title centred on pushed pages,
