@@ -16,14 +16,16 @@
 # Nothing secret is printed, written or passed on a command line. Do not add `set -x`.
 set -euo pipefail
 
-usage() { echo "usage: tools/publish-update.sh <destination-dir> [--feed-base <url>]" >&2; exit 2; }
+usage() { echo "usage: tools/publish-update.sh <destination-dir> [--feed-base <url>] [--sftp <target-file>]" >&2; exit 2; }
 
 [[ $# -ge 1 ]] || usage
 DEST="$1"; shift
 FEED_BASE=""
+SFTP_TARGET=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --feed-base) [[ $# -ge 2 ]] || usage; FEED_BASE="$2"; shift 2 ;;
+    --sftp) [[ $# -ge 2 ]] || usage; SFTP_TARGET="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -132,10 +134,25 @@ PY
 ls "$DEST" | grep -E '^hq-[0-9]+\.apk$' | sed -E 's/^hq-([0-9]+)\.apk$/\1/' | sort -rn | tail -n +4 \
   | while read -r old; do rm -f "$DEST/hq-$old.apk"; done || true
 
-# ---- Upload hook (not wired yet) -------------------------------------------------------------------------------------
-# Once the owner picks a host (gateway Mac folder, NAS, or a private R2 bucket), copy "$DEST" there at this point:
-# upload hq-<code>.apk first and update.json last, so a phone never reads a feed that names a missing APK.
-# This script makes no network calls until that step is added.
+# ---- Upload (optional) -----------------------------------------------------------------------------------------------
+# --sftp <target-file>: a private file (outside the repo, e.g. ~/private_keys/hq-updates-sftp.txt) with lines
+#   host=…  user=…  port=22  identity=/path/to/private/key  remote_dir=/path/to/web/root/hq
+# The APK goes up first and update.json last (as a temp name, then renamed), so a phone never reads a feed that
+# names a missing APK. Key-based login only; nothing secret is printed.
+if [[ -n "$SFTP_TARGET" ]]; then
+  [[ -f "$SFTP_TARGET" ]] || { echo "SFTP target file not found: $SFTP_TARGET" >&2; exit 1; }
+  sget() { sed -n "s/^$1=//p" "$SFTP_TARGET" | head -1; }
+  S_HOST="$(sget host)"; S_USER="$(sget user)"; S_PORT="$(sget port)"; S_ID="$(sget identity)"; S_DIR="$(sget remote_dir)"
+  [[ -n "$S_HOST" && -n "$S_USER" && -n "$S_ID" && -n "$S_DIR" ]] || { echo "SFTP target needs host, user, identity and remote_dir." >&2; exit 1; }
+  sftp -q -b - -P "${S_PORT:-22}" -i "$S_ID" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$S_USER@$S_HOST" <<SFTP
+-mkdir $S_DIR
+put $DEST/$APK_NAME $S_DIR/$APK_NAME
+put $DEST/update.json $S_DIR/update.json.tmp
+-rm $S_DIR/update.json
+rename $S_DIR/update.json.tmp $S_DIR/update.json
+SFTP
+  echo "Uploaded to $S_HOST:$S_DIR"
+fi
 # -----------------------------------------------------------------------------------------------------------------------
 
 echo "HQ $VERSION_NAME (versionCode $VERSION_CODE)"
