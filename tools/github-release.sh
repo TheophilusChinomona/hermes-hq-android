@@ -30,13 +30,26 @@ awk -v v="$VERSION" '
 ASSET="$(mktemp -d)/HQ-$VERSION.apk"
 cp "$APK" "$ASSET"
 SHA="$(shasum -a 256 "$ASSET" | awk '{print $1}')"
+# update.json for the in-app updater (Settings › About › Updates). The app reads
+# https://github.com/<repo>/releases/latest/download/update.json, and the apk name resolves next to it.
+FEED="$(dirname "$ASSET")/update.json"
+AAPT2="$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/aapt2 | sort -V | tail -1)"
+CODE="$("$AAPT2" dump badging "$APK" 2>/dev/null | head -1 | sed -E "s/.*versionCode='([0-9]+)'.*/\1/" || true)"
+[[ "$CODE" =~ ^[0-9]+$ ]] || { echo "Couldn't read the APK's versionCode" >&2; exit 1; }
+python3 - "$FEED" "$CODE" "$VERSION" "HQ-$VERSION.apk" "$SHA" "$(stat -f %z "$ASSET")" "$NOTES" <<'PY'
+import json, sys
+out, code, name, apk, sha, size, notes = sys.argv[1:]
+body = open(notes).read().split("\n---\n")[0].strip()
+json.dump({"versionCode": int(code), "versionName": name, "apk": apk, "sha256": sha, "size": int(size), "notes": body},
+          open(out, "w"), indent=2)
+PY
 echo "SHA-256 of HQ-$VERSION.apk: \`$SHA\`" >> "$NOTES"
 
 if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
   gh release edit "$TAG" -R "$REPO" --title "HQ $VERSION" --notes-file "$NOTES" --latest
-  gh release upload "$TAG" -R "$REPO" "$ASSET" --clobber
+  gh release upload "$TAG" -R "$REPO" "$ASSET" "$FEED" --clobber
 else
-  gh release create "$TAG" -R "$REPO" --title "HQ $VERSION" --notes-file "$NOTES" --verify-tag --latest "$ASSET"
+  gh release create "$TAG" -R "$REPO" --title "HQ $VERSION" --notes-file "$NOTES" --verify-tag --latest "$ASSET" "$FEED"
 fi
 rm -rf "$(dirname "$ASSET")"
 gh release view "$TAG" -R "$REPO" --json url -q .url
