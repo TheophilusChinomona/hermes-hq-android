@@ -365,6 +365,7 @@ internal class DemoState(val startedAt: Double) {
         pair("s-budget", "ledger", "Q3 budget review", "How are we doing against the Q3 budget?", "Spending is 4% under plan. Travel is the only line over, by $120.", 3 * 86400.0, cwd = FINANCE)
         pair("s-groceries", "sage", "Weekly groceries", "Add oat milk and lemons.", "Added oat milk and lemons to the list.", 3 * 86400.0 + 3600)
         pair("s-api", "default", "API rate limits", "How often does the API limit reset?", "The limit resets every 60 seconds. You can send 600 requests per window.", 4 * 86400.0, cwd = WEBSITE)
+        chat(DemoRich.CHAT, "scout", "Launch week summary", 8 * 60.0) { DemoRich.rows(this) }
         // At work in the Website project when the demo opens (Sessions' Working group, the project's "Working" line).
         chat(HERO_CHAT, "quill", "Homepage hero refresh", 60.0, cwd = WEBSITE) {
             listOf(row("user", "Write three new headlines for the homepage hero.", 70.0))

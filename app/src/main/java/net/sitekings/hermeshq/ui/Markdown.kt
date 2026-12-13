@@ -50,7 +50,21 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.appendInlineContent
+import net.sitekings.hermeshq.chat.attachments.MediaKinds
 import net.sitekings.hermeshq.chat.attachments.MediaRefs
+import net.sitekings.hermeshq.chat.attachments.MessageAttachment
+import net.sitekings.hermeshq.chat.render.LinkPreviewParsing
+import net.sitekings.hermeshq.chat.render.MathText
+import net.sitekings.hermeshq.chat.render.MermaidParser
+import net.sitekings.hermeshq.chat.render.TableData
+import net.sitekings.hermeshq.ui.render.InlineMathText
+import net.sitekings.hermeshq.ui.render.LinkChip
+import net.sitekings.hermeshq.ui.render.MathBlock
+import net.sitekings.hermeshq.ui.render.MermaidCard
+import net.sitekings.hermeshq.ui.render.PageCard
+import net.sitekings.hermeshq.ui.render.TableCard
+import net.sitekings.hermeshq.ui.render.VideoCard
 import net.sitekings.hermeshq.ui.attachments.ReplyMedia
 import net.sitekings.hermeshq.ui.attachments.rememberMediaLinkHandler
 
@@ -63,7 +77,12 @@ object Markdown {
         data class Code(val lang: String, val code: String) : Block()
         data class Quote(val text: String, val alert: String?) : Block()
         data class ListItem(val marker: String, val text: String, val depth: Int, val checked: Boolean?) : Block()
-        data class Table(val rows: List<List<String>>) : Block()
+        /** A table, its columns' declared sides (`:---:`, `---:`) and the caption that introduces it (upstream TableData). */
+        data class Table(
+            val rows: List<List<String>>,
+            val alignments: List<TableData.Alignment> = emptyList(),
+            val caption: String? = null,
+        ) : Block()
         data object Rule : Block()
     }
 
@@ -71,18 +90,37 @@ object Markdown {
     private val openThink = Regex("""(?s)^\s*<(think|thinking|reasoning|thought|analysis)>.*$""")
     private val previewMarker = Regex("""\[Preview:[^\]]*\]\(#preview[^)]*\)""")
     private val media = Regex("""MEDIA:\s*[`"']?(/[^\s`"']+|[A-Za-z]:\\[^\s`"']+)[`"']?""")
+    /** `::preview{file="…"}` alone on a line: an HTML page to show as a page card (upstream PageCardView). */
+    private val previewDirective = Regex("""(?m)^\s*::preview\{([^}\n]*)\}\s*$""")
+    private val previewAttribute = Regex("""(?:^|\s)(?:file|src|path)\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)'|(\S+))""")
+
+    /** The file a `::preview{…}` directive names, when it looks like a path at all. */
+    fun previewPath(attributes: String): String? {
+        val g = previewAttribute.find(attributes)?.groups ?: return null
+        val path = (g[1] ?: g[2] ?: g[3])?.value?.trim().orEmpty()
+        return path.takeIf { it.contains('/') || it.contains('\\') || Regex("""\.[^.]""").containsMatchIn(it) }
+    }
+
+    /** A page the chat shows as a page card rather than a file row. */
+    fun isPage(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("html", "htm")
 
     fun preprocess(src: String, streaming: Boolean): String {
         var s = thinkTags.replace(src, "")
         if (streaming || s.trimStart().startsWith("<")) s = openThink.replace(s, "")
         s = previewMarker.replace(s, "")
+        s = previewDirective.replace(s) { m ->
+            val path = previewPath(m.groupValues[1]) ?: return@replace m.value
+            val name = path.substringAfterLast('/').substringAfterLast('\\')
+            "\n[Page: $name](#media:${java.net.URLEncoder.encode(path, "UTF-8")})\n"
+        }
         s = media.replace(s) { m ->
             val path = m.groupValues[1].trimEnd('.', ',', ';', ':', '!', '?')
             val name = path.substringAfterLast('/').substringAfterLast('\\')
             val kind = when (name.substringAfterLast('.', "").lowercase()) {
                 "png", "jpg", "jpeg", "gif", "webp", "heic" -> "Image"
-                "mp4", "mov", "webm" -> "Video"
+                "mp4", "mov", "m4v", "webm" -> "Video"
                 "mp3", "m4a", "wav", "ogg", "opus" -> "Audio"
+                "html", "htm" -> "Page"
                 else -> "File"
             }
             "[$kind: $name](#media:${java.net.URLEncoder.encode(path, "UTF-8")})"
@@ -131,10 +169,22 @@ object Markdown {
                     flushPara()
                     val rows = ArrayList<List<String>>()
                     rows += cells(trimmed)
+                    val alignments = cells(lines[i + 1].trim()).map { c ->
+                        when {
+                            c.startsWith(":") && c.endsWith(":") -> TableData.Alignment.CENTER
+                            c.endsWith(":") -> TableData.Alignment.RIGHT
+                            else -> TableData.Alignment.NATURAL
+                        }
+                    }
+                    val caption = when (val before = out.lastOrNull()) {
+                        is Block.Heading -> TableData.caption(plain(before.text), lastLineIsHeading = true)
+                        is Block.Paragraph -> TableData.caption(plain(before.text))
+                        else -> null
+                    }
                     i += 2
                     while (i < lines.size && lines[i].trim().startsWith("|")) { rows += cells(lines[i].trim()); i++ }
                     i--
-                    out += Block.Table(rows)
+                    out += Block.Table(rows, alignments, caption)
                 }
                 Regex("^(\\s*)([-*+]|\\d+[.)])\\s+").containsMatchIn(line) -> {
                     flushPara()
@@ -156,7 +206,10 @@ object Markdown {
         return out
     }
 
-    private fun cells(row: String) = row.trim().removePrefix("|").removeSuffix("|").split('|').map { it.trim() }
+    private fun cells(row: String) = row.trim().removePrefix("|").removeSuffix("|").split(Regex("""(?<!\\)\|""")).map { it.trim().replace("\\|", "|") }
+
+    /** Words without their emphasis marks (a caption's title). */
+    fun plain(text: String) = text.replace(Regex("""\*\*|__|`|(?<![\w*])\*(?!\s)|(?<!\s)\*(?![\w*])"""), "")
 
     private val url = Regex("""https?://[^\s<>"'`*]+[^\s<>"'`*.,;:!?。，、；：！？（）「」『』【】《》〈〉)\]]""")
 
@@ -164,12 +217,29 @@ object Markdown {
      * Inline: **bold**, *italic*, ~~strike~~, `code`, [text](url), bare https links. With [mediaLinks], `#media:` and
      * file-path links (and `![alt](path)` images) are tappable links the chat's media handler opens.
      */
-    fun inline(text: String, linkColor: Color, codeBg: Color, mediaLinks: Boolean = false): AnnotatedString = buildAnnotatedString {
+    fun inline(
+        text: String, linkColor: Color, codeBg: Color, mediaLinks: Boolean = false, math: List<MathText.Taken> = emptyList(),
+    ): AnnotatedString = buildAnnotatedString {
         var i = 0
         val s = text.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
         while (i < s.length) {
             val rest = s.substring(i)
             when {
+                s[i] == MathText.INLINE_OPEN || s[i] == MathText.BLOCK_OPEN -> {
+                    val close = s.indexOf(MathText.CLOSE, i + 1)
+                    val taken = if (close > i) s.substring(i + 1, close).toIntOrNull()?.let { math.getOrNull(it) } else null
+                    if (taken != null) {
+                        val index = s.substring(i + 1, close).toInt()
+                        if (net.sitekings.hermeshq.ui.render.mathTree(taken.source, taken.block) != null) {
+                            appendInlineContent(net.sitekings.hermeshq.ui.render.inlineMathId(index), taken.written)
+                        } else {
+                            val readable = MathText.readable(taken.source, taken.block)
+                            if (readable != null) append(net.sitekings.hermeshq.ui.render.readableMath(readable, SpanStyle()))
+                            else withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, fontSize = 0.9.em())) { append(taken.written) }
+                        }
+                        i = close + 1; continue
+                    }
+                }
                 rest.startsWith("`") -> {
                     val end = s.indexOf('`', i + 1)
                     if (end > i) {
@@ -181,14 +251,14 @@ object Markdown {
                     val m = rest.substring(0, 2)
                     val end = s.indexOf(m, i + 2)
                     if (end > i + 2) {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline(s.substring(i + 2, end), linkColor, codeBg)) }
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline(s.substring(i + 2, end), linkColor, codeBg, mediaLinks, math)) }
                         i = end + 2; continue
                     }
                 }
                 rest.startsWith("~~") -> {
                     val end = s.indexOf("~~", i + 2)
                     if (end > i + 2) {
-                        withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(inline(s.substring(i + 2, end), linkColor, codeBg)) }
+                        withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(inline(s.substring(i + 2, end), linkColor, codeBg, mediaLinks, math)) }
                         i = end + 2; continue
                     }
                 }
@@ -197,7 +267,7 @@ object Markdown {
                     val m = rest[0]
                     val end = s.indexOf(m, i + 1)
                     if (end > i + 1 && !s[end - 1].isWhitespace() && (end + 1 >= s.length || !s[end + 1].isLetterOrDigit())) {
-                        withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inline(s.substring(i + 1, end), linkColor, codeBg)) }
+                        withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inline(s.substring(i + 1, end), linkColor, codeBg, mediaLinks, math)) }
                         i = end + 1; continue
                     }
                 }
@@ -239,10 +309,15 @@ object Markdown {
 fun MarkdownText(text: String, color: Color, streaming: Boolean = false, modifier: Modifier = Modifier) {
     val colors = LocalChatColors.current
     val link = MaterialTheme.colorScheme.primary
-    val blocks = remember(text, streaming) {
+    // Formulas come out first so Markdown never reads their `_` and `*` (upstream MathText.extract).
+    val (blocks, formulas) = remember(text, streaming) {
         val pre = Markdown.preprocess(text, streaming)
-        if (pre.length > 200_000) listOf(Markdown.Block.Paragraph(pre)) else runCatching { Markdown.parse(pre) }.getOrElse { listOf(Markdown.Block.Paragraph(pre)) }
+        if (pre.length > 200_000) return@remember listOf(Markdown.Block.Paragraph(pre)) to emptyList()
+        val taken = MathText.extract(pre)
+        val parsed = runCatching { Markdown.parse(taken.text) }.getOrNull()
+        if (parsed != null) parsed to taken.formulas else listOf(Markdown.Block.Paragraph(pre)) to emptyList()
     }
+    val blockFormula = Regex("^\\s*${MathText.BLOCK_OPEN}(\\d+)${MathText.CLOSE}\\s*$")
     val scale = net.sitekings.hermeshq.ui.chat.LocalChatTextScale.current
     val body = MaterialTheme.typography.bodyLarge.copy(color = color, fontSize = (17 * scale).sp, lineHeight = (22 * scale).sp)
     // In a chat, media links open the viewer or the file (spec 1x-attachments §7.5); elsewhere they stay text.
@@ -253,15 +328,27 @@ fun MarkdownText(text: String, color: Color, streaming: Boolean = false, modifie
         blocks.forEach { b ->
             when (b) {
                 is Markdown.Block.Paragraph -> {
-                    val only = if (media) remember(b.text) { MediaRefs.onlyMedia(b.text) } else null
-                    if (only != null) ReplyMedia(only) else Text(Markdown.inline(b.text, link, colors.codeBackground, media), style = body)
+                    val display = blockFormula.find(b.text)?.groupValues?.get(1)?.toIntOrNull()?.let { formulas.getOrNull(it) }
+                    val only = if (media && display == null) remember(b.text) { MediaRefs.onlyMedia(b.text) } else null
+                    val lone = if (media && !streaming && only == null && display == null) remember(b.text) { LinkPreviewParsing.loneWebAddress(b.text) } else null
+                    when {
+                        display != null -> MathBlock(display.source, color, body.fontSize)
+                        only != null && !streaming && only.size == 1 && Markdown.isPage(only[0].name) -> PageCard(only[0])
+                        only != null && !streaming && only.all { isVideo(it) } -> only.forEach { VideoCard(it) }
+                        only != null -> ReplyMedia(only)
+                        lone != null -> LinkChip(lone)
+                        else -> InlineMathText(Markdown.inline(b.text, link, colors.codeBackground, media, formulas), body, formulas)
+                    }
                 }
-                is Markdown.Block.Heading -> Text(
-                    Markdown.inline(b.text, link, colors.codeBackground, media),
+                is Markdown.Block.Heading -> InlineMathText(
+                    Markdown.inline(b.text, link, colors.codeBackground, media, formulas), formulas = formulas,
                     style = body.copy(fontWeight = FontWeight.SemiBold, fontSize = when (b.level) { 1 -> 20.sp; 2 -> 18.sp; else -> 17.sp }),
                     modifier = Modifier.padding(top = 4.dp),
                 )
-                is Markdown.Block.Code -> CodeBlock(b.lang, b.code)
+                is Markdown.Block.Code -> {
+                    val diagram = if (!streaming && MermaidParser.isMermaidLanguage(b.lang)) remember(b.code) { MermaidParser.parse(b.code) } else null
+                    if (diagram != null) MermaidCard(diagram) else CodeBlock(b.lang, b.code)
+                }
                 is Markdown.Block.Quote -> {
                     val alertColor = when (b.alert) {
                         "note" -> Color(0xFF2770D9); "tip" -> Color(0xFF2E7D32); "important" -> Color(0xFF7C3AED)
@@ -271,7 +358,7 @@ fun MarkdownText(text: String, color: Color, streaming: Boolean = false, modifie
                         Box(Modifier.width(3.dp).fillMaxHeight().background(alertColor ?: colors.secondaryText.copy(alpha = 0.5f)))
                         Column(Modifier.padding(start = 10.dp, top = if (alertColor != null) 6.dp else 0.dp, bottom = if (alertColor != null) 6.dp else 0.dp)) {
                             if (b.alert != null) Text(b.alert.replaceFirstChar { it.uppercase() }, color = alertColor ?: color, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            MarkdownText(b.text, if (alertColor != null) color else colors.secondaryText)
+                            MarkdownText(MathText.restore(b.text, formulas), if (alertColor != null) color else colors.secondaryText)
                         }
                     }
                 }
@@ -280,9 +367,9 @@ fun MarkdownText(text: String, color: Color, streaming: Boolean = false, modifie
                         when (b.checked) { true -> "☑"; false -> "☐"; null -> b.marker },
                         style = body, modifier = Modifier.width(if (b.marker.length > 2) 28.dp else 20.dp),
                     )
-                    Text(Markdown.inline(b.text, link, colors.codeBackground, media), style = body)
+                    InlineMathText(Markdown.inline(b.text, link, colors.codeBackground, media, formulas), body, formulas)
                 }
-                is Markdown.Block.Table -> TableBlock(b.rows, color)
+                is Markdown.Block.Table -> TableCard(b, color, formulas)
                 Markdown.Block.Rule -> Spacer(Modifier.height(4.dp))
             }
         }
@@ -337,23 +424,4 @@ fun CodeBlock(lang: String, code: String) {
     }
 }
 
-@Composable
-private fun TableBlock(rows: List<List<String>>, color: Color) {
-    val colors = LocalChatColors.current
-    val cols = rows.maxOfOrNull { it.size } ?: 0
-    val widths = (0 until cols).map { c -> rows.maxOf { (it.getOrNull(c) ?: "").length }.coerceIn(3, 40) }
-    Column(Modifier.horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(8.dp)).background(colors.codeBackground.copy(alpha = 0.6f))) {
-        rows.forEachIndexed { r, row ->
-            Row(Modifier.then(if (r == 0) Modifier.background(colors.codeBackground) else Modifier)) {
-                (0 until cols).forEach { c ->
-                    Text(
-                        Markdown.inline(row.getOrNull(c) ?: "", MaterialTheme.colorScheme.primary, colors.codeBackground),
-                        fontSize = 13.sp, color = color,
-                        fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.width((widths[c] * 8 + 20).dp).padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-    }
-}
+private fun isVideo(a: MessageAttachment) = MediaKinds.kind(a.name) == MediaKinds.Kind.VIDEO

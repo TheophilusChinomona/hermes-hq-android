@@ -131,6 +131,9 @@ dependencies {
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.browser)
+    // Inline video cards in replies (upstream InlineVideoCardView plays with AVPlayer).
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
 
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
