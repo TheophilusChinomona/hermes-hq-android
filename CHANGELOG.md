@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-13
+
 ### Added
 - Group chats your Hermes gateway runs (made in Hermes Desktop, on the iPhone or here) show under the bots in Bots, as
   on the iPhone. Open one to read it, send to every bot at once, see who is replying and Stop them; Group Info renames
