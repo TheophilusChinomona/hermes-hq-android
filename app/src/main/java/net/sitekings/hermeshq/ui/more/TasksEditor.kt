@@ -60,7 +60,11 @@ import net.sitekings.hermeshq.more.TodoDates
 import net.sitekings.hermeshq.more.TodoStep
 import net.sitekings.hermeshq.more.TodoTask
 import net.sitekings.hermeshq.more.TodoViews
+import net.sitekings.hermeshq.ui.kit.GlassCircleButton
 import net.sitekings.hermeshq.ui.kit.HQMenu
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Tag
 import net.sitekings.hermeshq.ui.kit.HQMenuDivider
 import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQColors
@@ -82,7 +86,7 @@ import java.util.Locale
 @Composable
 internal fun TaskEditor(
     store: TasksStore, task: TodoTask?, bots: List<Pair<String, String>>, zone: ZoneId, back: () -> Unit,
-    openChat: (String, String, String) -> Unit, newSection: String? = null, newDue: String? = null,
+    openChat: (String, String, String) -> Unit, newSection: String? = null, newDue: String? = null, env: TasksEnv,
 ) {
     val st by store.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -103,6 +107,7 @@ internal fun TaskEditor(
     var whoMenu by remember { mutableStateOf(false) }
     var priorityMenu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var pageMenu by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
     val due: String? = day?.let { TodoDates.wire(it, time, zone) }
@@ -141,10 +146,27 @@ internal fun TaskEditor(
         }
     }
     androidx.activity.compose.BackHandler { finish() }
+    /** Saves what was typed, then opens another page over this one (History, Tags). */
+    fun go(route: TasksRoute) {
+        if (task != null) {
+            val fields = changes(task)
+            if (fields.isNotEmpty() && title.isNotBlank()) scope.launch { store.update(task, fields, local(task)) }
+        }
+        env.push(route)
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         TasksBar(if (task == null) "New Task" else "", ::finish) {
-            GlassTextButton(if (task == null) "Add" else "Done", bold = true, tint = HQColors.tint) { finish() }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (task != null) Box {
+                    GlassCircleButton(Icons.Rounded.MoreHoriz, "More") { pageMenu = true }
+                    HQMenu(pageMenu, { pageMenu = false }) {
+                        HQMenuItem("History", Icons.Rounded.History) { pageMenu = false; go(TasksRoute.History(task.id)) }
+                        HQMenuItem("Tags…", Icons.Rounded.Tag) { pageMenu = false; go(TasksRoute.Tags(task.id)) }
+                    }
+                }
+                GlassTextButton(if (task == null) "Add" else "Done", bold = true, tint = HQColors.tint) { finish() }
+            }
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
             MoreGroup {
@@ -155,6 +177,7 @@ internal fun TaskEditor(
             if (task != null && task.whoKind != "me" && task.statusNote.isNotBlank() && !task.isDone) {
                 MoreGroup(header = model(task, bots)) { NoteRow(task.statusNote.trim()) }
             }
+            if (task != null) TaskBotGroup(env, task)
             MoreGroup(header = "Details") {
                 PickRow("Date", day?.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US)) ?: "None") { pickDay = true }
                 if (day != null) {
@@ -181,6 +204,11 @@ internal fun TaskEditor(
                             HQMenuItem("$name alone", checked = who == "bot" && bot == p) { who = "bot"; bot = p; whoMenu = false }
                         }
                     }
+                }
+                if (task != null) {
+                    if (st.goals != null) { RowDivider(16); TaskGoalRow(env, task) }
+                    RowDivider(16)
+                    PickRow("Tags", task.tags.takeIf { it.isNotEmpty() }?.joinToString(", ") { "#$it" } ?: "None") { go(TasksRoute.Tags(task.id)) }
                 }
                 RowDivider(16)
                 Box {
@@ -219,7 +247,7 @@ internal fun TaskEditor(
                 }
             }
             if (task != null) {
-                if (task.chatSession != null && task.chatProfile != null) {
+                if (task.chat == null && task.chatSession != null && task.chatProfile != null) {
                     MoreGroup { ActionRow("Open Chat") { openChat(task.chatSession, task.chatProfile, task.title) } }
                 }
                 MoreGroup {

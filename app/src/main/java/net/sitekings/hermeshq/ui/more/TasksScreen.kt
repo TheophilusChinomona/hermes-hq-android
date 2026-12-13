@@ -29,7 +29,9 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -108,6 +110,10 @@ internal sealed class TasksRoute {
     data class EditGoal(val id: String) : TasksRoute()
     data class GoalTeam(val id: String) : TasksRoute()
     data class GoalNumber(val id: String) : TasksRoute()
+    data class History(val id: String) : TasksRoute()
+    data class Tags(val id: String) : TasksRoute()
+    data object Logbook : TasksRoute()
+    data object Settings : TasksRoute()
 }
 
 /** What the Tasks pages share: the store, the bots, the route stack and the way to a chat. */
@@ -197,9 +203,9 @@ fun TasksScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
         TasksRoute.Overview -> TasksOverview(store, zone, botName, ::push, ::pop)
         is TasksRoute.View -> TaskListPage(store, top.view, zone, botName, ::push, ::pop)
         is TasksRoute.Task -> st.tasks.firstOrNull { it.id == top.id }?.let { t ->
-            TaskEditor(store, t, bots.map { it.profile to it.name }, zone, ::pop, openChat)
+            TaskEditor(store, t, bots.map { it.profile to it.name }, zone, ::pop, openChat, env = env)
         } ?: run { LaunchedEffect(top) { pop() } }
-        is TasksRoute.New -> TaskEditor(store, null, bots.map { it.profile to it.name }, zone, ::pop, openChat, newSection = top.section, newDue = top.due)
+        is TasksRoute.New -> TaskEditor(store, null, bots.map { it.profile to it.name }, zone, ::pop, openChat, newSection = top.section, newDue = top.due, env = env)
         TasksRoute.Suggested -> SuggestedPage(store, botName, ::pop)
         TasksRoute.Goals -> GoalsPage(env)
         is TasksRoute.Goal -> GoalPage(env, top.id)
@@ -207,6 +213,10 @@ fun TasksScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
         is TasksRoute.EditGoal -> EditGoalPage(env, top.id)
         is TasksRoute.GoalTeam -> GoalTeamPage(env, top.id)
         is TasksRoute.GoalNumber -> GoalNumberPage(env, top.id)
+        is TasksRoute.History -> TaskHistoryPage(env, top.id)
+        is TasksRoute.Tags -> TaskTagsPage(env, top.id)
+        TasksRoute.Logbook -> TaskLogbookPage(env)
+        TasksRoute.Settings -> TasksSettingsPage(env)
     }
     st.notice?.let { n ->
         net.sitekings.hermeshq.ui.kit.HQAlertDialog(onDismissRequest = store::clearNotice, confirmButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onClick = store::clearNotice) { Text("OK") } },
@@ -262,6 +272,9 @@ private fun TasksOverview(store: TasksStore, zone: ZoneId, botName: (String?) ->
                     if (st.settings.hasIdeas) HQMenuItem(if (st.settings.ideas) "Turn Off Suggested Tasks" else "Turn On Suggested Tasks", Icons.Filled.AutoAwesome) {
                         menu = false; scope.launch { store.setIdeas(!st.settings.ideas) }
                     }
+                    HQMenuDivider()
+                    HQMenuItem("Completed Logbook…", Icons.Outlined.Book) { menu = false; push(TasksRoute.Logbook) }
+                    HQMenuItem("Tasks Settings…", Icons.Outlined.Settings) { menu = false; push(TasksRoute.Settings) }
                     HQMenuItem("Refresh", Icons.Rounded.Refresh) { menu = false; scope.launch { store.reload() } }
                 }
             }
