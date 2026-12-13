@@ -8,6 +8,10 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Changed
+- Page titles (Bots, Sessions, Jobs, Artifacts, More and the rest) stay large while you scroll, as on the iPhone,
+  instead of folding into a small title beside the buttons.
+
 ## [0.4.10] - 2026-12-13
 
 ### Added

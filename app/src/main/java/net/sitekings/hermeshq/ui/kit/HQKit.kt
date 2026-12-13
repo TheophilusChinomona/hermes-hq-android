@@ -206,31 +206,19 @@ fun GroupedColors(content: @Composable () -> Unit) {
 }
 
 /**
- * A list page's header: the large title, with its action capsule on the right. Once the list under it scrolls
- * ([collapsed], from [rememberTitleCollapsed]) the large title folds into iOS's inline title, centred and 17 pt, and
- * the bar shrinks to the standard 44 pt row.
+ * A list page's header: the large title, with its action capsule on the right. It stays large while the list
+ * scrolls, as on the owner's iPhone (folding it to an inline title looked out of place next to the capsule).
+ * [collapsed] is kept for callers and no longer changes the header.
  */
 @Composable
-fun LargeTitleHeader(title: String, collapsed: Boolean = false, actions: @Composable RowScope.() -> Unit = {}) {
-    val fold by androidx.compose.animation.core.animateFloatAsState(if (collapsed) 1f else 0f, androidx.compose.animation.core.tween(220), label = "titleFold")
+fun LargeTitleHeader(title: String, @Suppress("UNUSED_PARAMETER") collapsed: Boolean = false, actions: @Composable RowScope.() -> Unit = {}) {
     Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = androidx.compose.ui.unit.lerp(52.dp, 44.dp, fold)), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 title, style = HQType.largeTitle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).semantics { heading() }.graphicsLayer {
-                    alpha = 1f - fold
-                    val sc = 1f - 0.12f * fold
-                    scaleX = sc; scaleY = sc
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                },
+                modifier = Modifier.weight(1f).semantics { heading() },
             )
             actions()
-        }
-        if (fold > 0f) Box(Modifier.matchParentSize().padding(horizontal = 96.dp).clearAndSetSemantics {}, Alignment.Center) {
-            Text(
-                title, style = HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.graphicsLayer { alpha = fold },
-            )
         }
     }
 }
