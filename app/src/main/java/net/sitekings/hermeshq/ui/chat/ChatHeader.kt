@@ -100,6 +100,8 @@ fun ChatHeader(
     project: ChatProjectBadge? = null,
     /** Words before the model when there's no project (the bot's name when the title is the chat's). */
     subtitle: String? = null,
+    /** [pr-status] A coding chat's pull request: its state's mark before the title (upstream ChatChrome `nameText`). */
+    pullRequest: net.sitekings.hermeshq.sessions.PrStatus? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -127,7 +129,7 @@ fun ChatHeader(
                     Row(
                         Modifier.height(44.dp).widthIn(max = maxWidth).glass(CircleShape).tap(onClick = { menu = true })
                             .padding(start = if (head != null) 8.dp else 16.dp, end = 16.dp)
-                            .semantics { contentDescription = listOfNotNull(title, project?.let { "Project: ${it.name}" }, subtitle, model.ifEmpty { null }).joinToString(", ") },
+                            .semantics { contentDescription = listOfNotNull(title, pullRequest?.let { "Pull request ${it.label}" }, project?.let { "Project: ${it.name}" }, subtitle, model.ifEmpty { null }).joinToString(", ") },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (head != null) {
@@ -135,7 +137,13 @@ fun ChatHeader(
                             Spacer(Modifier.width(9.dp))
                         }
                         Column(horizontalAlignment = if (head != null) Alignment.Start else Alignment.CenterHorizontally) {
-                            Text(title, style = titleStyle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (pullRequest != null) {
+                                    net.sitekings.hermeshq.ui.sessions.PrGlyph(pullRequest.state, (12 * grow).dp)
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text(title, style = titleStyle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                             val lead = project?.name ?: subtitle?.takeIf { it.isNotBlank() }
                             if (lead != null || model.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (project != null) {

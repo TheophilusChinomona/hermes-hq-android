@@ -8,6 +8,16 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-13
+
+### Added
+- Rich chat rendering at iPhone parity. Tables open a full page with a frozen first column, sorting, search, Fit to
+  Screen, cell menus, Copy as Markdown or CSV, Share CSV File and Copy as Text. Inline and display math is typeset on
+  the phone. Mermaid flowcharts, sequence, state and pie diagrams draw natively, with a zoomable sheet and Copy Image.
+  Videos play inline (one at a time, full screen on Expand). Lone links show a preview chip, and `::preview` pages show
+  as interactive page cards that open in a sheet. Coding chats show their pull request's mark and number, and a checks
+  and size verdict, on their rows, with the mark in the chat's title. The demo gateway gains a chat with all of it.
+
 ## [0.4.8] - 2026-12-13
 
 ### Added
