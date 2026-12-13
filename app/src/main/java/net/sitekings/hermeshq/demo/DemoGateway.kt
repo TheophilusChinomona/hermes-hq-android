@@ -87,7 +87,12 @@ class DemoGateway {
 
     private fun answer(request: Request): Response {
         val path = "/" + request.url.pathSegments.joinToString("/")
-        // [tiles-v2] A download answers with the file's own bytes.
+        // The rich-reply chat's video and page (bundled, invented) come first; then the tiles' files.
+        if (path == "/api/fs/download") DemoRich.file(request.url.queryParameter("path"))?.let { bytes ->
+            return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(bytes.toResponseBody("application/octet-stream".toMediaType())).build()
+        }
+        // [tiles-v2] A download answers with the file's own bytes; every other file stays offline.
         if (path == "/api/fs/download" && request.method == "GET") {
             val text = synchronized(lock) { request.url.queryParameter("path")?.let { state.files[it] } }
             return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (text != null) 200 else 404).message(if (text != null) "OK" else "Demo")
@@ -95,11 +100,6 @@ class DemoGateway {
         }
         val body = request.body?.takeIf { it.contentType()?.subtype == "json" }?.let { b ->
             runCatching { Buffer().also { b.writeTo(it) }.readUtf8() }.getOrNull()?.let { runCatching { HermesJson.parseToJsonElement(it).asObj() }.getOrNull() }
-        }
-        // The rich-reply chat's video and page (bundled, invented); every other file stays offline.
-        if (path == "/api/fs/download") DemoRich.file(request.url.queryParameter("path"))?.let { bytes ->
-            return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body(bytes.toResponseBody("application/octet-stream".toMediaType())).build()
         }
         val (status, json) = try {
             rest(request.method, path, { request.url.queryParameter(it) }, body ?: JsonObject(emptyMap()))
