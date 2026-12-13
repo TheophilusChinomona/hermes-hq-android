@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -345,8 +347,13 @@ private fun SignedIn(model: AppModel) {
     }
 }
 
-/** Room under a list for the floating tab bar. */
-val TabBarClearance = 104.dp
+/**
+ * Room under a list for the floating tab bar: the bar (about 64 dp plus its 8 dp margin), the system navigation bar it
+ * floats above (three-button or gesture), and blank space so the last row can scroll clear of the bar, as on iOS.
+ */
+val TabBarClearance: androidx.compose.ui.unit.Dp
+    @Composable get() = 132.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars
+        .asPaddingValues().calculateBottomPadding()
 
 /** A page opened from More: iOS's "‹ More" glass back capsule over the page (which draws its own large title). */
 @Composable

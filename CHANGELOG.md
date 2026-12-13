@@ -8,6 +8,10 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Fixed
+- Lists scroll far enough that the last row clears the tab bar, with blank space under it, on phones with
+  the three-button navigation bar too.
+
 ## [0.4.11] - 2026-12-13
 
 ### Changed
