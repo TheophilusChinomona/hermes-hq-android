@@ -36,7 +36,7 @@ data class ChatTarget(val storedId: String, val profile: String, val title: Stri
 }
 
 /** Posts HQ's alerts: replies, approvals and questions, and the quiet "connected" notice for the background service. */
-class Notifier(private val context: Context) {
+class Notifier(internal val context: Context) {
     private val nm = context.getSystemService(NotificationManager::class.java)
 
     init {

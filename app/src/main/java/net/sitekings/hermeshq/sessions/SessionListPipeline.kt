@@ -39,6 +39,10 @@ data class SessionListInput(
     val liveUnderProjects: Boolean = false,
     /** A project's row opens its page: the page lifts the chats waiting on the owner above Pinned. */
     val projectRowsOpenPages: Boolean = false,
+    /** [project-sort] Each project page's ⋯ › Sort (absent: Needs Me First). */
+    val projectSorts: Map<String, ProjectSort> = emptyMap(),
+    /** [project-auto-done] Each project page's Move Quiet Chats to Done. */
+    val projectAutoDone: Map<String, ProjectAutoDone> = emptyMap(),
     /** Seconds. */
     val now: Double = System.currentTimeMillis() / 1000.0,
     val zone: ZoneId = ZoneId.systemDefault(),
@@ -365,7 +369,8 @@ object SessionListPipeline {
      * and Done (its archived chats, closed until tapped).
      */
     fun projectPage(key: String, rows: List<SessionItem>, input: SessionListInput): List<SessionGroup> {
-        val done = rows.filter { it.archived && projectState(it) == SessionProjectState.QUIET }
+        val rule = input.projectAutoDone[key]
+        val done = rows.filter { isDoneOnProject(it, rule, input.keepNew, input.now) }
         val doneKeys = done.map(::key).toSet()
         val live = rows.filter { key(it) !in doneKeys }
         val counts = live.groupingBy { projectState(it) }.eachCount()
@@ -385,17 +390,27 @@ object SessionListPipeline {
             val st = projectState(s)
             return if (st == SessionProjectState.QUIET && key(s) in input.keepNew) SessionProjectState.READY.ordinal else st.ordinal
         }
-        val ordered = sort(live, byPref).withIndex().sortedWith(compareBy({ rank(it.value) }, { it.index })).map { it.value }
+        // [project-sort] ⋯ › Sort › Newest: one run by the list's sort, reading moves nothing; By Status: a section per state.
+        val sortChoice = input.projectSorts[key] ?: ProjectSort.NEEDS_ME_FIRST
+        val byNewest = sortChoice == ProjectSort.NEWEST
+        val byStatus = sortChoice == ProjectSort.BY_STATUS
+        val ordered = if (byNewest) sort(live, byPref) else sort(live, byPref).withIndex().sortedWith(compareBy({ rank(it.value) }, { it.index })).map { it.value }
         val shown = input.statusChip?.let { chip -> ordered.filter { matches(chip, it, input.keepNew, onProjectPage = true) } } ?: ordered
-        val decisions = if (input.projectRowsOpenPages) shown.filter { projectState(it) == SessionProjectState.NEEDS_YOU } else emptyList()
+        val decisions = if (input.projectRowsOpenPages && sortChoice == ProjectSort.NEEDS_ME_FIRST) shown.filter { projectState(it) == SessionProjectState.NEEDS_YOU } else emptyList()
         val rest = if (decisions.isEmpty()) shown else shown.filter { projectState(it) != SessionProjectState.NEEDS_YOU }
         val pinnedChats = rest.filter { it.pinned || it.projectPinned }
         val active = rest.filter { !it.pinned && !it.projectPinned }
         val chip = input.statusChip
+        val middle = if (byStatus) listOf(
+            Triple("needs", "Needs You", active.filter { rank(it) == SessionProjectState.NEEDS_YOU.ordinal }) to false,
+            Triple("new", "New", active.filter { rank(it) == SessionProjectState.READY.ordinal }) to false,
+            Triple("working", "Working", active.filter { rank(it) == SessionProjectState.WORKING.ordinal }) to true,
+            Triple("earlier", "Earlier", active.filter { rank(it) == SessionProjectState.QUIET.ordinal }) to true,
+        ) else listOf(Triple("active", "Active", active) to true)
         val sections = listOf(
             Triple("needs", "", decisions) to false,
             Triple("pinned", "Pinned", if (chip == SessionStatusChip.DONE) emptyList() else pinnedChats) to false,
-            Triple("active", "Active", if (chip == SessionStatusChip.DONE) emptyList() else active) to true,
+        ) + (if (chip == SessionStatusChip.DONE) emptyList() else middle) + listOf(
             Triple("done", "Done", if (chip == null || chip == SessionStatusChip.DONE) sort(done, SessionSortBy.UPDATED) else emptyList()) to true,
         )
         val filtered = input.prefs.statusFilter.isNotEmpty() || chip != null
@@ -415,6 +430,16 @@ object SessionListPipeline {
             out += g
         }
         return out
+    }
+
+    /** Whether a quiet chat is in the page's Done pile: archived, or quiet longer than the project's rule allows. */
+    fun isDoneOnProject(s: SessionItem, rule: ProjectAutoDone?, keepNew: Set<String>, now: Double): Boolean {
+        if (projectState(s) != SessionProjectState.QUIET) return false
+        if (s.archived) return true
+        if (rule == null || s.pinned || s.projectPinned || key(s) in keepNew) return false
+        val days = rule.days ?: return false
+        val last = s.lastActive ?: s.startedAt ?: return false
+        return now - last > days * 86_400.0
     }
 
     fun folds(g: SessionGroup): Boolean {

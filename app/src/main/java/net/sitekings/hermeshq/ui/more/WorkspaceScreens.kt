@@ -98,8 +98,13 @@ private sealed class WsPage {
     data class Choose(val path: String) : WsPage()
 }
 
+/** A project page's ⋯ › Files (upstream `ProjectSheets.files`): its folder, as the bot that holds it sees it. */
+@Composable fun ProjectFilesScreen(model: AppModel, profile: String, folder: String, onBack: () -> Unit) =
+    WorkspaceScreen(model, WorkspaceKind.FILES, onBack, fixedProfile = profile, fixedFolder = folder)
+
+/** [fixedFolder] (with [fixedProfile]): a project's folder, shown with no bot picker or folder card. */
 @Composable
-fun WorkspaceScreen(model: AppModel, kind: WorkspaceKind, onBack: () -> Unit) {
+fun WorkspaceScreen(model: AppModel, kind: WorkspaceKind, onBack: () -> Unit, fixedProfile: String? = null, fixedFolder: String? = null) {
     val title = if (kind == WorkspaceKind.FILES) "Files" else "Changes"
     val http = model.connection?.http
     if (http == null) {
@@ -110,7 +115,7 @@ fun WorkspaceScreen(model: AppModel, kind: WorkspaceKind, onBack: () -> Unit) {
     val roster by model.roster.collectAsState()
     val sessions by model.sessions.collectAsState()
     val bots = roster.bots.filter { !it.meta.hidden }.let { b -> b.filter { it.isDefault } + b.filter { !it.isDefault } }
-    var profile by remember { mutableStateOf(bots.firstOrNull()?.profile ?: "default") }
+    var profile by remember { mutableStateOf(fixedProfile ?: bots.firstOrNull()?.profile ?: "default") }
     val api = remember(http, profile) { MoreWorkspaceApi(http, profile) }
     val ws = remember(http, profile) { ChatWorkspace(http, profile) }
     val media = remember(http) { MediaLoader(http, File(context.cacheDir, "more-files")) }
@@ -124,11 +129,11 @@ fun WorkspaceScreen(model: AppModel, kind: WorkspaceKind, onBack: () -> Unit) {
     val stack = remember(profile) { mutableStateListOf<WsPage>() }
     LaunchedEffect(api) { if (home == null) home = api.home() }
     LaunchedEffect(api, chosen, lastChat?.cwd) {
-        if (MoreWorkspaceRoot.needsGatewayDefault(chosen, lastChat?.cwd) && gatewayDefault == null) {
+        if (fixedFolder == null && MoreWorkspaceRoot.needsGatewayDefault(chosen, lastChat?.cwd) && gatewayDefault == null) {
             try { gatewayDefault = api.defaultCwd(); rootError = null } catch (e: CancellationException) { throw e } catch (e: Exception) { rootError = MoreWire.reason(e) }
         }
     }
-    val root = MoreWorkspaceRoot.resolve(chosen, lastChat?.cwd, gatewayDefault)
+    val root = fixedFolder?.let { MoreWorkspaceRoot.Root(it, MoreWorkspaceRoot.Source.CHOSEN) } ?: MoreWorkspaceRoot.resolve(chosen, lastChat?.cwd, gatewayDefault)
     BackHandler(enabled = stack.isNotEmpty()) { stack.removeAt(stack.lastIndex) }
     fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else onBack() }
 
@@ -151,7 +156,7 @@ fun WorkspaceScreen(model: AppModel, kind: WorkspaceKind, onBack: () -> Unit) {
             root == null -> PageState("Loading…", spinner = true)
             else -> {
                 val header: @Composable () -> Unit = {
-                    if (stack.isEmpty()) {
+                    if (stack.isEmpty() && fixedFolder == null) {
                         if (bots.size > 1) BotPickerCard(model, bots.map { it.profile }, profile) { profile = it }
                         FolderCard(root.path, home, chosenSet = chosen != null,
                             onChoose = { stack.add(WsPage.Choose(MoreWorkspaceRoot.parent(root.path) ?: root.path)) },

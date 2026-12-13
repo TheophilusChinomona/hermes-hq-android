@@ -68,6 +68,17 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
     )
     private val _projectOrder = MutableStateFlow(ProjectOrder())
     val projectOrder: StateFlow<ProjectOrder> = _projectOrder
+    /** Each project page's own choices (⋯ › Sort, Coding Project, Project Settings…), synced with the other devices. */
+    private val _settings = MutableStateFlow(ProjectSettings())
+    val settings: StateFlow<ProjectSettings> = _settings
+    /** The linked repositories (`pr-repos`): null until read. */
+    data class Repos(val list: List<PrRepo>? = null, val unsupported: Boolean = false, val failed: Boolean = false, val autoLinkFailed: Set<String> = emptySet()) {
+        fun forProject(key: String): PrRepo? = list?.firstOrNull { it.project == key } ?: list?.firstOrNull { it.project == null && it.path == key }
+        /** Repository… is offered once the gateway is known to keep links (or its read failed and may be retried). */
+        val available: Boolean get() = list != null || failed
+    }
+    private val _repos = MutableStateFlow(Repos())
+    val repos: StateFlow<Repos> = _repos
     /** Running chats' newest steps, by "profile/stored id" (from the chats open in this app). */
     private val _steps = MutableStateFlow<Map<String, String>>(emptyMap())
     val steps: StateFlow<Map<String, String>> = _steps
@@ -97,6 +108,9 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
             _botFilter.value = store.getString("bot:$key", null)
             _projects.value = emptyMap(); _archived.value = Archived(); _live.value = Live(); lastWaiting = emptySet()
             _projectOrder.value = decodeOrder(store.getString("order:$key", null))
+            _settings.value = ProjectSettings.decode(store.getString("settings:$key", null)?.let { runCatching { HermesJson.parseToJsonElement(it) }.getOrNull() } as? kotlinx.serialization.json.JsonObject)
+            _repos.value = Repos()
+            if (_settings.value.colors.isNotEmpty()) _projectOrder.value = _projectOrder.value.copy(colors = _projectOrder.value.colors + _settings.value.colors)
         }
         // [live-status] `session.active_list` (upstream LiveStatusWatch): every 10 s while something works or waits, every
         // 30 s otherwise, and within 3 s of a `sessions.changed`; only while the app is in front.
@@ -324,9 +338,123 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
         val synced = SessionSyncedProjects.decode(env) ?: return
         val at = SessionSyncedProjects.at(env).toLong()
         val key = accountKey() ?: return
-        if (at <= store.getLong("orderAt:$key", 0L)) return
-        store.edit().putLong("orderAt:$key", at).apply()
+        val data = env.asObj()?.get("data").asObj()
+        if (at <= store.getLong("orderAt:$key", 0L)) {
+            // A document read before this build kept project settings: take its settings in once.
+            if (!store.getBoolean("settingsPulled:$key", false)) {
+                store.edit().putBoolean("settingsPulled:$key", true).apply()
+                saveSettings(ProjectSettings.merged(data, _settings.value))
+            }
+            return
+        }
+        store.edit().putLong("orderAt:$key", at).putBoolean("settingsPulled:$key", true).apply()
         saveOrder(ProjectOrder(synced.projectOrder, synced.favoriteProjects, synced.colors))
+        saveSettings(ProjectSettings.decode(data, _settings.value))
+    }
+
+    // ---- Project page choices (Sort, Coding Project, Project Settings…) --------------------------------------------
+
+    private fun saveSettings(next: ProjectSettings) {
+        _settings.value = next
+        accountKey()?.let { store.edit().putString("settings:$it", next.toJson().toString()).apply() }
+    }
+
+    private fun changeSettings(next: ProjectSettings) {
+        if (next == _settings.value) return
+        saveSettings(next)
+        schedulePush()
+    }
+
+    /** ⋯ › Sort: Needs Me First is kept as no entry. */
+    fun setProjectSort(key: String, sort: ProjectSort) {
+        val cur = _settings.value
+        // Needs Me First is written too (not left out), so another device's choice is replaced by it.
+        changeSettings(cur.copy(projectSorts = cur.projectSorts + (key to sort.raw)))
+    }
+
+    /**
+     * ⋯ › Coding Project (upstream `setCodingProject`): kept even when off, so sync carries it. Turning it on for a
+     * folder with no linked repository tries that folder as one (`linkOwnFolderIfUnlinked`).
+     */
+    fun setCodingProject(key: String, on: Boolean) {
+        val cur = _settings.value
+        changeSettings(cur.copy(codingProjects = cur.codingProjects + (key to on)))
+        if (on && (key.startsWith("/") || key.startsWith("~/"))) model.scope.launch {
+            if (_repos.value.list == null) loadRepos()
+            val repos = _repos.value
+            if (repos.list == null || repos.forProject(key) != null) return@launch
+            try { linkRepo(key, key, null) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                if ((e as? GatewayError)?.code == REPO_NOT_GIT) _repos.value = _repos.value.copy(autoLinkFailed = _repos.value.autoLinkFailed + key)
+            }
+        }
+    }
+
+    fun setAutoDone(key: String, rule: ProjectAutoDone) {
+        val cur = _settings.value
+        changeSettings(cur.copy(projectAutoDone = cur.projectAutoDone + (key to rule.raw)))
+    }
+
+    fun setNotify(key: String, level: ProjectNotify) {
+        val cur = _settings.value
+        changeSettings(cur.copy(projectNotify = cur.projectNotify + (key to level.raw)))
+    }
+
+    fun setNewChat(key: String, choice: ProjectNewChat) {
+        val cur = _settings.value
+        changeSettings(cur.copy(projectNewChat = cur.projectNewChat + (key to choice)))
+    }
+
+    /** Icon & Color: the tile's colour shows at once. */
+    fun setLook(key: String, look: ProjectLook) {
+        val cur = _settings.value
+        changeSettings(cur.copy(projectLooks = cur.projectLooks + (key to look)))
+        val order = _projectOrder.value
+        saveOrder(order.copy(colors = if (look.color == null) order.colors - key else order.colors + (key to look.color)))
+    }
+
+    /** A project's Notifications for a chat in [cwd] of [profile] (All when the chat isn't known). */
+    fun notifyLevel(cwd: String?, profile: String): ProjectNotify =
+        if (_settings.value.projectNotify.isEmpty()) ProjectNotify.ALL else _settings.value.notify(SessionProjects.key(cwd, profile, _projects.value))
+
+    /** `GET …/pr-repos`: a 404, an answer that isn't JSON or one with no `repos` means the gateway has no such route. */
+    suspend fun loadRepos() {
+        val http = model.connection?.http ?: return
+        try {
+            val a = http.request("GET", PrRepo.PATH)
+            val list = if (a.status in 200..299) PrRepo.list(a.json()) else null
+            _repos.value = when {
+                list != null -> _repos.value.copy(list = list, unsupported = false, failed = false)
+                a.status == 404 || a.status in 200..299 -> _repos.value.copy(list = null, unsupported = true, failed = false)
+                else -> _repos.value.copy(failed = true)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            _repos.value = _repos.value.copy(failed = true)
+        }
+    }
+
+    /** Link Repository: `PUT …/pr-repos {project, path, public_repo}` → `{repo}`. */
+    suspend fun linkRepo(key: String, folder: String, publicRepo: String?): PrRepo {
+        val http = model.connection?.http ?: throw GatewayError("gateway-error", "Not connected")
+        val a = http.request("PUT", PrRepo.PATH, body = buildJsonObject {
+            put("project", key); put("path", folder.trim())
+            if (publicRepo.isNullOrBlank()) put("public_repo", kotlinx.serialization.json.JsonNull) else put("public_repo", publicRepo)
+        })
+        if (a.status == 422 && a.body.contains("not_a_repository")) throw GatewayError(REPO_NOT_GIT, "That folder isn’t a git repository on the computer running Hermes.")
+        if (a.status == 422 && a.body.contains("invalid_public_repo")) throw GatewayError("invalid_public_repo", "Write the public repository as owner/repo.")
+        if (a.status !in 200..299) throw GatewayError("http-${a.status}", "Couldn’t link the repository. Check the folder and try again.")
+        val repo = PrRepo.of(a.json().asObj()?.get("repo"))?.let { if (it.project == null) it.copy(project = key) else it }
+            ?: PrRepo(key, folder.trim(), publicRepo = publicRepo?.takeIf { it.isNotBlank() })
+        val list = (_repos.value.list ?: emptyList()).filter { it.project != key } + repo
+        _repos.value = _repos.value.copy(list = list, failed = false, unsupported = false, autoLinkFailed = _repos.value.autoLinkFailed - key)
+        return repo
+    }
+
+    /** Unlink: `DELETE …/pr-repos?project=<key>`. */
+    suspend fun unlinkRepo(key: String) {
+        val http = model.connection?.http ?: throw GatewayError("gateway-error", "Not connected")
+        val a = http.request("DELETE", PrRepo.PATH, listOf("project" to key))
+        if (a.status !in 200..299 && a.status != 404) throw GatewayError("http-${a.status}", "Couldn’t unlink the repository. Try again.")
+        _repos.value = _repos.value.copy(list = _repos.value.list?.filter { it.project != key })
     }
 
     /**
@@ -340,7 +468,7 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
             val row = syncRow() ?: return
             val meta = row["ui_meta"]?.asObj()
             val env = meta?.get(SessionSyncedProjects.metaKey)
-            val next = SessionSyncedProjects.amended(env, cur.order, cur.favorites, System.currentTimeMillis().toDouble(), "Android") ?: return
+            val next = SessionSyncedProjects.amended(env, cur.order, cur.favorites, System.currentTimeMillis().toDouble(), "Android", _settings.value.mergedParts(env.asObj()?.get("data").asObj())) ?: return
             val revisions = row["ui_meta_revisions"]?.asObj()
             val params = buildJsonObject {
                 put("name", row.str("name") ?: "default")
@@ -457,9 +585,12 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
     /** New Chat in a project: `session.create` in its folder. Returns the stored id. */
     suspend fun newChatIn(profile: String, project: SessionProject?): String {
         val conn = model.connection ?: throw GatewayError("gateway-error", "Not connected")
+        // [project-new-chat-model] The project's own model and reasoning, when chosen.
+        val choice = project?.let { _settings.value.newChat(SessionProjects.key(it, profile)).createParams }.orEmpty()
         val created = conn.call("session.create", buildJsonObject {
             put("profile", profile); put("follow_profile_config", true)
             if (project != null) { put("cwd", project.root); put("cwd_explicit", true) }
+            choice.forEach { (k, v) -> put(k, v) }
         }, 60_000).asObj()
         return (created?.str("stored_session_id") ?: created?.str("session_key") ?: throw GatewayError("gateway-error", "Couldn't start a new chat."))
             .also { model.trackStartedChat(it, profile) }
@@ -577,6 +708,7 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
         const val STEP_POLL_MS = 2_000L
         const val PUSH_DELAY_MS = 600L
         const val SEARCH_DEBOUNCE_MS = 300L
+        const val REPO_NOT_GIT = "not_a_repository"
         const val NO_PROJECTS = "This gateway doesn’t have projects yet. Update Hermes on the computer, then try again." 
     }
 }

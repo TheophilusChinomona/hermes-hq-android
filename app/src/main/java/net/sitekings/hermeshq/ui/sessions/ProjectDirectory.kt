@@ -83,12 +83,14 @@ internal fun projectColor(key: String, color: Int?): Color {
  * project's [name] and no colour of the owner's, its initials stand in the colour instead (upstream `ProjectFolderTile`).
  */
 @Composable
-internal fun ProjectTile(key: String, home: Boolean, size: Dp, color: Int? = null, name: String? = null) {
+internal fun ProjectTile(key: String, home: Boolean, size: Dp, color: Int? = null, name: String? = null, emoji: String? = null) {
     val accent = if (home) HQColors.label2 else projectColor(key, color)
-    val fill = if (home) HQColors.fill3 else accent.copy(alpha = if (LocalHQDark.current) 0.22f else 0.14f)
+    val fill = if (home) HQColors.fill3 else accent.copy(alpha = if (LocalHQDark.current) (if (emoji != null) 0.3f else 0.22f) else (if (emoji != null) 0.24f else 0.14f))
     val initials = if (!home && color == null) name?.let(SessionProjects::initials) else null
     Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.27f)).background(fill), Alignment.Center) {
-        if (initials != null) Text(
+        // [project-look] The owner's emoji (Icon & Color) stands in for the folder or initials.
+        if (!home && emoji != null) Text(emoji, maxLines = 1, style = HQType.body.copy(fontSize = with(LocalDensity.current) { (size * 0.5f).toSp() }))
+        else if (initials != null) Text(
             initials, color = accent, maxLines = 1,
             style = HQType.body.copy(fontSize = with(LocalDensity.current) { (size * 0.39f).toSp() }, fontWeight = FontWeight.SemiBold),
         )
@@ -133,12 +135,13 @@ internal fun ProjectDirectoryRow(
     favorite: Boolean,
     onClick: () -> Unit,
     onNewChat: (() -> Unit)?,
+    emoji: String? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).testTag("sessions.project.$title"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ProjectTile(key, home, 36.dp, color, name = title)
+        ProjectTile(key, home, 36.dp, color, name = title, emoji = emoji)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

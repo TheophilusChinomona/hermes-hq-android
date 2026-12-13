@@ -196,6 +196,15 @@ class DemoGateway {
                 put("model", bot.model); put("provider", bot.provider)
                 put("auto_context_length", 200_000); put("config_context_length", 0); put("effective_context_length", 200_000)
             }
+            // [project-repository] One invented linked repository; linking and unlinking need a real computer.
+            path == net.sitekings.hermeshq.sessions.PrRepo.PATH -> if (method == "GET") 200 to buildJsonObject {
+                put("repos", buildJsonArray {
+                    add(buildJsonObject {
+                        put("project", DemoState.WEBSITE); put("path", DemoState.WEBSITE); put("main", "main")
+                        put("public_repo", "example/website"); put("mirror", false)
+                    })
+                })
+            } else notAvailable()
             path == "/api/model/options" -> 200 to JsonObject(
                 HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS).asObj()!! + ("model" to JsonPrimitive(bot.model)) + ("provider" to JsonPrimitive(bot.provider))
             )

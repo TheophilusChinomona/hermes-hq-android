@@ -37,6 +37,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
@@ -101,6 +105,8 @@ import net.sitekings.hermeshq.sessions.SessionSearch
 import net.sitekings.hermeshq.sessions.SessionStatusChip
 import net.sitekings.hermeshq.sessions.SessionUsage
 import net.sitekings.hermeshq.sessions.SessionsCenter
+import net.sitekings.hermeshq.sessions.ProjectAutoDone
+import net.sitekings.hermeshq.sessions.ProjectSort
 import net.sitekings.hermeshq.sessions.sessionsCenter
 import net.sitekings.hermeshq.ui.EmptyState
 import net.sitekings.hermeshq.ui.ErrorState
@@ -109,6 +115,7 @@ import net.sitekings.hermeshq.ui.SearchField
 import net.sitekings.hermeshq.ui.TabBarClearance
 import net.sitekings.hermeshq.ui.kit.GlassCircleButton
 import net.sitekings.hermeshq.ui.kit.HQColors
+import net.sitekings.hermeshq.ui.kit.HQSubmenu
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.LargeTitleHeader
 import net.sitekings.hermeshq.ui.kit.glass
@@ -154,6 +161,8 @@ fun SessionsTab(
     val search by center.search.collectAsState()
     val noProjects by center.noProjects.collectAsState()
     val order by center.projectOrder.collectAsState()
+    val settings by center.settings.collectAsState()
+    val repos by center.repos.collectAsState()
     val steps by center.steps.collectAsState()
     val ledgerSteps by center.ledgerSteps.collectAsState()
     val running by center.running.collectAsState()
@@ -174,6 +183,8 @@ fun SessionsTab(
     var reorderOpen by remember { mutableStateOf(initialReorder) }
     // A project page's status filter ("12 open chats ⌄": Needs You, New, Working).
     var pageChip by remember { mutableStateOf<SessionStatusChip?>(null) }
+    // A project page's own page (⋯ › Project Settings…, Repository…, Files), over the tab.
+    var sheet by remember { mutableStateOf<ProjectSheet?>(null) }
 
     val bots = remember(roster.bots) { RosterRules.sorted(roster.bots).filter { !it.meta.hidden } }
     val profiles = remember(bots) { bots.map { it.profile }.ifEmpty { listOf("default") } }
@@ -223,6 +234,8 @@ fun SessionsTab(
         projects = entries, outside = outsideItems, collapsedGroups = collapsed, openGroups = opened, keepNew = keepNew,
         expandedGroups = expanded, botNames = botNames, statusChip = chip, liveUnderProjects = false, projectRowsOpenPages = true,
         favoriteProjects = order.favorites.toSet(), projectOrder = order.order, favoriteOrder = order.favorites,
+        projectSorts = settings.projectSorts.mapValues { ProjectSort.of(it.value) },
+        projectAutoDone = settings.projectAutoDone.mapValues { ProjectAutoDone.of(it.value) },
     )
     val filterState = SessionFilterState(
         prefs = prefs, botFilter = botFilter, projects = entries, botCount = bots.size,
@@ -262,6 +275,25 @@ fun SessionsTab(
         val startsClosed = SessionListPipeline.isProject(g.id) || g.id == SessionListPipeline.recentOlderId || g.id in SessionListPipeline.pageStartsClosed
         if (g.collapsed) { collapsed = collapsed - g.id; if (startsClosed) opened = opened + g.id }
         else { collapsed = collapsed + g.id; opened = opened - g.id }
+    }
+
+    sheet?.let { open ->
+        val key = open.key
+        val name = projectLabel(key, names)
+        val back = { sheet = null }
+        when (open) {
+            is ProjectSheet.Settings -> {
+                val owner = botFilter ?: projectOwner(projects, key) ?: homeBot
+                ProjectSettingsScreen(model, center, key, name, owner to (botNames[owner] ?: RosterRules.readableProfile(owner)), back,
+                    onLook = { sheet = ProjectSheet.Look(key) }, onRepository = { sheet = ProjectSheet.Repository(key, fromSettings = true) })
+            }
+            is ProjectSheet.Look -> ProjectLookScreen(center, key, name) { sheet = ProjectSheet.Settings(key) }
+            is ProjectSheet.Repository -> ProjectRepositoryScreen(center, key, projects.values.flatten().map { it.root }.filter { it.isNotBlank() }) {
+                sheet = if (open.fromSettings) ProjectSheet.Settings(key) else null
+            }
+            is ProjectSheet.Files -> net.sitekings.hermeshq.ui.more.ProjectFilesScreen(model, open.profile, key, back)
+        }
+        return
     }
 
     val searchesHere = searching && place != SessionsPlace.OtherApps
@@ -369,6 +401,7 @@ fun SessionsTab(
                         item("top") { Spacer(Modifier.fillMaxWidth().height(1.dp)) }
                         sessionGroups(
                             groups = groups, place = place, labels = labels, names = names, colors = order.colors, botNames = botNames,
+                            emojis = settings.projectLooks.mapNotNull { (k, v) -> v.emoji?.let { k to it } }.toMap(),
                             directory = prefs.groupBy == SessionGroupBy.PROJECT, onEdit = { reorderOpen = true },
                             onToggle = ::toggle,
                             onMore = { g -> expanded = if (g.expanded) expanded - g.id else expanded + g.id },
@@ -383,6 +416,13 @@ fun SessionsTab(
                                 onSwitch = { key -> keepNew = emptySet(); pageChip = null; place = SessionsPlace.Project(key) },
                                 onFavorite = { key, on -> center.setFavorite(key, on) },
                                 onChip = { pageChip = it }, onEdit = { reorderOpen = true },
+                                coding = settings.codingProjects.filterValues { it }.keys, sorts = settings.projectSorts.mapValues { ProjectSort.of(it.value) },
+                                repository = repos.available,
+                                onSettings = { key -> sheet = ProjectSheet.Settings(key) },
+                                onCoding = { key, on -> center.setCodingProject(key, on) },
+                                onSort = { key, sort -> center.setProjectSort(key, sort) },
+                                onRepository = { key -> sheet = ProjectSheet.Repository(key) },
+                                onFiles = { key -> sheet = ProjectSheet.Files(key, botFilter ?: projectOwner(projects, key) ?: homeBot) },
                             ),
                         ) { it ->
                             val row = it.row
@@ -520,6 +560,7 @@ private fun LazyListScope.sessionGroups(
     names: Map<String, String>,
     colors: Map<String, Int>,
     botNames: Map<String, String>,
+    emojis: Map<String, String>,
     directory: Boolean,
     onEdit: () -> Unit,
     onToggle: (SessionGroup) -> Unit,
@@ -538,7 +579,7 @@ private fun LazyListScope.sessionGroups(
             g.id == SessionListPipeline.otherAppsId -> item("g-" + g.id) {
                 OtherAppsLine(g.total, g.platforms.joinToString(", ") { ChatSource.folderLabel(it) }, g.waiting, onOtherApps)
             }
-            g.id == SessionListPipeline.pageId -> item("g-page") { ProjectPageHeader(g, names, colors, page) { onNewInProject(g.pageKey ?: SessionProjects.homeKey) } }
+            g.id == SessionListPipeline.pageId -> item("g-page") { ProjectPageHeader(g, names, colors, emojis, page) { onNewInProject(g.pageKey ?: SessionProjects.homeKey) } }
             SessionListPipeline.isProject(g.id) && place == SessionsPlace.List -> {
                 val key = SessionListPipeline.projectKey(g.id) ?: continue
                 val home = key == SessionProjects.homeKey
@@ -555,7 +596,7 @@ private fun LazyListScope.sessionGroups(
                         key = key, title = if (home) SessionProjects.homeLabel else projectLabel(key, names),
                         home = home, color = colors[key], status = ProjectRowWords.status(g), state = g.digestState,
                         preview = ProjectRowWords.preview(g, home),
-                        favorite = g.favorite, onClick = { onProject(key) }, onNewChat = { onNewInProject(key) },
+                        favorite = g.favorite, onClick = { onProject(key) }, onNewChat = { onNewInProject(key) }, emoji = emojis[key],
                     )
                 }
             }
@@ -760,6 +801,16 @@ internal data class PageControls(
     val onFavorite: (String, Boolean) -> Unit = { _, _ -> },
     val onChip: (SessionStatusChip?) -> Unit = {},
     val onEdit: () -> Unit = {},
+    /** [project-menu] ⋯ › Coding Project, Sort, Repository…, Project Settings…, Files (upstream `ProjectPage.moreMenu`). */
+    val coding: Set<String> = emptySet(),
+    val sorts: Map<String, ProjectSort> = emptyMap(),
+    /** The gateway keeps linked repositories (or its read failed and Repository… may retry it). */
+    val repository: Boolean = false,
+    val onSettings: (String) -> Unit = {},
+    val onCoding: (String, Boolean) -> Unit = { _, _ -> },
+    val onSort: (String, ProjectSort) -> Unit = { _, _ -> },
+    val onRepository: (String) -> Unit = {},
+    val onFiles: (String) -> Unit = {},
 )
 
 /**
@@ -768,7 +819,7 @@ internal data class PageControls(
  * at the right "12 open chats", a menu that shows only what needs you, is new or is working.
  */
 @Composable
-private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, colors: Map<String, Int>, controls: PageControls, onNewChat: () -> Unit) {
+private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, colors: Map<String, Int>, emojis: Map<String, String>, controls: PageControls, onNewChat: () -> Unit) {
     val key = g.pageKey ?: SessionProjects.homeKey
     val home = key == SessionProjects.homeKey
     val name = projectLabel(key, names)
@@ -780,7 +831,7 @@ private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, color
     val favorite = key in controls.favorites
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp).testTag("sessions.page")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ProjectTile(key, home, 40.dp, colors[key], name = name)
+            ProjectTile(key, home, 40.dp, colors[key], name = name, emoji = emojis[key])
             Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f)) {
                 Row(
@@ -806,7 +857,19 @@ private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, color
                 }
                 HQMenu(more, { more = false }) {
                     HQMenuItem("New Chat", Icons.Outlined.Edit) { more = false; onNewChat() }
-                    if (folder != null) HQMenuItem("Folder Details", Icons.Outlined.Info) { more = false; details = true }
+                    if (folder != null) {
+                        HQMenuItem("Files", Icons.Outlined.Folder) { more = false; controls.onFiles(key) }
+                        HQMenuItem("Folder Details", Icons.Outlined.Info) { more = false; details = true }
+                    }
+                    HQMenuDivider()
+                    HQMenuItem("Project Settings…", Icons.Outlined.Settings) { more = false; controls.onSettings(key) }
+                    val coding = key in controls.coding
+                    if (!home) HQMenuItem("Coding Project", Icons.Outlined.Code, checked = coding) { more = false; controls.onCoding(key, !coding) }
+                    val sort = controls.sorts[key] ?: ProjectSort.NEEDS_ME_FIRST
+                    HQSubmenu("Sort", Icons.AutoMirrored.Rounded.Sort, value = sort.title) {
+                        ProjectSort.entries.forEach { s -> HQMenuItem(s.title, checked = s == sort) { more = false; controls.onSort(key, s) } }
+                    }
+                    if (!home && coding && controls.repository) HQMenuItem("Repository…", Icons.Outlined.AccountTree) { more = false; controls.onRepository(key) }
                     HQMenuDivider()
                     HQMenuItem("Reorder Projects") { more = false; controls.onEdit() }
                 }

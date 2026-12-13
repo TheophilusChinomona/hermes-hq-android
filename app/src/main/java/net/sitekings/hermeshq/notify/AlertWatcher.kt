@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.AppModel
 import net.sitekings.hermeshq.chat.Ask
 import net.sitekings.hermeshq.model.BOT_CHAT_TITLE
+import net.sitekings.hermeshq.sessions.sessionsCenter
 
 /**
  * Turns what the app already watches into alerts (upstream PushPolicy/ViewingRules, local edition):
@@ -31,6 +32,8 @@ class AlertWatcher(private val model: AppModel, private val notifier: Notifier, 
                     val key = "${r.profile}/${r.id}"
                     val prev = seenReplies.put(key, r.sortTime)
                     if (prev == null || r.sortTime <= prev || !r.unread) continue
+                    // [project-mute] A project on Only When It Needs Me or Mute keeps finished replies quiet.
+                    if (projectQuiet(r.cwd, r.profile)) continue
                     reply(ChatTarget(r.id, r.profile, r.displayTitle), model.ownerName(r.profile), r.displayTitle, r.preview, bot = false)
                 }
             }
@@ -57,6 +60,10 @@ class AlertWatcher(private val model: AppModel, private val notifier: Notifier, 
             }
         }
     }
+
+    private fun projectQuiet(cwd: String?, profile: String): Boolean = runCatching {
+        model.sessionsCenter(notifier.context).notifyLevel(cwd, profile) != net.sitekings.hermeshq.sessions.ProjectNotify.ALL
+    }.getOrDefault(false)
 
     fun reset() { seenReplies.clear(); seenAsks.clear() }
 

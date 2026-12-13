@@ -220,6 +220,34 @@ class SessionListPipelineTest {
         assertTrue(groups[3].collapsed); assertEquals(1, groups[3].total)
     }
 
+    private fun page(rows: List<SessionItem>, edit: (SessionListInput) -> SessionListInput = { it }): List<SessionGroup> {
+        val byProfile = mapOf("default" to listOf(SessionProject("w", "Work", "/w", listOf("/w"))))
+        return SessionListPipeline.groups(edit(SessionListInput(live = rows, projectsByProfile = byProfile,
+            projects = SessionProjects.menuEntries(byProfile, listOf("default")), now = now, zone = SessionListPipeline.utc,
+            prefs = SessionsViewPrefs(groupBy = SessionGroupBy.PROJECT, projectFilter = setOf("/w")))))
+    }
+
+    @Test fun projectSortNewestAndByStatus() {
+        val rows = listOf(chat("a", ago = 10.0, cwd = "/w"), chat("n", ago = 30.0, status = SessionStatus.NEEDS_INPUT, cwd = "/w"),
+            chat("w", ago = 20.0, status = SessionStatus.WORKING, cwd = "/w"))
+        assertEquals(listOf("n", "w", "a"), page(rows).first { it.id == "state-active" }.sessions.map { it.id })
+        val newest = page(rows) { it.copy(projectSorts = mapOf("/w" to ProjectSort.NEWEST)) }
+        assertEquals(listOf("a", "w", "n"), newest.first { it.id == "state-active" }.sessions.map { it.id })
+        val byStatus = page(rows) { it.copy(projectSorts = mapOf("/w" to ProjectSort.BY_STATUS)) }
+        assertEquals(listOf(SessionListPipeline.pageId, "state-needs", "state-working", "state-earlier"), byStatus.map { it.id })
+        assertEquals("Needs You", byStatus[1].title)
+    }
+
+    @Test fun quietChatsMoveToDoneAfterTheProjectsDays() {
+        val rows = listOf(chat("fresh", ago = 3_600.0, cwd = "/w"), chat("stale", ago = 86_400.0 * 8, cwd = "/w"),
+            chat("pin", ago = 86_400.0 * 9, pinned = true, cwd = "/w"), chat("asks", ago = 86_400.0 * 9, status = SessionStatus.NEEDS_INPUT, cwd = "/w"))
+        val plain = page(rows)
+        assertTrue(plain.none { it.id == "state-done" })
+        val ruled = page(rows) { it.copy(projectAutoDone = mapOf("/w" to ProjectAutoDone(days = 7)), openGroups = setOf("state-done")) }
+        assertEquals(listOf("stale"), ruled.first { it.id == "state-done" }.sessions.map { it.id })
+        assertEquals(listOf("asks", "fresh"), ruled.first { it.id == "state-active" }.sessions.map { it.id })
+    }
+
     @Test fun chipCountsAndChipList() {
         val rows = listOf(chat("u", status = SessionStatus.UNREAD), chat("w", status = SessionStatus.WORKING), chat("n", status = SessionStatus.NEEDS_INPUT), chat("i"))
         val input = SessionListInput(live = rows, now = now, zone = SessionListPipeline.utc)

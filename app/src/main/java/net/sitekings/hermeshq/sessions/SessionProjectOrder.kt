@@ -123,10 +123,13 @@ data class SessionSyncedProjects(
          * The document written back with a new project order and favorites: every other part kept as it was, `at` past
          * the one read. Null when there is no document to amend (this device never writes one of its own).
          */
-        fun amended(envelope: JsonElement?, order: List<String>, favorites: List<String>, nowMs: Double, device: String): JsonObject? {
+        fun amended(
+            envelope: JsonElement?, order: List<String>, favorites: List<String>, nowMs: Double, device: String,
+            parts: Map<String, JsonElement> = emptyMap(),
+        ): JsonObject? {
             val env = envelope as? JsonObject ?: return null
             val data = env["data"] as? JsonObject ?: return null
-            val nextData = JsonObject(data + mapOf(
+            val nextData = JsonObject(data + parts + mapOf(
                 "projectOrder" to JsonArray(order.map(::JsonPrimitive)),
                 "favoriteProjects" to JsonArray(favorites.map(::JsonPrimitive)),
             ))
