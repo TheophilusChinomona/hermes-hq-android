@@ -70,6 +70,7 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
                 }
             }
             ActionRow("Add Gateway…") { model.addGateway() }
+            ActionRow(net.sitekings.hermeshq.cloud.CloudCopy.MENU_TITLE) { net.sitekings.hermeshq.cloud.GatewaySheets.openCloud() }
         }
         if (current != null) {
             val row = accounts.firstOrNull { it.key == current.key } ?: current
@@ -80,6 +81,9 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
                 NavRow("Name", currentTitle) { rename = row }
                 InfoRow("Address", GatewayNaming.host(current.url, port = true))
                 InfoRow("Account", GatewayNaming.accountName(current))
+                if (net.sitekings.hermeshq.cloud.CloudCopy.isCloud(current.url)) {
+                    ActionRow(net.sitekings.hermeshq.cloud.CloudCopy.MANAGE_AGENT) { net.sitekings.hermeshq.cloud.GatewaySheets.openCloud(current.url) }
+                }
             }
             accounts.filter { it.key != current.key }.takeIf { it.isNotEmpty() }?.let { others ->
                 group("remove", footer = "Remove a gateway you no longer use. Its sign-in and chats leave this phone.") {

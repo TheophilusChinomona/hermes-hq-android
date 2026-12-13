@@ -15,6 +15,9 @@ object CloudCopy {
     const val TITLE = "Hermes Cloud"
     const val MENU_TITLE = "Hermes Cloud…"
     const val MANAGE_AGENT = "Manage Agent…"
+    /** The sign-in screen's entry (iOS OnboardingCopy.Cloud). */
+    const val ONBOARD_TITLE = "On Hermes Cloud"
+    const val ONBOARD_TEXT = "Nous runs it for you. Just sign in."
 
     const val HEADING = "Hermes, in the cloud"
     const val LEAD = "Nous runs a Hermes for you, around the clock. Make one here and HQ signs you in."

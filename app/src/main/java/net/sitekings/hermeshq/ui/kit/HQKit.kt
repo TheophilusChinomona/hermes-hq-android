@@ -211,15 +211,22 @@ fun GroupedColors(content: @Composable () -> Unit) {
  * [collapsed] is kept for callers and no longer changes the header.
  */
 @Composable
-fun LargeTitleHeader(title: String, @Suppress("UNUSED_PARAMETER") collapsed: Boolean = false, actions: @Composable RowScope.() -> Unit = {}) {
-    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+fun LargeTitleHeader(
+    title: String,
+    @Suppress("UNUSED_PARAMETER") collapsed: Boolean = false,
+    subtitle: (@Composable () -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 title, style = HQType.largeTitle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             actions()
         }
+        // [gateways] The gateway switcher's line (iOS's large subtitle), set with two or more saved gateways.
+        subtitle?.invoke()
     }
 }
 

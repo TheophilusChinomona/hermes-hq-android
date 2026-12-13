@@ -199,6 +199,12 @@ fun SignInScreen(model: AppModel, prefill: GatewayAccount?, reason: String?, onC
                 SignInCopy.DEMO_NOTE,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
             )
+            // [cloud] A Hermes that Nous hosts: Hermes Cloud lists the account's agents or makes the first.
+            HQCapsuleButton(net.sitekings.hermeshq.cloud.CloudCopy.ONBOARD_TITLE, prominent = false, enabled = !busy) { net.sitekings.hermeshq.cloud.GatewaySheets.openCloud() }
+            Text(
+                net.sitekings.hermeshq.cloud.CloudCopy.ONBOARD_TEXT,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
             if (onCancel != null) TextButton(onClick = onCancel) { Text("Cancel") }
             Spacer(Modifier.height(24.dp))
             Text(

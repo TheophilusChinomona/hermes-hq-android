@@ -331,7 +331,7 @@ fun SessionsTab(
                     }
                 }
             } else {
-                LargeTitleHeader("Sessions", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(sessionsList)) {
+                LargeTitleHeader("Sessions", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(sessionsList), subtitle = { net.sitekings.hermeshq.ui.GatewaySubtitle(model) }) {
                     Box {
                         HeaderCapsule(
                             filterLabel = SessionFilterWords.buttonLabel(filterState),
