@@ -8,6 +8,15 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Capabilities in depth, as on the iPhone: Skills, Tools, Connectors and Plugins tabs. Tools have setup pages (provider,
+  keys, one-time install, model, the terminal's backend) and show configuration issues; connectors can be added (web
+  address with sign-in or a token, or a command), signed in to, have single tools turned off, and show their masked
+  configuration and logs; plugins can be installed from Git, updated, configured and removed; skills have their own page
+  (SKILL.md, Lock), hub updates and hub search. Jobs can start from a blueprint and have a Cron Inbox, and Status &
+  Maintenance's update now offers the update channel, says what is still running first, and can cancel or hurry an
+  update and say how it ended. The demo gateway answers all of these with invented data.
+
 ## [0.4.1] - 2026-12-13
 
 ### Added

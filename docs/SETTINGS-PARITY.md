@@ -179,6 +179,37 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Bot Screen (row menu View / Watch Screen / Latest Screenshots, header tile) | page | `display.status`/`start`/`observe`, `/api/display/ws` (RFB 3.8), session messages | Done (`screen/`): live picture with pinch zoom, install / start / reconnect states, Latest Screenshots fallback; control via `display.lease.acquire`/`release` (Take Control, Give Back, End Their Control, trackpad pointer, two-finger wheel, keys and modifiers, paste). Missing: Tight/JPEG encodings, Mac helper input check, keeping a hold across relaunch |
 | Watch Browser (row menu More › Watch Browser) | page | `/api/plugins/hermes-hq-browser` (`/health`, `/activity`, `/bots`, `/sessions/<id>/watch`; legacy `dispatch-browser`) | Done (`browser/`): live page, why-no-browser states, Take Control / Give Back, trackpad, typing, back / forward / reload, copy / paste / select all, tabs and Follow, the bot's ask. Missing: address editing, page dialogs and choices, installing or updating the add-on, Browser Use Cloud |
 
+## Capabilities (App/Capabilities, HermesKit/Store/CapabilitiesStore+More) → `settings/bots/Capabilities*.kt`
+
+| Tab › Row | Control | Wire | Android |
+|---|---|---|---|
+| Tabs: Skills / Tools / Connectors / Plugins | seg | — | Done |
+| Skills › Updates (Update All) | button | `/api/skills/hub/updates`, `/api/skills/hub/update` | Done |
+| Skills › skill page (category, uses, On, Locked, SKILL.md, Uninstall) | page | `/api/skills/content`, `PUT /api/skills/lock`, `/api/skills/toggle` | Done (Lock only where the gateway reports it; Uninstall for hub skills) |
+| Skills › Skills Hub search | field | `/api/skills/hub/search` | Done (hidden on a Hermes without it) |
+| Tools › toolsets with use counts, Configuration Issues | switch / nav | `/api/tools/toolsets`, `/api/analytics/usage?days=365`, `/api/config/issues` | Done. iOS decodes `/api/config/issues` but shows it nowhere; Android shows it above the tools |
+| Tools › tool page (provider, keys, one-time install, model, terminal backend) | page | `/api/tools/toolsets/<n>/config\|provider\|models\|model`, `/api/env`, post-setup action, `/api/tools/terminal/backend(s)` | Done. Key values are typed once and never shown |
+| Tools › permission level (Auto-review / Needs approval) | menu | HQ add-on tool permissions | Missing (needs the add-on's permissions route; Android keeps on/off) |
+| Connectors › Add a Connector (web address with OAuth or bearer token, or a command) | sheet | `mcp.servers.add` (`bearer_token` apart from the config), `reload.mcp` | Done |
+| Connectors › connector page (state, On, Sign In, tools as rules, Remove) | page | `mcp.servers.list/status/test/remove`, `PUT /api/mcp/servers/<n>/tools` (remove-then-add fallback) | Done |
+| Connectors › Sign In (OAuth) | flow | `mcp.servers.oauth.start/callback/poll/cancel`, loopback redirect | Done (Custom Tab + `LoopbackRelay`; a preferred port is not supported) |
+| Connectors › Advanced (entry, logs) | page | `/api/config` `mcp_servers`, `/api/logs` (`mcp` / `agent`) | Done, credentials masked (`McpEntryMask`) |
+| Connectors › catalog | list | MCP catalog | N/A (removed in Hermes v1.0.0) |
+| Plugins › list with switches and update badge | switch / nav | `plugins.manage` list / toggle | Done |
+| Plugins › plugin page (Update, settings, Uninstall) | page | `plugins.manage` update / settings / remove | Done (secret settings typed once, never shown) |
+| Plugins › Install from Git (pin, inspect, consent) | sheet | `plugins.manage` inspect / install | Done |
+| Plugins › Find Plugins | nav | Marketplace | Done (the More › Marketplace page) |
+
+## Jobs and Status & Maintenance (App/Pages/Jobs, App/Pages/More/CommandCenter)
+
+| Page › Row | Control | Wire | Android |
+|---|---|---|---|
+| Jobs › blueprints after the list, "Start from" form | rows / sheet | `GET /api/cron/blueprints`, `POST /api/cron/blueprints/instantiate` | Done (`pages/jobs/JobBlueprints.kt`, `JobTemplatesInbox.kt`; a separate form, not a picker inside the editor) |
+| Jobs › Inbox (All / Unread, mark read) | page | `inbox.list`, `inbox.read` | Done (hidden on a gateway without it) |
+| Jobs › job run history | list | REST `/api/cron/jobs/<id>/runs` | Done (`cron.runs` is OpenClaw-only) |
+| Status & Maintenance › Update Channel | menu | `POST /api/hermes/update/channel` | Done |
+| Status & Maintenance › Update (active work, force, cancel, escalate, receipt) | flow | `/api/hermes/update/active-work`, `/api/hermes/update`, `/cancel`, `/receipt` | Done. Missing: the iOS step-by-step sheet (Android shows the action's log) |
+
 ## Look and feel
 
 - Rows are at least 44 dp with 17 sp body text.
