@@ -403,16 +403,16 @@ internal class DemoState(val startedAt: Double) {
         """.trimIndent()
 
         val TOOLSETS = """
-            [{"name":"web","label":"Web","description":"Search and read web pages","enabled":true,"configured":true},
-             {"name":"terminal","label":"Terminal","description":"Run commands on the computer","enabled":true,"configured":true},
-             {"name":"memory","label":"Memory","description":"Remember what matters between chats","enabled":true,"configured":true},
-             {"name":"image_gen","label":"Image Generation","description":"Make pictures from words","enabled":false,"configured":false}]
+            [{"name":"web","label":"Web","description":"Search and read web pages","enabled":true,"configured":true,"tools":["web_search","web_extract"]},
+             {"name":"terminal","label":"Terminal","description":"Run commands on the computer","enabled":true,"configured":true,"tools":["terminal","process"]},
+             {"name":"memory","label":"Memory","description":"Remember what matters between chats","enabled":true,"configured":true,"tools":["memory"]},
+             {"name":"image_gen","label":"Image Generation","description":"Make pictures from words","enabled":false,"configured":false,"tools":["image_generate"]}]
         """.trimIndent()
 
         val SKILLS = """
-            [{"name":"summarize","description":"Summaries of long pages and threads","category":"writing","enabled":true,"usage":14},
-             {"name":"calendar","description":"Read and change calendar events","category":"productivity","enabled":true,"usage":9},
-             {"name":"uptime","description":"Check websites and report slow answers","category":"devops","enabled":false,"usage":0}]
+            [{"name":"summarize","description":"Summaries of long pages and threads","category":"writing","enabled":true,"usage":14,"provenance":"hub","locked":false},
+             {"name":"calendar","description":"Read and change calendar events","category":"productivity","enabled":true,"usage":9,"provenance":"bundled","locked":true},
+             {"name":"uptime","description":"Check websites and report slow answers","category":"devops","enabled":false,"usage":0,"provenance":"local","locked":false}]
         """.trimIndent()
     }
 }

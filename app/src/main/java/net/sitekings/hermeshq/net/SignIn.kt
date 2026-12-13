@@ -204,7 +204,7 @@ object SignIn {
  * 10 s per request head, closes itself after 900 s.
  */
 class LoopbackRelay private constructor(private val server: ServerSocket) {
-    data class Callback(val code: String?, val error: String?, val state: String?)
+    data class Callback(val code: String?, val error: String?, val state: String?, val iss: String? = null)
 
     val port: Int get() = server.localPort
     val result = CompletableDeferred<Callback>()
@@ -261,7 +261,7 @@ class LoopbackRelay private constructor(private val server: ServerSocket) {
             runCatching { URLDecoder.decode(k, "UTF-8") to URLDecoder.decode(v, "UTF-8") }.getOrNull()
         }.toMap()
         if (q["code"] != null || q["error"] != null) {
-            result.complete(Callback(q["code"], q["error"], q["state"]))
+            result.complete(Callback(q["code"], q["error"], q["state"], q["iss"]))
             runCatching { server.close() }
         }
     }

@@ -47,6 +47,8 @@ class DemoGateway {
     private val open = CopyOnWriteArraySet<DemoSocket>()
     /** Each chat's turn counter: a stop or a new turn makes the old turn's scheduled frames stale. */
     private val turns = HashMap<String, Int>()
+    /** Cron Inbox deliveries marked read (`inbox.read`). */
+    private val inboxRead = HashSet<String>()
 
     /** Answers every request of the demo account's client; it never calls `proceed`, so nothing reaches the network. */
     val interceptor: Interceptor = object : Interceptor {
@@ -99,7 +101,10 @@ class DemoGateway {
             // Status & Maintenance: the update check and Recent Logs answer; the actions themselves stay offline-only.
             path == "/api/hermes/update/check" -> 200 to buildJsonObject {
                 put("behind", 0); put("update_available", false); put("can_apply", false); put("current_version", STATUS.str("version"))
+                put("install_method", "git"); put("channel", "stable"); put("channel_selectable", true)
             }
+            path == "/api/hermes/update/active-work" -> 200 to DemoExtras.ACTIVE_WORK
+            path == "/api/hermes/update/receipt" -> 200 to DemoExtras.RECEIPT
             path == "/api/logs" -> 200 to buildJsonObject {
                 put("file", q("file") ?: "agent")
                 val floor = when (q("level")) { "ERROR" -> setOf("ERROR"); "WARNING" -> setOf("ERROR", "WARNING"); else -> null }
@@ -187,7 +192,7 @@ class DemoGateway {
 
             // Settings
             path == "/api/config" -> when (method) {
-                "GET" -> 200 to s.config
+                "GET" -> 200 to JsonObject(s.config + ("mcp_servers" to DemoExtras.MCP_CONFIG))
                 else -> { body.obj("config")?.let { s.config = merged(s.config, it) }; ok() }
             }
             path == "/api/config/schema" -> 200 to HermesJson.parseToJsonElement(DemoState.SCHEMA)
@@ -221,6 +226,28 @@ class DemoGateway {
             path == "/api/tools/toolsets" -> 200 to HermesJson.parseToJsonElement(DemoState.TOOLSETS)
             path == "/api/skills" && method == "GET" -> 200 to HermesJson.parseToJsonElement(DemoState.SKILLS)
             path == "/api/skills/hub/official" -> 200 to buildJsonObject { put("skills", JsonArray(emptyList())) }
+            // Capabilities: tool setup, skill pages, hub search and updates, configuration issues (reads; writes accepted).
+            segments.size == 5 && path.startsWith("/api/tools/toolsets/") && segments[4] == "config" -> 200 to DemoExtras.toolsetConfig(segments[3])
+            segments.size == 5 && path.startsWith("/api/tools/toolsets/") && segments[4] == "models" -> 200 to DemoExtras.toolModels(segments[3])
+            path == "/api/tools/terminal/backends" -> 200 to DemoExtras.TERMINAL_BACKENDS
+            path == "/api/analytics/usage" && q("days") == "365" -> 200 to DemoExtras.TOOL_USAGE
+            path == "/api/skills/content" -> 200 to DemoExtras.skillContent(q("name") ?: "skill")
+            path == "/api/skills/hub/search" -> 200 to DemoExtras.hubSearch(q("q").orEmpty())
+            path == "/api/skills/hub/updates" -> 200 to DemoExtras.SKILL_UPDATES
+            path == "/api/config/issues" -> 200 to DemoExtras.CONFIG_ISSUES
+            path == "/api/cron/blueprints" -> 200 to DemoExtras.BLUEPRINTS
+            path == "/api/cron/blueprints/instantiate" && method == "POST" -> {
+                val key = body.str("blueprint") ?: throw DemoRefusal(422, "blueprint is required")
+                val bp = DemoExtras.BLUEPRINTS.asObj()?.arr("blueprints")?.firstOrNull { it.asObj()?.str("key") == key }?.asObj()
+                    ?: throw DemoRefusal(404, "Blueprint not found")
+                val job = buildJsonObject {
+                    put("id", s.newId("job")); put("profile", profile ?: "default"); put("name", bp.str("title") ?: key)
+                    put("prompt", bp.str("description") ?: ""); put("enabled", true); put("state", "scheduled"); put("deliver", "local")
+                    put("schedule", buildJsonObject { put("kind", "cron"); put("expr", "30 7 * * *"); put("display", "Every day at 7:30") })
+                }
+                s.jobs += job
+                200 to job
+            }
 
             // Jobs
             path == "/api/cron/jobs" && method == "GET" ->
@@ -245,7 +272,7 @@ class DemoGateway {
                         "DELETE" -> { s.jobs.removeAt(i); ok() }
                         else -> store(JsonObject(job + (body.obj("updates") ?: body)))
                     }
-                    "runs" -> 200 to buildJsonObject { put("runs", JsonArray(emptyList())) }
+                    "runs" -> 200 to DemoExtras.runs(segments[3])
                     "pause" -> store(JsonObject(job + mapOf("enabled" to JsonPrimitive(false), "state" to JsonPrimitive("paused"))))
                     "resume" -> store(JsonObject(job + mapOf("enabled" to JsonPrimitive(true), "state" to JsonPrimitive("scheduled"))))
                     "trigger" -> store(JsonObject(job + mapOf("last_run_at" to JsonPrimitive(java.time.OffsetDateTime.now().toString()), "last_status" to JsonPrimitive("ok"))))
@@ -402,13 +429,22 @@ class DemoGateway {
             "config.set" -> buildJsonObject { put("ok", true); p["value"]?.let { put("value", it) } }
             "commands.catalog" -> buildJsonObject { put("commands", JsonArray(emptyList())) }
             "model.options" -> DemoUsage.modelOptions(HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS).asObj()!!, System.currentTimeMillis())
-            "mcp.servers.list", "mcp.servers.status" -> buildJsonObject { put("servers", JsonArray(emptyList())) }
+            "mcp.servers.list" -> DemoExtras.MCP_SERVERS
+            "mcp.servers.status" -> DemoExtras.MCP_STATUS
+            "mcp.servers.test" -> DemoExtras.mcpTest(p.str("name") ?: "")
+            "inbox.list" -> DemoExtras.inbox(inboxRead)
+            "inbox.read" -> {
+                val sid = p.str("session_id") ?: throw RpcError(4000, "session_id is required")
+                if (p.bool("read") != false) inboxRead += sid else inboxRead -= sid
+                buildJsonObject { put("session_id", sid); put("unread", sid !in inboxRead) }
+            }
             "plugins.manage" -> if (p.str("action") == "list") buildJsonObject {
                 put("plugins", buildJsonArray {
                     add(buildJsonObject {
                         put("name", net.sitekings.hermeshq.settings.PluginWatch.PUSH); put("status", "enabled")
                         put("version", net.sitekings.hermeshq.settings.PluginWatch.WANTED_VERSION); put("update_available", false)
                     })
+                    add(DemoExtras.EXTRA_PLUGIN)
                 })
             } else throw RpcError(-32601, NOT_AVAILABLE)
             "vault.list" -> buildJsonObject { put("items", JsonArray(emptyList())); put("entries", JsonArray(emptyList())) }

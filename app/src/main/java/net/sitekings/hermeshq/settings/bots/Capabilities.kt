@@ -2,7 +2,11 @@ package net.sitekings.hermeshq.settings.bots
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -50,10 +56,13 @@ import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
 import java.net.URLEncoder
 
-enum class CapabilityTab(val label: String) { SKILLS("Skills"), CONNECTORS("Connectors") }
+enum class CapabilityTab(val label: String) { SKILLS("Skills"), TOOLS("Tools"), CONNECTORS("Connectors"), PLUGINS("Plugins") }
 
 /** One installed skill (`GET /api/skills?profile=`). */
-data class SkillRow(val name: String, val description: String, val category: String?, val enabled: Boolean, val usage: Int)
+data class SkillRow(
+    val name: String, val description: String, val category: String?, val enabled: Boolean, val usage: Int,
+    val provenance: String? = null, val locked: Boolean = false, val supportsLock: Boolean = false,
+)
 
 /** One skill Hermes offers (`GET /api/skills/hub/official`). */
 data class OfficialSkill(val identifier: String, val name: String, val description: String, val installed: Boolean)
@@ -62,11 +71,14 @@ data class OfficialSkill(val identifier: String, val name: String, val descripti
 data class Connector(val name: String, val enabled: Boolean, val plugin: String?, val status: String?, val tools: Int)
 
 /** The wire behind Skills and Connectors (spec 3x-capabilities §9.1–9.2). Nothing here logs a value. */
-class CapabilitiesApi(private val conn: GatewayConnection, val profile: String) {
-    private val q get() = listOf("profile" to profile)
+class CapabilitiesApi(internal val conn: GatewayConnection, val profile: String) {
+    internal val q get() = listOf("profile" to profile)
 
     suspend fun skills(): List<SkillRow> = rows(conn.http.json("GET", "/api/skills", q)).map {
-        SkillRow(it.str("name") ?: "", it.str("description") ?: "", it.str("category"), it.bool("enabled") ?: true, it.int("usage") ?: 0)
+        SkillRow(
+            it.str("name") ?: "", it.str("description") ?: "", it.str("category"), it.bool("enabled") ?: true, it.int("usage") ?: 0,
+            provenance = it.str("provenance"), locked = it.bool("locked") ?: false, supportsLock = it["locked"] != null,
+        )
     }.filter { it.name.isNotEmpty() }
 
     suspend fun official(): List<OfficialSkill> {
@@ -87,16 +99,10 @@ class CapabilitiesApi(private val conn: GatewayConnection, val profile: String) 
     suspend fun runHub(install: Boolean, id: String): String? {
         val path = if (install) "/api/skills/hub/install" else "/api/skills/hub/uninstall"
         val body = buildJsonObject { if (install) put("identifier", id) else put("name", id) }
-        val action = conn.http.json("POST", path, q, body).asObj()?.str("name") ?: return null
-        val enc = URLEncoder.encode(action, "UTF-8").replace("+", "%20")
-        repeat(150) {
-            delay(1_200)
-            val s = conn.http.json("GET", "/api/actions/$enc/status", listOf("lines" to "200")).asObj() ?: return@repeat
-            if (s.bool("running") == true) return@repeat
-            val code = s.int("exit_code") ?: 0
-            return if (code == 0) null else failureLine(s.arr("lines"))
+        val s = try { runAction(path, body, ceilingMs = 180_000) } catch (e: net.sitekings.hermeshq.net.GatewayError) {
+            if (e.code == "timeout") return "It’s still working on your gateway. Check again in a moment." else throw e
         }
-        return "It’s still working on your gateway. Check again in a moment."
+        return if (s.ok) null else failureLine(JsonArray(s.lines.map { kotlinx.serialization.json.JsonPrimitive(it) }))
     }
 
     suspend fun connectors(): List<Connector> {
@@ -164,155 +170,111 @@ class CapabilitiesApi(private val conn: GatewayConnection, val profile: String) 
     }
 }
 
-/** Skills and Connectors for one bot (default: the gateway's own), as two tabs. */
+/** A page inside Capabilities (pushed over the four lists; Back steps out of it). */
+sealed class CapPage {
+    data class Skill(val name: String) : CapPage()
+    data class Tool(val name: String, val label: String) : CapPage()
+    data class Connector(val name: String) : CapPage()
+    data class ConnectorAdvanced(val name: String) : CapPage()
+    data object AddConnector : CapPage()
+    data class Plugin(val name: String) : CapPage()
+    data object InstallPlugin : CapPage()
+    data object FindPlugins : CapPage()
+}
+
+/**
+ * Capabilities for one bot (default: the gateway's own), upstream `CapabilitiesHub`: Skills, Tools, Connectors and
+ * Plugins as four tabs, each row opening its own page (a skill's SKILL.md, a tool's setup, a connector's tools and
+ * sign-in, a plugin's settings).
+ */
 @Composable
 fun CapabilitiesScreen(model: AppModel, profile: String, tab: CapabilityTab, onBack: () -> Unit) {
-    var current by remember { mutableStateOf(tab) }
+    var current by rememberSaveable { mutableStateOf(tab) }
+    val stack = remember { mutableStateListOf<CapPage>() }
     val conn = model.connection
-    val title = model.botFor(profile)?.name?.let { "$it’s ${current.label}" } ?: current.label
     if (conn == null) {
         SettingsPage(current.label, onBack) { item { SectionFooter("Not connected to your gateway.") } }
         return
     }
     val api = remember(conn, profile) { CapabilitiesApi(conn, profile) }
-    SettingsPage(if (profile == "default") current.label else title, onBack) {
-        item {
-            Segmented(null, CapabilityTab.entries.map { it.name }, CapabilityTab.entries.associate { it.name to it.label }, current.name) {
-                current = CapabilityTab.valueOf(it)
+    val bot = model.botFor(profile)?.name ?: if (profile == "default") "Hermes" else ConnectorTitle.title(profile)
+    fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+    val open: (CapPage) -> Unit = { stack.add(it) }
+    androidx.activity.compose.BackHandler(enabled = stack.isNotEmpty()) { pop() }
+    when (val top = stack.lastOrNull()) {
+        null -> {
+            val title = if (profile == "default") current.label else "$bot’s ${current.label}"
+            SettingsPage(title, onBack) {
+                item {
+                    Segmented(null, CapabilityTab.entries.map { it.name }, CapabilityTab.entries.associate { it.name to it.label }, current.name) {
+                        current = CapabilityTab.valueOf(it)
+                    }
+                }
+                item(key = current.name) {
+                    when (current) {
+                        CapabilityTab.SKILLS -> SkillsBody(api, open)
+                        CapabilityTab.TOOLS -> ToolsBody(api, bot, open)
+                        CapabilityTab.CONNECTORS -> ConnectorsBody(api, bot, open)
+                        CapabilityTab.PLUGINS -> PluginsBody(api, bot, open)
+                    }
+                }
             }
         }
-        when (current) {
-            CapabilityTab.SKILLS -> skillsContent(api)
-            CapabilityTab.CONNECTORS -> connectorsContent(api)
-        }
+        is CapPage.Skill -> SkillPage(api, top.name, ::pop)
+        is CapPage.Tool -> ToolPage(api, bot, top.name, top.label, ::pop)
+        is CapPage.Connector -> ConnectorPage(api, bot, top.name, open, ::pop)
+        is CapPage.ConnectorAdvanced -> ConnectorAdvancedPage(api, top.name, ::pop)
+        CapPage.AddConnector -> AddConnectorPage(api, bot, onDone = { added -> pop(); if (added != null) open(CapPage.Connector(added)) }, onCancel = ::pop)
+        is CapPage.Plugin -> PluginPage(api, bot, top.name, ::pop)
+        CapPage.InstallPlugin -> InstallPluginPage(api, bot, ::pop)
+        CapPage.FindPlugins -> net.sitekings.hermeshq.ui.more.MarketplaceScreen(model, ::pop)
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.skillsContent(api: CapabilitiesApi) {
-    item(key = "skills") { SkillsBody(api) }
-}
-
-private fun androidx.compose.foundation.lazy.LazyListScope.connectorsContent(api: CapabilitiesApi) {
-    item(key = "connectors") { ConnectorsBody(api) }
-}
-
+/** A row whose words open a page and whose switch changes it in place (a skill, a tool, a connector, a plugin). */
 @Composable
-private fun SkillsBody(api: CapabilitiesApi) {
+internal fun SwitchNavRow(title: String, help: String?, checked: Boolean, enabled: Boolean = true, badge: String? = null, onOpen: () -> Unit, onToggle: ((Boolean) -> Unit)?) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var installed by remember { mutableStateOf<List<SkillRow>?>(null) }
-    var offered by remember { mutableStateOf<List<OfficialSkill>>(emptyList()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf<String?>(null) }
-    var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var reload by remember { mutableStateOf(0) }
-
-    LaunchedEffect(api, reload) {
-        try {
-            installed = api.skills(); offered = api.official(); error = null
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            error = SettingsApi.errorText(e)
-        }
-    }
-    val list = installed
-    Column {
-        when {
-            list == null && error != null -> FailureCard("Skills failed to load. $error", onRetry = { error = null; reload++ })
-            list == null -> LoadingRow()
-            else -> {
-                net.sitekings.hermeshq.settings.SettingsGroup(header = "Installed") {
-                    list.sortedWith(compareByDescending<SkillRow> { it.usage }.thenBy { it.name }).forEach { s ->
-                        val caption = listOfNotNull(s.category, if (s.usage > 0) "used ${s.usage}×" else null).joinToString(" · ")
-                        SwitchRow(s.name, s.enabled, help = listOf(s.description, caption).filter { it.isNotBlank() }.joinToString("\n"), enabled = busy == null) { on ->
-                            Haptics.selection(context)
-                            installed = list.map { if (it.name == s.name) it.copy(enabled = on) else it }
-                            scope.launch {
-                                try { api.toggle(s.name, on) } catch (e: Exception) {
-                                    if (e is CancellationException) throw e
-                                    installed = list
-                                    failure = "Couldn’t Change ${s.name}" to SettingsApi.errorText(e)
-                                }
-                            }
-                        }
-                    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = HQType.body, color = HQColors.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                badge?.let {
+                    Spacer(Modifier.width(6.dp))
+                    Text(it, style = HQType.caption1, color = HQColors.tint, modifier = Modifier.clip(RoundedCornerShape(50)).background(HQColors.fill3).padding(horizontal = 6.dp, vertical = 1.dp))
                 }
-                val available = offered.filter { !it.installed && list.none { s -> s.name == it.name } }
-                if (available.isNotEmpty()) net.sitekings.hermeshq.settings.SettingsGroup(header = "Available from Hermes") {
-                    available.forEach { o ->
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(o.name, style = HQType.body, color = HQColors.label)
-                                if (o.description.isNotBlank()) Text(o.description, style = HQType.footnote, color = HQColors.label2)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            val working = busy == o.identifier
-                            Text(
-                                if (working) "Getting…" else "Get", style = HQType.headline, color = HQColors.tint,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(HQColors.fill3)
-                                    .clickable(enabled = busy == null) {
-                                        busy = o.identifier
-                                        scope.launch {
-                                            val why = try { api.runHub(true, o.identifier) } catch (e: Exception) {
-                                                if (e is CancellationException) throw e
-                                                SettingsApi.errorText(e)
-                                            }
-                                            busy = null
-                                            if (why == null) { Haptics.success(context); reload++ } else { Haptics.error(context); failure = "Couldn’t Get ${o.name}" to why }
-                                        }
-                                    }.padding(horizontal = 14.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
-                SectionFooter("Changes apply to new chats.")
             }
+            help?.takeIf { it.isNotBlank() }?.let { Text(it, style = HQType.footnote, color = HQColors.label2, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+        }
+        Spacer(Modifier.width(12.dp))
+        if (onToggle != null) {
+            Box(Modifier.clickable(enabled = enabled) { Haptics.selection(context); onToggle(!checked) }) {
+                net.sitekings.hermeshq.ui.kit.HQSwitch(checked, null)
+            }
+        } else {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(22.dp))
         }
     }
-    failure?.let { (t, m) -> FailureAlert(t, m, null) { failure = null } }
 }
 
+/** A plain line of words inside a group. */
 @Composable
-private fun ConnectorsBody(api: CapabilitiesApi) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var list by remember { mutableStateOf<List<Connector>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var reload by remember { mutableStateOf(0) }
+internal fun NoteLine(text: String, color: androidx.compose.ui.graphics.Color = HQColors.label2) {
+    Text(text, style = HQType.footnote, color = color, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp))
+}
 
-    LaunchedEffect(api, reload) {
-        while (true) {
-            try { list = api.connectors(); error = null } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                if (list == null) error = SettingsApi.errorText(e)
-            }
-            delay(10_000)
-        }
-    }
-    val rows = list
-    Column {
-        when {
-            rows == null && error != null -> FailureCard("Connectors failed to load. $error", onRetry = { error = null; reload++ })
-            rows == null -> LoadingRow()
-            rows.isEmpty() -> SectionFooter("No connectors yet. Add them in Hermes on your computer.")
-            else -> net.sitekings.hermeshq.settings.SettingsGroup(header = "Connectors") {
-                rows.forEach { c ->
-                    val words = listOfNotNull(CapabilitiesApi.statusWords(c), c.plugin?.let { "From plugin $it" }).joinToString("\n")
-                    SwitchRow(c.name, c.enabled, help = words, enabled = c.plugin == null) { on ->
-                        Haptics.selection(context)
-                        list = rows.map { if (it.name == c.name) it.copy(enabled = on) else it }
-                        scope.launch {
-                            try { api.setConnector(c.name, on); reload++ } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                list = rows
-                                failure = "Couldn’t Change ${c.name}" to SettingsApi.errorText(e)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    failure?.let { (t, m) -> FailureAlert(t, m, null) { failure = null } }
+/** A filled pill button ("Get", "Update", "Search"). */
+@Composable
+internal fun PillButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Text(
+        text, style = HQType.headline, color = if (enabled) HQColors.tint else HQColors.label3,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(HQColors.fill3).clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    )
+}
+
+/** Runs [work] with [busy] set; a failure becomes the "Couldn’t …" alert's words. */
+internal suspend fun <T> guarded(onFailure: (String) -> Unit, work: suspend () -> T): T? = try { work() } catch (e: Exception) {
+    if (e is CancellationException) throw e
+    onFailure(SettingsApi.errorText(e)); null
 }
