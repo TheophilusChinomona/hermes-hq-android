@@ -291,7 +291,9 @@ class HermesCloudClient(
     client: OkHttpClient = HttpBase.client,
     private val appVersion: String = "0",
 ) : CloudPortal {
-    private val http = client.newBuilder().followRedirects(false).followSslRedirects(false).cookieJar(okhttp3.CookieJar.NO_COOKIES).build()
+    // No silent retries: OkHttp would send a POST again after a dropped connection, and a create must go out once.
+    private val http = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        .cookieJar(okhttp3.CookieJar.NO_COOKIES).build()
     private val lock = Mutex()
     @Volatile private var sessionId: String? = null
     @Volatile private var initialized = false

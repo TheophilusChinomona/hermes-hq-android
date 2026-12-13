@@ -143,6 +143,7 @@ class PortalVault(context: Context) : PortalStore {
     override fun clear() = synchronized(lock) { file.delete(); Unit }
 
     private fun key(): SecretKey {
+        keyForTests?.let { return it }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
@@ -154,12 +155,16 @@ class PortalVault(context: Context) : PortalStore {
         return gen.generateKey()
     }
 
-    private companion object { const val ALIAS = "hermeshq.portal.v1" }
+    companion object {
+        private const val ALIAS = "hermeshq.portal.v1"
+        /** JVM tests only: Robolectric has no AndroidKeyStore. Never set in the app. */
+        @androidx.annotation.VisibleForTesting internal var keyForTests: SecretKey? = null
+    }
 }
 
 /** Portal's OAuth endpoints. No cookies, no redirects followed, nothing logged. */
 class PortalAuth(private val base: String = Portal.BASE, client: OkHttpClient = HttpBase.client) {
-    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).cookieJar(okhttp3.CookieJar.NO_COOKIES)
+    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).cookieJar(okhttp3.CookieJar.NO_COOKIES)
         .callTimeout(60, TimeUnit.SECONDS).build()
 
     /** RFC 7591: a public client for this one redirect. */
@@ -259,8 +264,9 @@ class PortalAuth(private val base: String = Portal.BASE, client: OkHttpClient = 
             is InterruptedIOException -> PortalError(PortalError.Kind.NETWORK, "Nous Portal took too long to answer.", mayHaveRun = true)
             is UnknownHostException -> PortalError(PortalError.Kind.NETWORK, "Couldn’t reach Nous Portal.")
             is java.net.ConnectException -> PortalError(PortalError.Kind.NETWORK, "Couldn’t reach Nous Portal.")
-            is SocketException, is java.io.EOFException -> PortalError(PortalError.Kind.NETWORK, "The connection to Nous Portal dropped.", mayHaveRun = true)
-            else -> PortalError(PortalError.Kind.NETWORK, "Couldn’t reach Nous Portal.")
+            is javax.net.ssl.SSLHandshakeException -> PortalError(PortalError.Kind.NETWORK, "Couldn’t reach Nous Portal.")
+            // Anything else (a dropped connection, "unexpected end of stream") may have come after the request went out.
+            else -> PortalError(PortalError.Kind.NETWORK, "The connection to Nous Portal dropped.", mayHaveRun = true)
         }
     }
 }
