@@ -187,7 +187,8 @@ your phone.
 
 1. **Run Hermes** on a computer you control. See the [Hermes Agent docs](https://hermes-agent.nousresearch.com/docs/).
 2. **Install HQ** from the [Google Play public beta](https://play.google.com/apps/testing/net.sitekings.hermeshq) (join
-   the test, then install from Play), or [build it yourself](#build-it-yourself).
+   the test, then install from Play), download the signed APK from the
+   [latest release](https://github.com/dmkjr/hermes-hq-android/releases/latest), or [build it yourself](#build-it-yourself).
 3. **Sign in.** Type your Hermes address; HQ checks it as you type. Then:
 
 | Way to sign in | What you do |
