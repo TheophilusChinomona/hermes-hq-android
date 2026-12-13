@@ -76,8 +76,9 @@ class ThemedHeadTest {
         assertEquals("robot", robot.themed?.theme)
         assertEquals("dark", robot.tile)
         val matrix = Head.parse(Json.parseToJsonElement("""{"theme":"matrix","form":"round","color":"mint","v":6}""") as JsonObject, "otto")!!
-        assertNull(matrix.themed)
-        assertEquals(Head.default("otto"), matrix)
+        assertEquals("matrix", matrix.themed?.theme)
+        assertEquals("none", matrix.tile)
+        assertNotNull(matrix.matrix)
         assertNull(record("""{"theme":"shape","form":"star","v":6}""").head.themed)
     }
 
@@ -99,13 +100,29 @@ class ThemedHeadTest {
 
         val opened = record("""{"theme":"orb","color":"lilac","seed":9,"v":6}""")
         assertEquals("orb", EditHeadState.startOf(opened, "ivy").theme)
-        assertEquals("shape", EditHeadState.startOf(record("""{"theme":"matrix","v":6}"""), "ivy").theme)
+        assertEquals("matrix", EditHeadState.startOf(record("""{"theme":"matrix","v":6}"""), "ivy").theme)
         assertEquals("shape", EditHeadState.startOf(record("""{"theme":"persona","v":6}"""), "ivy").theme)
 
         assertEquals(HeadRecord.PICKER_SHAPE_COLORS, EditHeadState.palette(shape))
         assertEquals(HeadRecord.PICKER_THEME_COLORS + "slate", EditHeadState.palette(robot.copy(color = "slate")))
         assertEquals("Robot, Sky, Cat", HeadLabels.summary(HeadRecord(theme = "robot", color = "sky", shape = "cat")))
         assertEquals("Dots, Mint, Voice", HeadLabels.summary(HeadRecord(theme = "dots", color = "mint", pattern = "wave")))
+    }
+
+    @Test fun matrixHeadsDrawTheirLEDs() {
+        val head = record("""{"theme":"matrix","form":"heart","color":"pink","v":6}""").head
+        val design = head.matrix!!
+        for (dark in listOf(false, true)) {
+            val bitmap = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888)
+            net.sitekings.hermeshq.ui.heads.MatrixDraw.draw(Canvas(bitmap), design, 120f, 60f, dark)
+            // The middle of the heart is lit; its top corner between the lobes is not (beyond the glow).
+            assertTrue((bitmap.getPixel(63, 63) ushr 24) == 0xFF || (bitmap.getPixel(57, 63) ushr 24) == 0xFF)
+            assertEquals(0, bitmap.getPixel(1, 118) ushr 24)
+            val acting = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888)
+            val effect = net.sitekings.hermeshq.ui.heads.MatrixDraw.effect(net.sitekings.hermeshq.model.BotMood.THINKING, design, 0.4)
+            net.sitekings.hermeshq.ui.heads.MatrixDraw.draw(Canvas(acting), design, 120f, 60f, dark, effect = effect)
+            assertFalse(acting.sameAs(bitmap))
+        }
     }
 
     @Test fun glyphTextIsEscaped() {

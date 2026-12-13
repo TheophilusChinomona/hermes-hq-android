@@ -53,14 +53,26 @@ data class HeadRecord(
         )
 
     /**
-     * The record a save writes (spec §7.5–7.6): never a hat, and never Character, which becomes a Shapes head. This
-     * build edits Shapes heads only, so a dot-matrix record is kept as it came (its outline untouched).
+     * The record a save writes (spec §7.5–7.6): never a hat, and never Character, which becomes a Shapes head. A
+     * dot-matrix head's form is its outline, with no glasses, antenna or ears.
      */
-    val forSaving: HeadRecord get() = (if (theme == "persona") themedAsShape else this).copy(hat = "none")
+    val forSaving: HeadRecord
+        get() {
+            val record = (if (theme == "persona") themedAsShape else this).copy(hat = "none")
+            if (record.theme != "matrix") return record
+            return record.copy(form = net.sitekings.hermeshq.model.MatrixSilhouette.stored(record.form).raw, specs = "none", antenna = "none", ears = "none")
+        }
 
     /** A saved head in another theme becomes a Shapes head with no board (`themed`, the editor's opening rule). */
     val themedAsShape: HeadRecord
-        get() = copy(theme = "shape", tile = if (theme != "shape") "none" else tile, form = if (form in FORMS) form else "round")
+        get() = copy(
+            theme = "shape", tile = if (theme != "shape") "none" else tile,
+            form = when {
+                theme == "matrix" -> net.sitekings.hermeshq.model.MatrixSilhouette.stored(form).shapesForm
+                form in FORMS -> form
+                else -> "round"
+            },
+        )
 
     /**
      * The picture the app draws: a drawn theme's record (Robot, Dots, Orb, Pixel, Emoji), else its Shapes colour, form,
@@ -76,6 +88,22 @@ data class HeadRecord(
 
     /** My Style applied to this bot: the style's look, this bot's colour, seed and glyph. */
     fun applyingStyle(style: HeadRecord): HeadRecord = style.copy(color = color, seed = seed, glyph = glyph, hat = "none").forSaving
+
+    /**
+     * A topic's robot words as a dot-matrix head's parts (upstream `applyMatrix`): the eyes it suits and, with [outline]
+     * (the first idea), the outline. The robot's antenna and ears and any mouth stay off.
+     */
+    fun applyingMatrix(topic: Map<String, String>, outline: Boolean): HeadRecord {
+        val outlines = mapOf("🛡️" to "shield", "🌵" to "leaf", "⛅️" to "cloud", "🌙" to "cloud", "🪐" to "round", "🧭" to "round",
+            "💻" to "square", "📊" to "square", "📅" to "square", "✉️" to "wide", "🕹️" to "wide", "🏡" to "arch", "🚀" to "drop",
+            "🍳" to "pebble", "🛠️" to "hex")
+        val looks = mapOf("happy" to "happy", "sleepy" to "sleepy", "heart" to "hearts", "sparkle" to "stars", "dots" to "dots", "surprised" to "ovals")
+        return copy(
+            form = topic["glyph"]?.let { outlines[it] }?.takeIf { outline } ?: form,
+            antenna = "none", ears = "none", mouth = "none",
+            look = topic["face"]?.let { looks[it] } ?: look,
+        )
+    }
 
     fun apply(parts: Map<String, String>): HeadRecord {
         var r = this
@@ -119,8 +147,8 @@ data class HeadRecord(
         val PICKER_SHAPE_COLORS = SHAPE_COLORS.filter { it !in RETIRED }
         /** The other themes' colours: the first eleven, less the retired ones (`pickerThemeColors`). */
         val PICKER_THEME_COLORS = THEME_COLORS.filter { it !in RETIRED }
-        /** The themes Edit Head offers, in its order (upstream `offeredThemes` less Matrix, which this build doesn't draw). */
-        val OFFERED_THEMES = listOf("shape", "robot", "dots", "orb", "pixel", "glyph")
+        /** The themes Edit Head offers, in its order (upstream `offeredThemes`). */
+        val OFFERED_THEMES = listOf("shape", "matrix", "robot", "dots", "orb", "pixel", "glyph")
         val ANTENNAS = listOf("none", "bulb", "twin", "bolt", "ring")
         val EARS = listOf("none", "headset", "bolts", "fins")
         val MOUTHS = listOf("none", "smile", "open", "cat", "grille")
@@ -132,8 +160,8 @@ data class HeadRecord(
         val SPECS = listOf("none", "shades", "aviators", "round", "monocle")
         val HATS = listOf("none", "crown", "halo", "sprout", "party", "bow", "beanie")
         val GLYPHS = listOf("✨", "🦊", "🧠", "🛰️", "🌵", "🐙", "⚡️", "🍋", "🪐", "🔧", "📚", "🎧", "🦉", "🧪", "🚀", "🎨", "🧭", "🫧")
-        /** The dot-matrix outlines (native iOS only), kept so a saved one parses. */
-        private val OUTLINES = listOf("round", "square", "tall", "wide", "pebble", "cloud", "arch", "shield", "drop", "leaf", "hex", "octagon", "heart")
+        /** The dot-matrix outlines (native only, in `form`). */
+        val OUTLINES: List<String> = net.sitekings.hermeshq.model.MatrixSilhouette.RAW
 
         /** FNV-1a 32-bit over the text's code points (`head.ts:185-189`). */
         fun nameHash(text: String): Long {
@@ -268,6 +296,18 @@ data class HeadRecord(
                 mouth = weighted(random, listOf("smile" to 4.0, "none" to 2.0, "cat" to 1.0, "open" to 1.0, "grille" to 1.0))
                 blush = random() < 0.2
             }
+            if (theme == "matrix") {
+                // Native only: drawn after every other field, so the other themes' sequences are the web's. Every
+                // outline equally; no glasses, antenna, ears or mouth.
+                val colour = offered(any(random, SHAPE_COLORS.filter { it != "slate" && it != "paper" }))
+                val outline = any(random, OUTLINES)
+                val matrixLook = weighted(random, listOf("slits" to 5.0, "ovals" to 2.0, "dots" to 2.0, "happy" to 1.0, "googly" to 1.0,
+                    "sleepy" to 0.7, "stars" to 0.6, "hearts" to 0.6))
+                weighted(random, listOf("none" to 6.0, "smile" to 2.0, "open" to 0.6, "cat" to 0.6, "grille" to 0.6))
+                val matrixBlush = random() < 0.15
+                return HeadRecord(theme, colour, seed, shape, face, visor, shell, "none", "none", "none", matrixBlush, hair, pattern, "none",
+                    eyes, glyph, outline, matrixLook, "none", "none")
+            }
             return HeadRecord(theme, color, seed, shape, face, visor, shell, antenna, ears, mouth, blush, hair, pattern, tile, eyes,
                 glyph, form, look, specs, "none")
         }
@@ -279,7 +319,10 @@ data class HeadRecord(
             return (0 until count).map { index ->
                 val head = roll(random, theme)
                 if (topic == null || index >= half) head
-                else head.apply(topic).copy(theme = theme, tile = if (theme == "shape") head.tile else head.apply(topic).tile)
+                else {
+                    val applied = head.apply(topic).copy(theme = theme, tile = if (theme == "shape" || theme == "matrix") head.tile else head.apply(topic).tile)
+                    if (theme == "matrix") applied.applyingMatrix(topic, outline = index == 0) else applied
+                }
             }
         }
 
@@ -347,6 +390,10 @@ object HeadLabels {
         "cobalt" to "Cobalt", "denim" to "Denim", "grape" to "Grape", "plum" to "Plum", "magenta" to "Magenta", "rose" to "Bubblegum", "wine" to "Wine",
         "caramel" to "Cocoa", "cocoa" to "Cocoa", "slate" to "Slate",
     )
+    /** A dot-matrix head's outline names (in `form`). */
+    val outlines = mapOf("round" to "Round", "square" to "Square", "tall" to "Tall", "wide" to "Wide", "pebble" to "Pebble",
+        "cloud" to "Cloud", "arch" to "Arch", "shield" to "Shield", "drop" to "Drop", "leaf" to "Leaf", "hex" to "Hex",
+        "octagon" to "Octagon", "heart" to "Heart")
     val tiles = mapOf("dark" to "Dark", "light" to "Light", "color" to "Color", "none" to "None")
     val themes = mapOf("robot" to "Robot", "persona" to "Character", "dots" to "Dots", "orb" to "Orb", "pixel" to "Pixel",
         "glyph" to "Emoji", "shape" to "Shapes", "matrix" to "Matrix")
@@ -365,6 +412,7 @@ object HeadLabels {
             "dots" -> patterns[h.pattern]
             "glyph" -> h.glyph
             "shape" -> forms[h.form]
+            "matrix" -> outlines[h.form]
             else -> null
         }
         return listOfNotNull(themes[h.theme] ?: h.theme, colors[h.color] ?: h.color, part).joinToString(", ")

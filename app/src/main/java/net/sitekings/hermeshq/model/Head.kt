@@ -18,9 +18,11 @@ data class Head(
      * `raw:profile:` entry point). Only [forBot] sets it: a head passed alone (Edit Head's preview) never shows a photo.
      */
     val photo: String? = null,
-    /** [themes] A Robot, Dots, Orb, Pixel or Emoji head's record (`HeadRecord`); null for a Shapes head. */
+    /** [themes] A Robot, Dots, Orb, Pixel, Emoji or Matrix head's record (`HeadRecord`); null for a Shapes head. */
     val themed: net.sitekings.hermeshq.settings.bots.HeadRecord? = null,
 ) {
+    /** [matrix] A dot-matrix head's design (its outline and LED colour), null for every other theme. */
+    val matrix: MatrixDesign? get() = themed?.takeIf { it.theme == "matrix" }?.let { MatrixDesign.of(color, form) }
 
     companion object {
         val COLOURS = listOf(
@@ -80,8 +82,8 @@ data class Head(
 
         /**
          * `HeadRecord.parse`: null unless the record names a known theme, shape or face. A Shapes head is drawn by its
-         * `form` (v6); a Robot, Dots, Orb, Pixel or Emoji head by its record (upstream `Head(record:)`); Character and
-         * Matrix (not drawn here) as the profile's default Shapes head.
+         * `form` (v6); a Robot, Dots, Orb, Pixel, Emoji or Matrix head by its record (upstream `Head(record:)`);
+         * Character as the profile's default Shapes head.
          */
         fun parse(record: JsonObject?, profile: String): Head? {
             record ?: return null
@@ -96,9 +98,13 @@ data class Head(
             return Head(color, form, seed, tile)
         }
 
-        /** A drawn theme's head from its record, null for Shapes, Character and Matrix. */
+        /** A drawn theme's head from its record (Matrix included: [matrix]), null for Shapes and Character. */
         fun themed(record: net.sitekings.hermeshq.settings.bots.HeadRecord?): Head? {
             record ?: return null
+            if (record.theme == "matrix") {
+                val outline = MatrixSilhouette.stored(record.form).raw
+                return Head(record.color, outline, record.seed.coerceIn(1, 2147483647), "none", themed = record.copy(form = outline))
+            }
             if (record.theme !in net.sitekings.hermeshq.ui.heads.ThemeHeadSvg.DRAWN_THEMES) return null
             return Head(record.color, "round", record.seed.coerceIn(1, 2147483647), record.tile.takeIf { it != "none" } ?: "dark", themed = record)
         }

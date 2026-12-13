@@ -96,8 +96,8 @@ class EditHeadState(val profile: String, opened: HeadRecord?, revision: Int) {
     }
 
     companion object {
-        /** Themes this build draws and edits; a Character or Matrix head opens as a Shapes head. */
-        fun edits(theme: String): Boolean = theme == "shape" || theme in net.sitekings.hermeshq.ui.heads.ThemeHeadSvg.DRAWN_THEMES
+        /** Themes this build draws and edits; a Character head opens as a Shapes head. */
+        fun edits(theme: String): Boolean = theme == "shape" || theme == "matrix" || theme in net.sitekings.hermeshq.ui.heads.ThemeHeadSvg.DRAWN_THEMES
 
         fun startOf(record: HeadRecord?, profile: String): HeadRecord = when {
             record == null -> HeadRecord.defaultShapeRecord(profile)
@@ -106,18 +106,23 @@ class EditHeadState(val profile: String, opened: HeadRecord?, revision: Int) {
         }
 
         /**
-         * The draft in another theme (upstream `EditHeadModel.themed`): a Shapes head starts with no board; another
-         * theme can't go without one. A Shapes form carries over.
+         * The draft in another theme (upstream `EditHeadModel.themed`): a Shapes head starts with no board and a
+         * dot-matrix head never has one; another theme can't go without one. A Shapes form and a dot-matrix outline carry
+         * over as the nearest one.
          */
         fun themed(head: HeadRecord, theme: String): HeadRecord = head.copy(
             theme = theme,
-            tile = if (theme == "shape") "none" else if (head.tile == "none") "dark" else head.tile,
-            form = if (head.form in HeadRecord.FORMS) head.form else "round",
+            tile = if (theme == "shape" || theme == "matrix") "none" else if (head.tile == "none") "dark" else head.tile,
+            form = when {
+                theme == "matrix" -> net.sitekings.hermeshq.model.MatrixSilhouette.stored(head.form).raw
+                head.form in HeadRecord.FORMS -> head.form
+                else -> net.sitekings.hermeshq.model.MatrixSilhouette.stored(head.form).shapesForm
+            },
         )
 
-        /** Edit Head's colours: 20 for a Shapes head, the theme colours (plus the draft's own) for the others. */
+        /** Edit Head's colours: 20 for a Shapes or dot-matrix head, the theme colours (plus the draft's own) for the others. */
         fun palette(draft: HeadRecord): List<String> {
-            if (draft.theme == "shape") return HeadRecord.PICKER_SHAPE_COLORS
+            if (draft.theme == "shape" || draft.theme == "matrix") return HeadRecord.PICKER_SHAPE_COLORS
             val own = HeadRecord.offered(draft.color)
             return if (own in HeadRecord.PICKER_THEME_COLORS) HeadRecord.PICKER_THEME_COLORS else HeadRecord.PICKER_THEME_COLORS + own
         }
@@ -214,19 +219,21 @@ fun EditHeadScreen(model: AppModel, bot: Bot, onCancel: () -> Unit, onSaved: () 
                 item { GlyphField(draft.glyph) { text -> state.set(draft.copy(glyph = HeadRecord.cleanGlyph(kotlinx.serialization.json.JsonPrimitive(text)))) } }
             }
             "shape" -> strip("Shape", HeadRecord.FORMS, HeadLabels.forms, draft.form) { draft.copy(form = it) }
+            "matrix" -> strip("Shape", HeadRecord.OUTLINES, HeadLabels.outlines, draft.form) { draft.copy(form = it) }
         }
         item { Heading("Color", HeadLabels.colors[draft.color]) }
         item {
             ColorGrid(EditHeadState.palette(draft), HeadRecord.offered(draft.color)) { c -> Haptics.selection(context); state.set(draft.copy(color = c)) }
         }
-        item { Heading("Extras") }
+        // A dot-matrix head has no extras (every head turns to the right, toward the words beside it).
+        if (draft.theme != "matrix") item { Heading("Extras") }
         fun remixRow(label: String) = item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Remix", style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
                 net.sitekings.hermeshq.settings.BarButton(label) { Haptics.selection(context); state.remix() }
             }
         }
-        when (draft.theme) {
+        if (draft.theme != "matrix") when (draft.theme) {
             "robot" -> {
                 item {
                     Segmented("Antenna", HeadRecord.ANTENNAS, HeadLabels.antennas, draft.antenna) { v -> Haptics.selection(context); state.set(draft.copy(antenna = v)) }

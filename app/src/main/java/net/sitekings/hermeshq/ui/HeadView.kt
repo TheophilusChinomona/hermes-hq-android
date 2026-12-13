@@ -34,6 +34,9 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sign
 import net.sitekings.hermeshq.ui.heads.drawThemedHead
+import net.sitekings.hermeshq.ui.heads.MatrixDraw
+import net.sitekings.hermeshq.model.MatrixPose
+import androidx.compose.ui.graphics.nativeCanvas
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -68,6 +71,24 @@ fun HeadView(
     val dark = LocalHQDark.current
     val shape = remember(head) { HeadGeometry.outline(head) }
     val compact = size < 64.dp
+    // [matrix] A dot-matrix head: its LEDs drawn each frame it acts, a still picture otherwise.
+    head.matrix?.let { design ->
+        val shownMood = mood ?: if (working || liveWork) BotMood.THINKING else null
+        val player = rememberHeadPlayer(head, profile, shownMood, liveWork)
+        val points = size.value
+        Canvas(modifier.size(size)) {
+            val canvas = drawContext.canvas.nativeCanvas
+            val side = this.size.minDimension
+            val pose = player?.pose()
+            if (player == null || pose == null || shownMood == null && pose.act <= 0.0) {
+                MatrixDraw.draw(canvas, design, side, points, dark)
+            } else {
+                val effect = shownMood?.let { MatrixDraw.effect(it, design, player.frameNanos / 1e9) }
+                MatrixDraw.draw(canvas, design, side, points, dark, MatrixPose.of(pose.body, pose.eyes, max(pose.eyes.lids, (pose.lidsLeft + pose.lidsRight) / 2)), effect)
+            }
+        }
+        return
+    }
     // [themes] A drawn theme's pictures, made once per head and size (drawHead then finds them cached).
     head.themed?.let { record ->
         val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }
@@ -97,6 +118,11 @@ internal fun HeadFrame(head: Head, size: Dp, pose: HeadPose?, modifier: Modifier
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHead(
     head: Head, shape: HeadShape, dark: Boolean, compact: Boolean, pose: HeadPose? = null,
 ) {
+    head.matrix?.let { design ->
+        val matrixPose = pose?.let { MatrixPose.of(it.body, it.eyes, max(it.eyes.lids, (it.lidsLeft + it.lidsRight) / 2)) } ?: MatrixPose.LOOK
+        MatrixDraw.draw(drawContext.canvas.nativeCanvas, design, this.size.minDimension, this.size.minDimension / density, dark, matrixPose)
+        return
+    }
     head.themed?.let { record ->
         val pictures = net.sitekings.hermeshq.ui.heads.ThemedPictures.of(record, this.size.minDimension.toInt(), compact) ?: return
         drawThemedHead(pictures, pose)
