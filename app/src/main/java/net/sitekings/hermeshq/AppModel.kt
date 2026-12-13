@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -105,6 +106,137 @@ class AppModel(private val context: Context) {
 
     /** A chat an alert or a shortcut asked to open; the UI pushes it and clears this. */
     val pendingOpen = MutableStateFlow<net.sitekings.hermeshq.notify.ChatTarget?>(null)
+
+    // ---- [system] Reply from an alert, the reply peek, hermes:// links and shares ----------------------------------
+
+    /** Another chat's finished reply while HQ is on screen (upstream ReplyPeek). */
+    val peek = net.sitekings.hermeshq.notify.ReplyPeekState()
+
+    /** Short notices over the app ("Already connected to …", "That isn’t available on Android yet."). */
+    val linkNotice = MutableStateFlow<String?>(null)
+
+    /** A connect link's address waiting for "Add a Gateway?" while signed in. */
+    val connectAsk = MutableStateFlow<String?>(null)
+
+    /** The address a connect link put in the sign-in form (the form fills it once; nothing signs in by itself). */
+    val signInAddress = MutableStateFlow<String?>(null)
+
+    /** What another app shared, waiting for a bot to be picked (nothing is sent until the person sends it). */
+    val pendingShare = MutableStateFlow<net.sitekings.hermeshq.links.SharedItems?>(null)
+
+    private val heldLinks = net.sitekings.hermeshq.links.DeepLinkQueue()
+    private var sessionLinkJob: Job? = null
+
+    /** A hermes:// link from outside the app. Anything that fails a bound is ignored. */
+    fun openLink(raw: String?) {
+        val link = net.sitekings.hermeshq.links.DeepLink.parse(raw) ?: return
+        val phase = _phase.value
+        when (link) {
+            is net.sitekings.hermeshq.links.DeepLink.Connect -> when (phase) {
+                is Phase.SignedOut -> signInAddress.value = link.address
+                is Phase.SignedIn -> {
+                    if (net.sitekings.hermeshq.links.ConnectLinkRule.sameGateway(phase.account, link.address)) {
+                        linkNotice.value = net.sitekings.hermeshq.links.ConnectLinkRule.alreadyConnected(phase.account.displayHost)
+                    } else connectAsk.value = link.address
+                }
+                else -> heldLinks.hold(raw!!)
+            }
+            is net.sitekings.hermeshq.links.DeepLink.Session -> {
+                if (phase !is Phase.SignedIn) { heldLinks.hold(raw!!); return }
+                openSessionLink(link.id)
+            }
+            is net.sitekings.hermeshq.links.DeepLink.Other -> {
+                if (phase is Phase.SignedIn) linkNotice.value = net.sitekings.hermeshq.links.DeepLink.unavailable("Android")
+            }
+        }
+    }
+
+    /** "Add a Gateway?" › Continue: the sign-in form for a new gateway, with the link's address in it. */
+    fun continueConnect() {
+        val address = connectAsk.value ?: return
+        connectAsk.value = null
+        addGateway()
+        signInAddress.value = address
+    }
+
+    private fun openSessionLink(id: String) {
+        sessionLinkJob?.cancel()
+        sessionLinkJob = scope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(net.sitekings.hermeshq.links.SessionLinkRoute.WAIT_MS) {
+                kotlinx.coroutines.flow.combine(_sessions, _roster) { s, r ->
+                    net.sitekings.hermeshq.links.SessionLinkRoute.step(id, s.rows, r.bots, loaded = !s.loading && r.refreshedAt > 0)
+                }.first { it != net.sitekings.hermeshq.links.SessionLinkRoute.Step.Wait }
+            }?.let { step ->
+                if (step is net.sitekings.hermeshq.links.SessionLinkRoute.Step.Open && _phase.value is Phase.SignedIn) pendingOpen.value = step.target
+            }
+        }
+    }
+
+    init {
+        // Links held while signed out (or launching) are replayed once, after signing in.
+        scope.launch {
+            _phase.collect { p ->
+                if (p is Phase.SignedIn || p is Phase.SignedOut) heldLinks.drain().forEach { openLink(it) }
+                if (p !is Phase.SignedIn) { connectAsk.value = null; sessionLinkJob?.cancel(); peek.dismiss() }
+            }
+        }
+    }
+
+    /**
+     * A reply typed in an alert: sent through the chat's own send, as the composer sends it. False when HQ isn't
+     * signed in to a gateway within a few seconds (the words then wait as the chat's draft).
+     */
+    suspend fun replyFromNotification(target: net.sitekings.hermeshq.notify.ChatTarget, text: String): Boolean {
+        kotlinx.coroutines.withTimeoutOrNull(10_000) { _phase.first { it !is Phase.Launching } }
+        if (_phase.value !is Phase.SignedIn) return false
+        val conn = connection ?: return false
+        if (!foreground) conn.resume()
+        val chat = try { chat(target.storedId, target.profile, target.title) } catch (e: IllegalStateException) { return false }
+        chat.send(text)
+        notifier.cancel(target)
+        scope.launch {
+            // Stay with the chat until its turn ends, then let it go (and the background pause runs again).
+            kotlinx.coroutines.withTimeoutOrNull(5_000) { chat.state.first { it.busy || it.queued.isNotEmpty() } }
+            kotlinx.coroutines.withTimeoutOrNull(10 * 60_000L) { chat.state.first { !it.busy && it.queued.isEmpty() } }
+            if (openChatKey != target.key) {
+                chat.state.value.draftReturn?.let { words ->
+                    chat.consumeDraftReturn()
+                    keepReplyAsDraft(target, words)
+                    notifier.replyFailed(target)
+                }
+                leaveChat(target.storedId, target.profile)
+            }
+            if (!foreground) onBackground()
+        }
+        return true
+    }
+
+    /**
+     * A share's words go into the chat's draft (after anything typed there) and its photos into the chat's tray, as if
+     * picked in the composer. Nothing is sent.
+     */
+    fun attachShare(items: net.sitekings.hermeshq.links.SharedItems, profile: String, storedId: String) {
+        val account = connection?.http?.account ?: return
+        if (items.text.isNotBlank()) {
+            val drafts = net.sitekings.hermeshq.chat.ChatDrafts.get(context)
+            val key = net.sitekings.hermeshq.chat.ChatDrafts.key(account.key, profile, storedId)
+            val before = drafts.read(key)
+            drafts.write(key, if (before.isBlank()) items.text else "$before\n\n${items.text}")
+        }
+        if (items.images.isNotEmpty()) {
+            val chat = chat(storedId, profile, BOT_CHAT_TITLE)
+            chat.attachments?.add(chat.attachmentScope, profile, items.images, net.sitekings.hermeshq.chat.attachments.AttachmentImporter.Origin.PHOTOS)
+        }
+    }
+
+    /** A reply that couldn't go waits in its chat's draft, after anything already typed there. */
+    fun keepReplyAsDraft(target: net.sitekings.hermeshq.notify.ChatTarget, text: String) {
+        val account = connection?.http?.account ?: (_phase.value as? Phase.SignedOut)?.prefill ?: return
+        val drafts = net.sitekings.hermeshq.chat.ChatDrafts.get(context)
+        val key = net.sitekings.hermeshq.chat.ChatDrafts.key(account.key, target.profile, target.storedId)
+        val before = drafts.read(key)
+        drafts.write(key, if (before.isBlank()) text else "$before\n\n$text")
+    }
 
     /** The open chat bound to a runtime session id, if any (alerts name it and open it). */
     fun chatForRuntime(runtimeId: String): ChatSession? = chats.values.firstOrNull { it.runtimeId == runtimeId }

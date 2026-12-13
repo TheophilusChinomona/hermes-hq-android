@@ -53,7 +53,7 @@ class Notifier(internal val context: Context) {
         (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             nm.areNotificationsEnabled()
 
-    fun post(copy: NotificationCopy, target: ChatTarget?, needsYou: Boolean, approve: ApprovalAction? = null) {
+    fun post(copy: NotificationCopy, target: ChatTarget?, needsYou: Boolean, approve: ApprovalAction? = null, reply: Boolean = false) {
         if (!allowed) return
         val id = (target?.key ?: copy.title).hashCode()
         val b = android.app.Notification.Builder(context, if (needsYou) CH_NEEDS_YOU else CH_REPLIES)
@@ -77,6 +77,40 @@ class Notifier(internal val context: Context) {
                 b.addAction(android.app.Notification.Action.Builder(null, label, pi).build())
             }
         }
+        if (reply && target != null) b.addAction(replyAction(target))
+        nm.notify(id, b.build())
+    }
+
+    /**
+     * Reply, typed in the alert itself: the words go to [ReplyReceiver], which sends them through the chat's own send.
+     * The chat rides in the intent's data (a mutable intent's fill-in can't replace data that is set), and the phone
+     * must be unlocked to send.
+     */
+    private fun replyAction(target: ChatTarget): android.app.Notification.Action {
+        val pi = PendingIntent.getBroadcast(
+            context, target.key.hashCode(), ReplyReceiver.intent(context, target),
+            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0),
+        )
+        val input = android.app.RemoteInput.Builder(ReplyReceiver.KEY_TEXT).setLabel(REPLY).build()
+        return android.app.Notification.Action.Builder(null, REPLY, pi)
+            .addRemoteInput(input)
+            .setAllowGeneratedReplies(false)
+            .setSemanticAction(android.app.Notification.Action.SEMANTIC_ACTION_REPLY)
+            .apply { if (Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) }
+            .build()
+    }
+
+    /** A reply from an alert that couldn't go: the words wait in the chat's draft, and this says so. */
+    fun replyFailed(target: ChatTarget) {
+        if (!allowed) return
+        val id = target.key.hashCode()
+        val b = android.app.Notification.Builder(context, CH_REPLIES)
+            .setSmallIcon(R.drawable.ic_stat_hq)
+            .setContentTitle(target.title.ifEmpty { "HQ" })
+            .setContentText(REPLY_FAILED)
+            .setAutoCancel(true)
+            .setCategory(android.app.Notification.CATEGORY_MESSAGE)
+            .setContentIntent(PendingIntent.getActivity(context, id, target.toIntent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         nm.notify(id, b.build())
     }
 
@@ -99,5 +133,7 @@ class Notifier(internal val context: Context) {
         const val CH_NEEDS_YOU = "needs_you"
         const val CH_CONNECTION = "connection"
         const val CONNECTION_ID = 1
+        const val REPLY = "Reply"
+        const val REPLY_FAILED = "Couldn’t send your reply. It’s saved in the chat."
     }
 }

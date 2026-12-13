@@ -1,5 +1,6 @@
 package net.sitekings.hermeshq.ui
 import net.sitekings.hermeshq.sessions.sessionsCenter
+import net.sitekings.hermeshq.ui.notices.SystemNotices
 import net.sitekings.hermeshq.ui.kit.HQAlertButton
 import net.sitekings.hermeshq.ui.kit.HQAlertDialog
 
@@ -94,7 +95,9 @@ fun AppHost(model: AppModel) {
             SignInScreen(model, p.prefill, p.reason, onCancel = other?.let { { model.switchTo(it) } })
         }
         is AppModel.Phase.Offline -> ErrorState(p.reason) { model.retryLaunch() }
-        is AppModel.Phase.SignedIn -> ActionHost { SignedIn(model) }
+        is AppModel.Phase.SignedIn -> ActionHost {
+            Box(Modifier.fillMaxSize()) { SignedIn(model); SystemNotices(model) } // [system]
+        }
     }
 }
 
@@ -209,6 +212,7 @@ private fun SignedIn(model: AppModel) {
             }
         val headerTitle = if (botChat) bot?.name ?: shownTitle else shownTitle
         val headerSubtitle = if (projectBadge != null) null else bot?.name?.trim()?.takeIf { it.isNotEmpty() && it != headerTitle.trim() }
+        val linkWords = net.sitekings.hermeshq.ui.notices.rememberLinkWords(model) // [offline] "Reconnecting…", then "Offline"
         val openHere: (String, String) -> Unit = { id, title -> stack.indexOf(top).takeIf { it >= 0 }?.let { stack[it] = ChatRoute(id, top.profile, title) } }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
           CompositionLocalProvider(LocalBotName provides botName, net.sitekings.hermeshq.ui.chat.LocalChatSheets provides sheets,
@@ -232,6 +236,7 @@ private fun SignedIn(model: AppModel) {
                     )
                 },
                 status = when {
+                    linkWords != null -> linkWords
                     waiting -> "Waiting for your approval"
                     state.switchNotice?.endsWith("…") == true -> state.switchNotice
                     state.busy -> state.status ?: "Working…"
@@ -240,7 +245,6 @@ private fun SignedIn(model: AppModel) {
                 },
                 statusColor = if (waiting) colors.attention else HQColors.label2,
             )
-            LinkBanner(model)
             net.sitekings.hermeshq.ui.voice.TalkAwayPill("${top.profile}/${top.storedId}", Modifier.align(Alignment.CenterHorizontally)) { id, p, t -> stack.add(ChatRoute(id, p, t)) } // [voice]
             ChatScreen(chat, model.requests, sheets, head, model, botChat, onOpenChat = { id, title -> stack.add(ChatRoute(id, top.profile, title)) })
           }
@@ -335,22 +339,6 @@ private fun SignedIn(model: AppModel) {
 
 /** Room under a list for the floating tab bar. */
 val TabBarClearance = 104.dp
-
-/** A thin line under the bar while the gateway is unreachable. */
-@Composable
-private fun LinkBanner(model: AppModel) {
-    val conn = model.connection ?: return
-    val link by conn.link.collectAsState()
-    val text = when (link) {
-        is GatewayConnection.Link.Down -> "Can’t reach ${conn.http.account.displayHost}. Retrying…"
-        GatewayConnection.Link.Connecting -> "Connecting…"
-        else -> null
-    } ?: return
-    Text(
-        text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 16.dp, vertical = 4.dp),
-    )
-}
 
 /** A page opened from More: iOS's "‹ More" glass back capsule over the page (which draws its own large title). */
 @Composable
