@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Ask, Draft and Alert cards in chats, as on the iPhone. A bot's question before it acts shows its choices (with a
+  Recommended pick and a ready reply you can edit and send) and "Something else…"; a draft for review shows where it
+  goes, the conversation it answers and Don’t Send · Edit · Send; an incoming message shows who sent it and where, with
+  Reply, Investigate or Follow Up and a link to open it. Answers go out as your normal message and the card shows what
+  you chose. The demo gateway has a "Launch check-in" chat with one of each.
+
 ## [0.4.3] - 2026-12-13
 
 ### Added

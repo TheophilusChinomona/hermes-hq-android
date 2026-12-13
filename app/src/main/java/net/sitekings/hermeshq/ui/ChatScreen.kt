@@ -133,6 +133,29 @@ fun ChatScreen(
     val textSize by prefs.chatTextSize.collectAsState()
     val drafts = remember { ChatDrafts.get(ctx) }
     val composer = remember(chat) { ComposerState(drafts.read(chat.draftKey)) }
+    // [cards] The chat's ask, draft and alert cards: their answers go out through the normal send path; words they
+    // wait for are typed in the strip over the field.
+    fun closeCardStrip() {
+        if (composer.cardStrip == null) return
+        composer.cardStrip = null
+        composer.set(composer.beforeStrip)
+    }
+    val cards = remember(chat) {
+        net.sitekings.hermeshq.ui.chat.cards.CardBoard(
+            send = { text -> chat.send(text) },
+            open = { uri -> runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri.toString()))) } },
+            openStrip = { strip ->
+                if (composer.cardStrip == null) composer.beforeStrip = if (composer.editingMessage != null || composer.editingQueued != null) drafts.read(chat.draftKey) else composer.text
+                composer.editingMessage = null; composer.editingQueued = null
+                composer.cardStrip = strip
+                composer.set(strip.initial)
+            },
+            closeStrip = { rowId -> if (composer.cardStrip?.rowId == rowId) closeCardStrip() },
+            activeStrip = { composer.cardStrip?.rowId },
+        )
+    }
+    val cardState = remember(state.messages, state.queuedText) { net.sitekings.hermeshq.ui.chat.cards.CardState.of(state.messages, state.queuedText) }
+    if (cards.state !== cardState) cards.state = cardState
     val voice = net.sitekings.hermeshq.ui.voice.rememberChatVoice(chat, requests, composer) // [voice]
     val botName = net.sitekings.hermeshq.ui.menus.LocalBotName.current
     var toolSheet by remember { mutableStateOf<Part.Tool?>(null) }
@@ -208,10 +231,10 @@ fun ChatScreen(
         if (n.first == chat.runtimeId) toast(n.second)
         requests?.consumeNotice()
     }
-    LaunchedEffect(state.draftReturn) { state.draftReturn?.let { if (composer.text.isBlank()) composer.set(it); chat.consumeDraftReturn() } }
+    LaunchedEffect(state.draftReturn) { state.draftReturn?.let { if (composer.text.isBlank() && composer.cardStrip == null) composer.set(it); chat.consumeDraftReturn() } }
     // The draft is kept per chat as it is typed (a moment after the last key).
-    LaunchedEffect(composer.text, composer.editingMessage, composer.editingQueued) {
-        if (composer.editingMessage != null || composer.editingQueued != null) return@LaunchedEffect
+    LaunchedEffect(composer.text, composer.editingMessage, composer.editingQueued, composer.cardStrip) {
+        if (composer.editingMessage != null || composer.editingQueued != null || composer.cardStrip != null) return@LaunchedEffect
         kotlinx.coroutines.delay(400)
         drafts.write(chat.draftKey, composer.text)
     }
@@ -280,6 +303,14 @@ fun ChatScreen(
     }
 
     fun sendNow(mode: SendMode) {
+        // [cards] The strip over the field: the words are the card's answer (or go back onto it).
+        composer.cardStrip?.let { strip ->
+            val words = composer.text.trim()
+            if (words.isEmpty()) return
+            closeCardStrip()
+            strip.submit(words)
+            return
+        }
         // Reply in Thread: these words start a thread under the held message and open its chat.
         sheets.threadFrom?.let { from ->
             val words = LinkText.withLinks(composer.text.trim(), composer.links)
@@ -306,6 +337,7 @@ fun ChatScreen(
         drafts.write(chat.draftKey, "")
     }
     fun saveEdit() {
+        if (composer.cardStrip != null) return sendNow(SendMode.AUTO)
         val text = composer.text.trim()
         composer.editingQueued?.let { i -> chat.editQueued(i, text); composer.editingQueued = null; composer.set(drafts.read(chat.draftKey)); return }
         val id = composer.editingMessage ?: return
@@ -350,7 +382,8 @@ fun ChatScreen(
         LocalChatColors provides chatColors, net.sitekings.hermeshq.ui.chat.LocalChatLook provides chatLook,
         androidx.compose.ui.platform.LocalUriHandler provides linkHandler,
         net.sitekings.hermeshq.ui.menus.LocalOpenChat provides { id -> onOpenChat(id, "New Chat") },
-        net.sitekings.hermeshq.ui.voice.LocalChatVoice provides voice) { // [voice] LocalChatVoice
+        net.sitekings.hermeshq.ui.voice.LocalChatVoice provides voice, // [voice] LocalChatVoice
+        net.sitekings.hermeshq.ui.chat.cards.LocalCards provides cards) {
     Column(Modifier.fillMaxSize().imePadding()) {
         if (sheets.finding) FindBar(findQuery, { findQuery = it; findIndex = 0 }, net.sitekings.hermeshq.chat.ChatFind.countText(findIndex.takeIf { matches.isNotEmpty() }, matches.size, findQuery, state.olderAvailable), matches.size,
             onPrev = { if (matches.isNotEmpty()) findIndex = (findIndex + 1) % matches.size },
@@ -425,7 +458,10 @@ fun ChatScreen(
             chat, composer, botName, busy = state.busy, sendOnEnter = sendOnEnter,
             hasAttachments = !tray.isEmpty, attachmentsReady = tray.ready,
             onPlus = { sheets.add = true }, onSend = ::sendNow, onStop = { chat.stop() }, onSaveEdit = ::saveEdit,
-            onCancelEdit = { composer.editingQueued = null; composer.editingMessage = null; composer.set(drafts.read(chat.draftKey)) },
+            onCancelEdit = {
+                if (composer.cardStrip != null) closeCardStrip()
+                else { composer.editingQueued = null; composer.editingMessage = null; composer.set(drafts.read(chat.draftKey)) }
+            },
             onPickCommand = ::pickCommand,
             defaultMode = when (sendWhileBusy) {
                 net.sitekings.hermeshq.settings.SendWhileBusy.AUTO -> SendMode.AUTO
@@ -450,6 +486,7 @@ fun ChatScreen(
     if (sheets.thinking) ThinkingSheet(chat, head, sheets) { sheets.thinking = false }
     if (sheets.link) LinkDialog(onAttach = { url -> sheets.link = false; if (url !in composer.links) composer.links = composer.links + url }) { sheets.link = false }
     if (sheets.info) ChatInfoSheet(chat, botName) { sheets.info = false }
+    cards.thread?.let { (title, messages) -> net.sitekings.hermeshq.ui.chat.cards.CardThreadSheet(title, messages) { cards.thread = null } }
     if (sheets.threads) net.sitekings.hermeshq.ui.chat.ThreadsSheet(threads, onOpen = { t -> sheets.threads = false; onOpenChat(t.storedId, net.sitekings.hermeshq.chat.ThreadRules.name(t)) }) { sheets.threads = false }
     if (sheets.prompts) PromptsSheet(composer.text, onInsert = { sheets.insert = it }) { sheets.prompts = false }
     if (sheets.botChats && model != null) BotChatsSheet(model, chat.profile, botName, chat.storedId, onOpen = onOpenChat) { sheets.botChats = false }

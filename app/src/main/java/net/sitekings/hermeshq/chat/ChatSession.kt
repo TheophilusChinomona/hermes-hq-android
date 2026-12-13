@@ -506,7 +506,10 @@ class ChatSession(
                 busy = false; awaitingResponse = false; watchdog?.cancel()
                 sent?.let { center?.detach(it, runtimeId, profile) }
                 center?.restore(attachmentScope, items)
-                _state.value = _state.value.copy(notice = "Couldn't send: $msg", draftReturn = if (voice != null) null else text.ifBlank { null }) // [voice] never hand a memo path back as text
+                // [cards] A card's answer never comes back to the field as wire words: the card is live again, so the
+                // way to try again is the card.
+                if (net.sitekings.hermeshq.chat.cards.CardWire.isAnswer(text)) _state.value = _state.value.copy(notice = net.sitekings.hermeshq.chat.cards.CardWire.refusedNotice(msg), draftReturn = null)
+                else _state.value = _state.value.copy(notice = "Couldn't send: $msg", draftReturn = if (voice != null) null else text.ifBlank { null }) // [voice] never hand a memo path back as text
                 voice?.onDone?.invoke(e) // [voice]
                 publish()
             }

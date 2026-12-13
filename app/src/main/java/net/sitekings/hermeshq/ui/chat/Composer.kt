@@ -87,6 +87,10 @@ class ComposerState(initial: String) {
     var editingQueued by mutableStateOf<Int?>(null)
     /** Editing one of your sent messages (Edit & Resend): its id. */
     var editingMessage by mutableStateOf<String?>(null)
+    /** [cards] A card waiting for words (answering an ask, replying to an alert, editing a reply or a draft). */
+    var cardStrip by mutableStateOf<net.sitekings.hermeshq.ui.chat.cards.CardStrip?>(null)
+    /** [cards] The field's words from before the strip opened; they come back when it closes. */
+    var beforeStrip: String = ""
 
     fun set(text: String) { field = TextFieldValue(text, TextRange(text.length)) }
 
@@ -135,8 +139,9 @@ fun ChatComposer(
     val hasWords = state.text.isNotBlank() || state.links.isNotEmpty()
     val canSend = (hasWords || hasAttachments) && attachmentsReady
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
-        if (query != null && state.editingQueued == null) SlashDrawer(query, catalog, catalogError, chat) { row -> onPickCommand(row, catalog) }
+        if (query != null && state.editingQueued == null && state.cardStrip == null) SlashDrawer(query, catalog, catalogError, chat) { row -> onPickCommand(row, catalog) }
         val banner = when {
+            state.cardStrip != null -> state.cardStrip!!.title
             state.editingQueued != null -> "Editing Queued Message"
             state.editingMessage != null -> "Editing Message"
             else -> null
@@ -144,7 +149,7 @@ fun ChatComposer(
         Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), 8.dp).padding(6.dp)) {
             if (threadFrom != null && banner == null) ThreadBanner(threadFrom, onCancelThread)
             if (banner != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(banner, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, modifier = Modifier.weight(1f))
+                Text(banner, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Box(Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCancelEdit).semantics { contentDescription = "Cancel Editing" }, Alignment.Center) {
                     Icon(Icons.Rounded.Close, null, tint = HQColors.label2, modifier = Modifier.size(16.dp))
                 }
@@ -195,7 +200,7 @@ fun ChatComposer(
             }
             val trailing: @Composable RowScope.() -> Unit = {
                 slots.composerButtons(this, chat, hasWords)
-                if (state.editingQueued != null || state.editingMessage != null) {
+                if (state.cardStrip?.saves == true || state.editingQueued != null || state.editingMessage != null) {
                     SendCircle(enabled = state.text.isNotBlank(), label = "Save", onClick = onSaveEdit, onLong = null)
                 } else if (busy && !hasWords && !hasAttachments) {
                     Box(
@@ -309,7 +314,7 @@ fun QueueCard(
             var menu by remember(item.id) { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(item.text, style = HQType.subheadline, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(net.sitekings.hermeshq.chat.cards.CardWire.bubbleWords(item.text) ?: item.text, style = HQType.subheadline, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (item.sending) Text("Sending…", style = HQType.caption1, color = HQColors.label2)
                 }
                 if (item.canSteer) Text("Send Now", style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, modifier = Modifier.clip(CircleShape).clickable { onSteerServer(item.id) }.padding(horizontal = 10.dp, vertical = 8.dp))
@@ -326,14 +331,16 @@ fun QueueCard(
         labels.forEachIndexed { i, label ->
             var menu by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = HQType.subheadline, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                // [cards] A card's answer reads as its bubble does ("Send it") and is never edited as wire words.
+                val card = texts.getOrNull(i)?.let(net.sitekings.hermeshq.chat.cards.CardWire::isAnswer) == true
+                Text(net.sitekings.hermeshq.chat.cards.CardWire.bubbleWords(label) ?: label, style = HQType.subheadline, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text("Send Now", style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, modifier = Modifier.clip(CircleShape).clickable { onSendNow(i) }.padding(horizontal = 10.dp, vertical = 8.dp))
                 Box {
                     Box(Modifier.size(36.dp).clip(CircleShape).clickable { menu = true }.semantics { contentDescription = "Queued Message Actions" }, Alignment.Center) {
                         Icon(Icons.Rounded.MoreHoriz, null, tint = HQColors.label2)
                     }
                     HQMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        HQMenuItem("Edit", Icons.Outlined.Edit, enabled = texts.getOrNull(i) != null) { menu = false; onEdit(i) }
+                        HQMenuItem("Edit", Icons.Outlined.Edit, enabled = texts.getOrNull(i) != null && !card) { menu = false; onEdit(i) }
                         HQMenuItem("Delete", Icons.Outlined.Delete, destructive = true) { menu = false; onDelete(i) }
                     }
                 }

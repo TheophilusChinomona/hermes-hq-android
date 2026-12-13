@@ -126,6 +126,9 @@ fun MessageRow(
     val colors = LocalChatColors.current
     val scale = LocalChatTextScale.current
     layout?.separator?.let { DaySeparator(it) }
+    // [cards] Your tap right under the card it answers: the card shows the answer, so the bubble isn't drawn.
+    val cards = net.sitekings.hermeshq.ui.chat.cards.LocalCards.current
+    if (cards != null && m.id in cards.state.hiddenEchoes) return
     if (slashCommand != null) { SlashRow(slashCommand, m.text, onHold); return }
     if (net.sitekings.hermeshq.chat.SideTaskRow.isSideRow(m)) net.sitekings.hermeshq.chat.SideTaskRow.parse(m.text)?.let { SideResultRow(m, it); return }
     if (m.systemNotice || m.role == ChatMessage.Role.SYSTEM) {
@@ -148,8 +151,23 @@ fun MessageRow(
         val hideText = mine && AttachmentHydration.hidesText(m)
         var run = ArrayList<Part.Tool>()
         val blocks = ArrayList<Any>()
+        // [cards] An ask, a draft or an alert is its own card, whatever else the run holds; the stock "card is ready"
+        // words beside it are left out once the reply has settled.
+        val drawn = if (mine) emptyList() else TranscriptCards.cards(m)
+        val drawnIds = drawn.mapTo(HashSet()) { it.callId }
         for (p in m.parts) {
-            if (p is Part.Tool) { if (p.toolName !in SILENT_TOOLS) run.add(p) } else {
+            if (p is Part.Tool) {
+                val card = if (p.toolCallId in drawnIds) drawn.first { it.callId == p.toolCallId } else null
+                when {
+                    card != null -> {
+                        if (run.isNotEmpty()) { blocks.add(run); run = ArrayList() }
+                        blocks.add(card)
+                    }
+                    TranscriptCards.isRepeatedAlert(p, drawn) -> Unit
+                    p.toolName !in SILENT_TOOLS -> run.add(p)
+                }
+            } else {
+                if (p is Part.Text && !mine && TranscriptCards.isBoilerplate(m, drawn, p.text)) continue
                 if (run.isNotEmpty()) { blocks.add(run); run = ArrayList() }
                 blocks.add(p)
             }
@@ -163,7 +181,7 @@ fun MessageRow(
                 is Part.Text -> if (b.text.isNotBlank() && !hideText && !net.sitekings.hermeshq.ui.voice.MemoBubbleIfMemo(b.text, mine, m)) { // [voice] memo bubble
                     val tail = endsRun && i == lastText
                     Bubble(mine, tail) {
-                        if (mine) Text(b.text, color = colors.onUserBubble, style = HQType.body.copy(fontSize = HQType.body.fontSize * scale, lineHeight = HQType.body.lineHeight * scale))
+                        if (mine) Text(net.sitekings.hermeshq.chat.cards.CardWire.bubbleWords(b.text) ?: b.text, color = colors.onUserBubble, style = HQType.body.copy(fontSize = HQType.body.fontSize * scale, lineHeight = HQType.body.lineHeight * scale))
                         else Column {
                             MarkdownText(b.text, colors.onBotBubble, streaming = b.open)
                             if (tail && time != null && !b.open) Text(time, style = HQType.caption2.copy(fontWeight = FontWeight.Normal), color = colors.secondaryText, modifier = Modifier.align(Alignment.End).padding(top = 2.dp))
@@ -171,6 +189,7 @@ fun MessageRow(
                     }
                 }
                 is Part.Reasoning -> ReasoningRow(b)
+                is TranscriptCards.Card -> TranscriptCards.Draw(b, m)
                 is ArrayList<*> -> ActivityRow(b as List<Part.Tool>, actions)
             }
         }
