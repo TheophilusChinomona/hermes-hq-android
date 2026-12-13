@@ -52,6 +52,8 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.MarkEmailUnread
 import net.sitekings.hermeshq.ui.kit.glass
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -82,6 +84,8 @@ private sealed class JobsRoute {
     data class Detail(val key: String) : JobsRoute()
     data class Editor(val editKey: String?) : JobsRoute()
     data class Document(val key: String, val run: CronRun) : JobsRoute()
+    data class FromBlueprint(val key: String) : JobsRoute()
+    data object Inbox : JobsRoute()
 }
 
 /**
@@ -116,7 +120,7 @@ fun JobsScreen(model: AppModel, openChat: (storedId: String, profile: String, ti
 
     fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
     fun back() {
-        if (stack.lastOrNull() is JobsRoute.Editor && editorDirty.value) discardAsk = { editorDirty.value = false; pop() } else pop()
+        if ((stack.lastOrNull() is JobsRoute.Editor || stack.lastOrNull() is JobsRoute.FromBlueprint) && editorDirty.value) discardAsk = { editorDirty.value = false; pop() } else pop()
     }
     BackHandler(enabled = stack.isNotEmpty()) { back() }
 
@@ -125,13 +129,21 @@ fun JobsScreen(model: AppModel, openChat: (storedId: String, profile: String, ti
     val bots = remember(roster.bots) { roster.bots.sortedBy { if (it.profile == "default") 0 else 1 } }
     val casing = remember(state.jobs) { JobWords.knownWordCasing(state.jobs.map(JobWords::jobTitle)) }
     val titleOf = { job: CronJob -> JobWords.humanJobTitle(JobWords.jobTitle(job), casing) }
+    val pageProfile = state.scope.takeIf { it != "all" } ?: bots.firstOrNull()?.profile ?: "default"
+    val inboxProfile = state.scope.takeIf { it != "all" }
+    val blueprints by store.blueprints.collectAsState()
+    LaunchedEffect(store, pageProfile) { store.loadBlueprints(pageProfile) }
+    LaunchedEffect(store, inboxProfile, stack.size) { if (stack.isEmpty()) store.loadInbox(inboxProfile) }
 
     Box(Modifier.fillMaxSize()) {
         when (val top = stack.lastOrNull()) {
             null -> JobsList(model, store, state, bots, actions, titleOf,
                 onOpen = { stack.add(JobsRoute.Detail(it.key)) },
                 onNew = { stack.add(JobsRoute.Editor(null)) },
-                onEdit = { stack.add(JobsRoute.Editor(it.key)) })
+                onEdit = { stack.add(JobsRoute.Editor(it.key)) },
+                blueprints = blueprints,
+                onBlueprint = { stack.add(JobsRoute.FromBlueprint(it.key)) },
+                onInbox = { stack.add(JobsRoute.Inbox) })
             is JobsRoute.Detail -> {
                 val job = state.jobs.firstOrNull { it.key == top.key }
                 if (job == null) EmptyState("Job Removed", "This job is no longer on your gateway.")
@@ -151,7 +163,6 @@ fun JobsScreen(model: AppModel, openChat: (storedId: String, profile: String, ti
                 val job = top.editKey?.let { k -> state.jobs.firstOrNull { it.key == k } }
                 if (top.editKey != null && job == null) EmptyState("Job Removed", "This job is no longer on your gateway.")
                 else {
-                    val pageProfile = state.scope.takeIf { it != "all" } ?: bots.firstOrNull()?.profile ?: "default"
                     JobEditorScreen(
                         store, job, bots, pageProfile, state.jobs, onDirty = { editorDirty.value = it }, onClose = ::back,
                         onSaved = { editorDirty.value = false; pop() },
@@ -163,6 +174,14 @@ fun JobsScreen(model: AppModel, openChat: (storedId: String, profile: String, ti
                 if (job == null) EmptyState("Job Removed", "This job is no longer on your gateway.")
                 else RunDocumentScreen(store, job, top.run, titleOf(job), onBack = ::back)
             }
+            is JobsRoute.FromBlueprint -> {
+                val blueprint = blueprints.firstOrNull { it.key == top.key }
+                if (blueprint == null) EmptyState("Blueprint Unavailable", "This blueprint is no longer on your gateway.")
+                else BlueprintJobScreen(store, blueprint, bots, pageProfile, onDirty = { editorDirty.value = it }, onClose = ::back,
+                    onCreated = { editorDirty.value = false; pop() })
+            }
+            JobsRoute.Inbox -> CronInboxScreen(store.inbox, inboxProfile, onBack = ::back,
+                onOpen = { item -> openChat(item.sessionId, item.profile ?: inboxProfile ?: "default", item.jobName) })
         }
     }
     JobActionDialogs(actions, titleOf, state.jobs, onDeleted = { key -> stack.removeAll { (it as? JobsRoute.Detail)?.key == key } })
@@ -196,6 +215,7 @@ internal fun rememberMinuteClock(): Instant {
 private fun JobsList(
     model: AppModel, store: JobsStore, state: JobsStore.State, bots: List<Bot>, actions: JobActionsState,
     titleOf: (CronJob) -> String, onOpen: (CronJob) -> Unit, onNew: () -> Unit, onEdit: (CronJob) -> Unit,
+    blueprints: List<Blueprint>, onBlueprint: (Blueprint) -> Unit, onInbox: () -> Unit,
 ) {
     val colors = LocalChatColors.current
     val now = rememberMinuteClock()
@@ -209,23 +229,34 @@ private fun JobsList(
     }
     val sections = shown.groupBy { JobWords.section(it, now) }
     val scopeBot = bots.firstOrNull { it.profile == state.scope }
+    val inboxUnread by store.inboxUnread.collectAsState()
+    val templates = if (state.loaded) blueprints.filter { JobBlueprints.matches(it, query.trim().lowercase()) } else emptyList()
 
     Column(Modifier.fillMaxSize()) {
         var searching by remember { mutableStateOf(false) }
         val jobsList = androidx.compose.foundation.lazy.rememberLazyListState()
         net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Jobs", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(jobsList)) {
             if (bots.size >= 2) { ScopePill(bots, state.scope, onPick = { store.setScope(it) }); Spacer(Modifier.width(8.dp)) }
-            net.sitekings.hermeshq.ui.kit.GlassActions(
-                androidx.compose.material.icons.Icons.Rounded.Search to ("Search" to { searching = !searching; if (!searching) query = "" }),
-                androidx.compose.material.icons.Icons.Rounded.Add to ("New Job" to onNew),
+            val search = androidx.compose.material.icons.Icons.Rounded.Search to ("Search" to { searching = !searching; if (!searching) query = "" })
+            val add = androidx.compose.material.icons.Icons.Rounded.Add to ("New Job" to onNew)
+            val unread = inboxUnread
+            if (unread == null) net.sitekings.hermeshq.ui.kit.GlassActions(search, add)
+            else net.sitekings.hermeshq.ui.kit.GlassActions(
+                (if (unread > 0) androidx.compose.material.icons.Icons.Rounded.MarkEmailUnread else androidx.compose.material.icons.Icons.Rounded.Inbox) to
+                    ((if (unread > 0) "Inbox, $unread unread" else "Inbox") to onInbox),
+                search, add,
             )
         }
         if (searching) SearchField(query, { query = it }, "Search jobs", autoFocus = true)
         when {
             !state.loaded && state.error == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             !state.loaded -> ErrorState("Couldn’t Load Jobs\n${state.error}") { store.refresh() }
-            state.jobs.isEmpty() -> EmptyState("No Jobs", "Jobs run a prompt${scopeBot?.let { " for ${it.name}" } ?: ""} on a schedule. Tap + to make one.")
-            shown.isEmpty() -> EmptyState("No Results for “${query.trim()}”", "Check the spelling, or try another word.")
+            state.jobs.isEmpty() && templates.isEmpty() -> EmptyState("No Jobs", "Jobs run a prompt${scopeBot?.let { " for ${it.name}" } ?: ""} on a schedule. Tap + to make one.")
+            state.jobs.isEmpty() -> LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = net.sitekings.hermeshq.ui.TabBarClearance)) {
+                item("empty") { net.sitekings.hermeshq.settings.SectionFooter("Jobs run a prompt${scopeBot?.let { " for ${it.name}" } ?: ""} on a schedule. Tap + to write one, or start from a blueprint.") }
+                item("blueprints") { BlueprintsGroup(templates, onBlueprint) }
+            }
+            shown.isEmpty() && templates.isEmpty() -> EmptyState("No Results for “${query.trim()}”", "Check the spelling, or try another word.")
             else -> PullToRefreshBox(isRefreshing = state.loading, onRefresh = { store.refresh() }, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize(), state = jobsList, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = net.sitekings.hermeshq.ui.TabBarClearance)) {
                     if (state.error != null) item("stale") {
@@ -246,6 +277,7 @@ private fun JobsList(
                             JobRow(job, titleOf(job), now, state, bots, actions, onOpen = { onOpen(job) }, onEdit = { onEdit(job) })
                         }
                     }
+                    if (templates.isNotEmpty()) item("blueprints") { BlueprintsGroup(templates, onBlueprint) }
                 }
             }
         }

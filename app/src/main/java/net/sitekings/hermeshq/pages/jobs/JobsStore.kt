@@ -20,6 +20,28 @@ import net.sitekings.hermeshq.net.GatewayConnection
  */
 class JobsStore private constructor(private val conn: GatewayConnection, private val scope: CoroutineScope) {
     val api = JobsApi(conn.http)
+    val inbox = CronInboxApi(conn)
+
+    /** The job templates for the page's bot (empty until read, or on a Hermes without them). */
+    private val _blueprints = MutableStateFlow<List<Blueprint>>(emptyList())
+    val blueprints: StateFlow<List<Blueprint>> = _blueprints
+    /** The Cron Inbox's unread count; null while unknown or when the gateway has no Inbox (the button stays hidden). */
+    private val _inboxUnread = MutableStateFlow<Int?>(null)
+    val inboxUnread: StateFlow<Int?> = _inboxUnread
+
+    suspend fun loadBlueprints(profile: String) {
+        _blueprints.value = try { api.blueprints(profile) } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _blueprints.value
+        }
+    }
+
+    suspend fun loadInbox(profile: String?) {
+        _inboxUnread.value = try { inbox.list(profile)?.unreadCount } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _inboxUnread.value
+        }
+    }
 
     data class State(
         val scope: String = "all",
@@ -264,6 +286,18 @@ class JobsStore private constructor(private val conn: GatewayConnection, private
             refresh()
             EditResult.Failed("This job no longer exists.", 404)
         } else {
+            if (JobsApi.isSlowAnswer(e)) refresh()
+            EditResult.Failed(JobsApi.editReason(e), (e as? JobsHttpError)?.status)
+        }
+    }
+
+    suspend fun instantiate(blueprint: Blueprint, values: Map<String, String>, profile: String): EditResult = try {
+        val made = api.instantiate(blueprint.key, values, profile)
+        refreshNow()
+        EditResult.Done(made)
+    } catch (e: Exception) {
+        if ((e as? JobsHttpError)?.status == 404) EditResult.Failed("This blueprint is no longer available.", 404)
+        else {
             if (JobsApi.isSlowAnswer(e)) refresh()
             EditResult.Failed(JobsApi.editReason(e), (e as? JobsHttpError)?.status)
         }

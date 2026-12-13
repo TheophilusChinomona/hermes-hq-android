@@ -56,6 +56,22 @@ class JobsApi(private val http: GatewayHttp) {
     suspend fun update(job: CronJob, updates: JsonObject): CronJob? =
         CronJob.from(send("PUT", jobPath(job.id), owner(job.owner), buildJsonObject { put("updates", updates) }, WRITE_TIMEOUT_S))?.let { fill(it, job.owner) }
 
+    /** The job templates (`GET /api/cron/blueprints?profile=`); empty on a Hermes without them. */
+    suspend fun blueprints(profile: String): List<Blueprint> = try {
+        Blueprint.list(send("GET", "/api/cron/blueprints", owner(profile)))
+    } catch (e: JobsHttpError) {
+        if (e.status == 404 || e.status == 405) emptyList() else throw e
+    }
+
+    /** A job from a template (`POST /api/cron/blueprints/instantiate?profile=` `{blueprint, values}`). */
+    suspend fun instantiate(key: String, values: Map<String, String>, profile: String): CronJob? {
+        val body = buildJsonObject {
+            put("blueprint", key)
+            put("values", buildJsonObject { values.forEach { (k, v) -> put(k, v) } })
+        }
+        return CronJob.from(send("POST", "/api/cron/blueprints/instantiate", owner(profile), body, WRITE_TIMEOUT_S))?.let { fill(it, profile) }
+    }
+
     suspend fun deliveryTargets(profile: String): List<DeliveryTarget> = DeliveryTarget.list(send("GET", "/api/cron/delivery-targets", owner(profile)))
 
     suspend fun modelProviders(profile: String): List<JobModelProvider> =
