@@ -272,12 +272,13 @@ fun MessageHoldMenu(chat: ChatSession, m: ChatMessage, content: @Composable (onH
     var selecting by remember { mutableStateOf(false) }
     var confirmRewind by remember { mutableStateOf(false) }
     val openChat = LocalOpenChat.current
-    val markdown = TranscriptText.messageText(m)
+    // [cards] A card's answer is copied as its bubble reads ("Send it"), never as the wire words.
+    val markdown = TranscriptText.messageText(m).let { if (kind == MessageActions.Kind.YOU) net.sitekings.hermeshq.chat.cards.CardWire.bubbleWords(it) ?: it else it }
     val latestReply = state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT && !it.systemNotice }?.id == m.id
     val streaming = m.parts.any { (it as? net.sitekings.hermeshq.model.Part.Text)?.open == true } || (latestReply && state.busy)
     val c = MessageActions.Context(
         latest = latestReply, streaming = streaming, running = state.busy,
-        canEdit = kind == MessageActions.Kind.YOU && chat.canRewind(m.id), canRewind = kind == MessageActions.Kind.YOU && chat.canRewind(m.id),
+        canEdit = kind == MessageActions.Kind.YOU && chat.canRewind(m.id) && !net.sitekings.hermeshq.chat.cards.CardWire.isAnswer(m.text), // [cards] never back to the field as wire words canRewind = kind == MessageActions.Kind.YOU && chat.canRewind(m.id),
         undelivered = m.unconfirmed || (m.error != null && kind == MessageActions.Kind.YOU), offline = !chat.online,
         steps = kind == MessageActions.Kind.REPLY && m.parts.any { it is net.sitekings.hermeshq.model.Part.Tool && it.toolName !in net.sitekings.hermeshq.ui.chat.SILENT_TOOLS },
     )

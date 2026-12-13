@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.putJsonArray
 import net.sitekings.hermeshq.net.HermesJson
 import net.sitekings.hermeshq.settings.bots.HeadRecord
 import java.time.DayOfWeek
@@ -205,6 +207,44 @@ internal class DemoState(val startedAt: Double) {
         fun pair(id: String, profile: String, title: String, ask: String, answer: String, agoS: Double, unread: Boolean = false,
             pinned: Boolean = false, cwd: String? = null, source: String = "webui") =
             chat(id, profile, title, agoS, unread, pinned, cwd, source) { listOf(row("user", ask, agoS + 90), row("assistant", answer, agoS)) }
+        // [cards] One chat with each kind of card Juniper puts in front of you: a question before she acts, a reply
+        // to approve, an incoming message. All of it invented.
+        chat(CARDS_CHAT, "juniper", "Launch check-in", 12 * 60.0, unread = true) {
+            listOf(
+                row("user", "Catch me up on the launch threads and handle what you can.", 16 * 60.0),
+                row("assistant", "", 15 * 60.0) {
+                    mapOf("tool_calls" to toolCall("c1", "notify_message", buildJsonObject {
+                        put("app", "Slack"); put("from", "Riley Park"); put("channel", "#launch"); put("when", "9:12 AM")
+                        put("badge", "Mention"); put("note", "Riley needs a yes on the rollout plan before noon.")
+                        put("message", "Can you review the rollout plan by noon? The pilot group is ready on our side.")
+                        put("action", "reply"); put("suggested_reply", "Looks good. Go ahead with the pilot group.")
+                        put("url", "https://example.com/launch/rollout")
+                    }.toString()))
+                },
+                row("assistant", "", 14 * 60.0) {
+                    mapOf("tool_calls" to toolCall("c2", "ask_to_act", buildJsonObject {
+                        put("app", "Gmail"); put("from", "Sam Ortiz"); put("subject", "Venue for the launch dinner")
+                        put("quote", "We can hold the back room on Thursday or Friday. Which do you prefer?")
+                        put("question", "Book the launch dinner for Thursday?")
+                        put("then", "I'll reply to Sam and add it to your calendar.")
+                        putJsonArray("choices") { add("Thursday"); add("Friday"); add("Not yet") }
+                        put("recommended", 0); put("why", "Thursday is free for the whole team.")
+                        putJsonArray("replies") { add("Thursday works. Please hold the back room for 7 PM."); add("Friday works. Please hold the back room for 7 PM."); add("") }
+                    }.toString()))
+                },
+                row("assistant", "", 13 * 60.0) {
+                    mapOf("tool_calls" to toolCall("c3", "draft_message", buildJsonObject {
+                        put("app", "Gmail"); put("to", "team@example.com"); put("subject", "Launch moves to Thursday")
+                        put("body", "Hi all,\n\nThe launch moves to Thursday so the pilot group can finish testing. Everything else stays the same.\n\nThanks!")
+                        putJsonArray("thread") {
+                            add(buildJsonObject { put("from", "Riley Park"); put("when", "Yesterday"); put("text", "Should we push the launch a day so the pilot group can finish?") })
+                        }
+                    }.toString()))
+                },
+                row("assistant", "Riley wants a yes on the rollout plan, Sam needs a dinner night, and the team note is ready to send.", 12 * 60.0),
+            )
+        }
+
         pair("s-invites", "juniper", "Team offsite planning", "Find a date for the team offsite in May.", "Three dates work for everyone: May 12, 19 and 26. The 19th has the best weather forecast so far.", 30 * 60.0, unread = true, pinned = true)
         pair("s-invoice", "ledger", "Invoice #1042", "What is invoice #1042 for?", "Invoice #1042 is the March design retainer from example.com, $480. Due Friday. Want me to schedule it?", 100 * 60.0, unread = true, cwd = FINANCE)
         pair("s-newsletter", "nova", "Newsletter intro", "Give me three subject lines for the newsletter.", "1. What we shipped in March\n2. Faster sync, calmer inbox\n3. Dark mode is here", 6 * 3600.0)
@@ -329,6 +369,7 @@ internal class DemoState(val startedAt: Double) {
         const val ATLAS_CHAT = "chat-atlas"
         const val SCOUT_CHAT = "chat-scout"
         const val THREAD_CHAT = "thread-staging"
+        const val CARDS_CHAT = "chat-cards"
         const val WEBSITE = "/home/demo/projects/website"
         const val FINANCE = "/home/demo/projects/finance"
         const val TRAVEL = "/home/demo/projects/travel-plans"

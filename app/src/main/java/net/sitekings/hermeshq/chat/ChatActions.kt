@@ -243,7 +243,11 @@ object ChatFind {
     /** The ids of the messages holding the words, oldest first. */
     fun matches(query: String, messages: List<ChatMessage>, skip: Set<String> = emptySet()): List<String> =
         if (query.isBlank()) emptyList()
-        else messages.filter { it.id !in skip && !it.systemNotice && it.role != ChatMessage.Role.SYSTEM && occurrences(query, it.text) > 0 }.map { it.id }
+        else messages.filter { it.id !in skip && !it.systemNotice && it.role != ChatMessage.Role.SYSTEM && occurrences(query, findText(it)) > 0 }.map { it.id }
+
+    /** [cards] A card's answer is found as its bubble reads ("Send it"), never by its wire words. */
+    private fun findText(m: ChatMessage): String =
+        if (m.role == ChatMessage.Role.USER) net.sitekings.hermeshq.chat.cards.CardWire.bubbleWords(m.text) ?: m.text else m.text
 
     fun countText(current: Int?, total: Int, query: String, hasOlder: Boolean = false): String = when {
         query.isBlank() -> ""
