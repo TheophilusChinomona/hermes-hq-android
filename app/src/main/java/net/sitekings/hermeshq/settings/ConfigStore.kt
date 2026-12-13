@@ -23,6 +23,8 @@ class ConfigStore(
     private val read: suspend () -> Loaded,
     private val write: suspend (JsonObject) -> Unit,
     private val debounceMs: Long = 550,
+    /** [live voice] The record's gateway ElevenLabs voices (Text to Speech › ElevenLabs voice); null: not offered. */
+    val elevenLabsVoices: (suspend () -> List<net.sitekings.hermeshq.voice.LiveVoiceGateway.Voice>?)? = null,
 ) {
     data class Loaded(val config: JsonElement, val schema: Map<String, FieldSchema>, val defaults: JsonElement?)
 
@@ -150,6 +152,7 @@ class ConfigStore(
                 }
             },
             write = { api.saveConfig(it) },
+            elevenLabsVoices = { api.elevenLabsVoices() },
         )
     }
 }

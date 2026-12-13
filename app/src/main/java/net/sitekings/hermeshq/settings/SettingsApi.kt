@@ -29,6 +29,9 @@ class SettingsApi(private val conn: GatewayConnection, val profile: String? = nu
 
     // ---- Config ----------------------------------------------------------------------------------------------
 
+    /** [live voice] The voices of the gateway's ElevenLabs account; null when it can't list them. */
+    suspend fun elevenLabsVoices() = net.sitekings.hermeshq.voice.LiveVoiceGateway.elevenLabsVoices(http, profile)
+
     suspend fun config(): JsonElement = http.json("GET", "/api/config", scoped)
     suspend fun schema(): Map<String, FieldSchema> = FieldSchema.fields(http.json("GET", "/api/config/schema", scoped))
     suspend fun defaults(): JsonElement = http.json("GET", "/api/config/defaults", scoped)

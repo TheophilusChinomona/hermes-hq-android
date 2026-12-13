@@ -32,7 +32,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.net.GatewayConnection
+import net.sitekings.hermeshq.settings.ConfigPageScreen
+import net.sitekings.hermeshq.settings.ConfigStore
 import net.sitekings.hermeshq.settings.InfoRow
+import net.sitekings.hermeshq.settings.SettingsApi
+import net.sitekings.hermeshq.settings.bots.BotVoice
+import net.sitekings.hermeshq.voice.LiveVoices
 import net.sitekings.hermeshq.settings.NavRow
 import net.sitekings.hermeshq.settings.RadioRow
 import net.sitekings.hermeshq.settings.SectionFooter
@@ -63,14 +68,17 @@ import java.io.File
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VoiceSettingsScreen(onBack: () -> Unit, connection: GatewayConnection? = LocalChatVoice.current?.conn, profile: String = LocalChatVoice.current?.chat?.profile ?: "default") {
+fun VoiceSettingsScreen(
+    onBack: () -> Unit, connection: GatewayConnection? = LocalChatVoice.current?.conn, profile: String = LocalChatVoice.current?.chat?.profile ?: "default",
+    bots: () -> List<net.sitekings.hermeshq.model.Bot> = { emptyList() },
+) {
     // A surface gives the rows that take the content colour the page's own (dark mode included).
-    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) { VoicePages(onBack, connection, profile) }
+    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) { VoicePages(onBack, connection, profile, bots) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VoicePages(onBack: () -> Unit, connection: GatewayConnection?, profile: String) {
+private fun VoicePages(onBack: () -> Unit, connection: GatewayConnection?, profile: String, bots: () -> List<net.sitekings.hermeshq.model.Bot>) {
     val context = LocalContext.current
     val prefs = remember { VoicePrefs.get(context) }
     val sendOnRelease by prefs.sendOnRelease.collectAsState()
@@ -78,8 +86,22 @@ private fun VoicePages(onBack: () -> Unit, connection: GatewayConnection?, profi
     val phone by prefs.phoneVoice.collectAsState()
     var page by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf(false) }
+    // [live voice] The gateway's own settings (the default bot's): its voice.voice_chat_mode and live voices.
+    val scope = rememberCoroutineScope()
+    val store = remember(connection) { connection?.let { ConfigStore.over(SettingsApi(it), scope) } }
+    LaunchedEffect(store) { store?.load() }
+    DisposableEffect(store) { onDispose { store?.flush() } }
+    val config = store?.state?.collectAsState()?.value?.config
+    val chosenEngine by prefs.engine.collectAsState()
+    val shownEngine = LiveVoices.engine(chosenEngine, config)
     if (page == "diagnostics") { VoiceDiagnosticsScreen(connection, profile) { page = null }; return }
+    if (page == "standardVoice" && store != null) {
+        ConfigPageScreen("Voice", store, BotVoice.page(config), footer = BotVoice.footer("Hermes", isDefault = true)) { page = null }
+        return
+    }
     SettingsPage("Voice", onBack) {
+        item { VoiceModelSection(shownEngine) { prefs.setEngine(it) } }
+        item { LiveVoiceSection(shownEngine, store, connection, bots) { page = "standardVoice" } }
         item { SectionHeader("Voice Conversation") }
         item { SectionFooter("To talk with a bot, tap Talk, the round button next to the message field.") }
         item { NavRow("How Voice Works") { info = true } }

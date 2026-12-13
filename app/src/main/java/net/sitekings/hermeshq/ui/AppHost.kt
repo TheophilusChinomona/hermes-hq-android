@@ -317,7 +317,7 @@ private fun SignedIn(model: AppModel) {
                     "settings" -> net.sitekings.hermeshq.settings.SettingsScreen(
                         model, net.sitekings.hermeshq.settings.SettingsHooks(
                             openRoute = { morePage = it },
-                            voiceScreen = { back -> net.sitekings.hermeshq.ui.voice.VoiceSettingsScreen(onBack = back, connection = model.connection) },
+                            voiceScreen = { back -> net.sitekings.hermeshq.ui.voice.VoiceSettingsScreen(onBack = back, connection = model.connection, bots = { model.roster.value.bots }) },
                         ),
                     ) { morePage = null }
                     "botProfiles" -> net.sitekings.hermeshq.ui.profiles.BotProfilesScreen(model, onOpenBot = { openBot(it) }, onBack = { morePage = null })

@@ -26,6 +26,12 @@ fun ConfigPageScreen(
     DisposableEffect(store) { onDispose { store.flush() } }
     var editing by remember { mutableStateOf<ConfigField?>(null) }
     var clearToolsets by remember { mutableStateOf<JsonElement?>(null) }
+    // [live voice] The ElevenLabs voice is picked from the account's voices, not typed blind.
+    val voices = store.elevenLabsVoices
+    if (editing?.key == net.sitekings.hermeshq.ui.voice.KEY_ELEVENLABS_VOICE && voices != null) {
+        net.sitekings.hermeshq.ui.voice.ElevenLabsVoicePage(store, voices) { editing = null }
+        return
+    }
 
     SettingsPage(title, onBack) {
         item(key = "scope") { scopePicker() }

@@ -8,6 +8,16 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.14] - 2026-12-13
+
+### Added
+- Live voice, as on the iPhone. Talk can run on GPT-Live (OpenAI's realtime voice through your gateway) or Grok Live
+  (through the HQ add-on and your Grok login): it answers at once, you can talk over it, and your bot does the work.
+  Settings › Voice › Voice Model picks the engine on this phone, and the live engine's voices play a sample and are
+  saved for every bot (asking first when a bot has its own). If a live voice can't start or drops, Talk carries on
+  with Standard. The ElevenLabs voice is picked from your account's voices. In the Play build a live talk pauses
+  when HQ leaves the screen.
+
 ## [0.4.13] - 2026-12-13
 
 ### Added

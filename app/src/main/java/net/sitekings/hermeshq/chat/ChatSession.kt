@@ -394,6 +394,11 @@ class ChatSession(
         val onDone: (Throwable?) -> Unit = {},
         /** The queue card's words ("Voice Memo 0:12 · …"). */
         val label: String? = null,
+        /**
+         * [live voice] A live voice's delegation: the prompt carries `surface: voice-live` and this spoken exchange as
+         * `voice_context` (model input only, docs/spec/3x-gpt-live.md §3.4). While a reply runs it is steered into it.
+         */
+        val voiceContext: String? = null,
     )
 
     /** The connection this chat talks over (voice calls: memo upload, transcription, speech). */
@@ -401,6 +406,9 @@ class ChatSession(
 
     /** A voice memo or a spoken turn: queued while a reply runs, as typed text is (a spoken turn skips the stop hold). */
     fun sendVoice(v: VoiceSend) {
+        // [live voice] A request made while the reply runs goes into it, as typed words do: stopping it threw away the
+        // work under way.
+        if (v.voiceContext != null && busy && runtimeId != null && !interrupted) { redirect(v.shown); v.onDone(null); return }
         if (busy || (!v.spoken && System.currentTimeMillis() < stopHeldUntil)) {
             parked = false
             queue.addLast(Outgoing(v.shown, voice = v)); publish(); return
@@ -473,7 +481,11 @@ class ChatSession(
                     }
                     armWatchdog()
                 }
-                val extra = if (voice?.interrupted == true) buildJsonObject { rewind?.params?.forEach { (k, v) -> put(k, v) }; put("interrupted", true) } else rewind?.params // [voice] 3x-talk §3.6
+                val extra = if (voice != null && (voice.interrupted || voice.voiceContext != null)) buildJsonObject {
+                    rewind?.params?.forEach { (k, v) -> put(k, v) }
+                    if (voice.interrupted) put("interrupted", true) // [voice] 3x-talk §3.6
+                    voice.voiceContext?.let { put("surface", "voice-live"); put("voice_context", net.sitekings.hermeshq.voice.LiveVoiceWire.voiceContext(it)) } // [live voice]
+                } else rewind?.params
                 val result = submitWithRetry(runtimeId ?: rid, promptText, queued, extra) { newRid ->
                     val s = sent ?: return@submitWithRetry
                     center?.reattachPhotos(s, newRid, profile)?.let { reason -> throw GatewayError("attach-refused", reason) }

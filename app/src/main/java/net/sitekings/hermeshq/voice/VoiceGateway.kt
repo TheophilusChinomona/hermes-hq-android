@@ -58,7 +58,7 @@ object VoiceGateway {
     /** What is already known without asking (the voice options menu reads it). Unknown is null and counts as on. */
     fun knownConfig(http: GatewayHttp, profile: String?): TalkConfig? = kept[key(http, profile)]?.config
 
-    fun forgetConfig() { kept.clear(); PhoneVoiceFallback.forget() }
+    fun forgetConfig() { kept.clear(); PhoneVoiceFallback.forget(); LiveVoiceGateway.forget() }
 
     /**
      * A memo's STT lookup (1x-voice §4.2 (e)): `stt.enabled !== false` means on; any failure counts as on. Concurrent
@@ -183,6 +183,114 @@ object VoiceGateway {
         }
         http.saveCookiesIfChanged()
         return Triple(a.ok, a.json(), a.status)
+    }
+}
+
+// ---- [live voice] GPT-Live and Grok Live (docs/spec/3x-gpt-live.md §3.1, 3x-grok-live.md §3.1) -------------------
+// The gateway holds the OpenAI key and the add-on the xAI login: neither call brings them near the phone. Grok's
+// session answer carries a short-lived client secret, handed to the one socket it opens and never logged or kept.
+
+object LiveVoiceGateway {
+    private class Kept<T>(val value: T?, val at: Long)
+    private val keptLive = ConcurrentHashMap<String, Kept<LiveVoiceStatus>>()
+    private val keptGrok = ConcurrentHashMap<String, Kept<GrokLiveStatus>>()
+    private const val LIFETIME_MS = 60_000L
+
+    private fun key(http: GatewayHttp, profile: String?) = "${http.account.key}|${profile.orEmpty()}"
+
+    /** `/api/audio/voice-live/status`: null when the gateway has no such route or did not answer. Kept 60 s. */
+    suspend fun liveStatus(http: GatewayHttp, profile: String?, now: Long = System.currentTimeMillis()): LiveVoiceStatus? {
+        val k = key(http, profile)
+        keptLive[k]?.let { if (now - it.at < LIFETIME_MS) return it.value }
+        val status = try {
+            val a = http.request("GET", LiveVoiceWire.STATUS_PATH, VoiceWire.profileQuery(profile), timeoutS = 15)
+            if (a.ok) LiveVoiceStatus.from(a.json()) else null
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
+        keptLive[k] = Kept(status, now)
+        return status
+    }
+
+    /** `/api/plugins/hermes-hq-push/voice/grok-live/status`: null when the add-on has no such route. Kept 60 s. */
+    suspend fun grokStatus(http: GatewayHttp, profile: String?, now: Long = System.currentTimeMillis()): GrokLiveStatus? {
+        val k = key(http, profile)
+        keptGrok[k]?.let { if (now - it.at < LIFETIME_MS) return it.value }
+        val status = try {
+            val a = http.request("GET", GrokLiveWire.STATUS_PATH, VoiceWire.profileQuery(profile), timeoutS = 15)
+            if (a.ok) GrokLiveStatus.from(a.json()) else null
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
+        keptGrok[k] = Kept(status, now)
+        return status
+    }
+
+    fun forget() { keptLive.clear(); keptGrok.clear() }
+
+    /**
+     * `/api/audio/voice-live/session`: trades the phone's offer for OpenAI's answer. Throws [VoiceFailure] with the
+     * gateway's own words (no key: 503; OpenAI refused: 502) and `HTTP <status>` as its detail.
+     */
+    suspend fun liveSession(http: GatewayHttp, profile: String?, sdp: String, history: kotlinx.serialization.json.JsonArray): String {
+        val a = try {
+            http.request("POST", LiveVoiceWire.SESSION_PATH, VoiceWire.profileQuery(profile), LiveVoiceWire.sessionBody(sdp, history), LiveVoiceWire.SESSION_TIMEOUT_S)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            VoiceEvents.note("gpt-live session start failed")
+            throw VoiceWire.failure(e, "start GPT-Live")
+        }
+        val json = a.json()
+        val said = json?.asObj()?.let { it.str("detail") ?: it.str("error") }
+        if (!a.ok) {
+            VoiceEvents.note("gpt-live session refused: HTTP ${a.status}")
+            throw VoiceFailure(said ?: "Your gateway couldn’t start GPT-Live.", "HTTP ${a.status}")
+        }
+        return LiveVoiceWire.answerSdp(json) ?: run {
+            VoiceEvents.note("gpt-live session start: answer not understood")
+            throw VoiceFailure(said ?: "Your gateway’s answer wasn’t understood.")
+        }
+    }
+
+    /** `…/voice/grok-live/session`: the add-on's answer, checked to hold a session. The secret inside is never logged. */
+    suspend fun grokSession(http: GatewayHttp, profile: String?): GrokLiveSession {
+        val a = try {
+            http.request("POST", GrokLiveWire.SESSION_PATH, VoiceWire.profileQuery(profile), buildJsonObject { }, GrokLiveWire.SESSION_TIMEOUT_S)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            VoiceEvents.note("grok-live session start failed")
+            throw VoiceWire.failure(e, "start Grok Live")
+        }
+        val json = a.json()
+        val said = json?.asObj()?.let { it.str("detail") ?: it.str("error") }
+        if (!a.ok) {
+            VoiceEvents.note("grok-live session refused: HTTP ${a.status}")
+            throw VoiceFailure(said ?: "Your gateway couldn’t start Grok Live.", "HTTP ${a.status}")
+        }
+        return GrokLiveSession.from(json) ?: run {
+            VoiceEvents.note("grok-live session start: answer not understood")
+            throw VoiceFailure(said ?: "Your gateway’s answer wasn’t understood.")
+        }
+    }
+
+    /** One of the gateway's ElevenLabs voices: what Settings shows, and the id it stores. */
+    data class Voice(val label: String, val id: String)
+
+    /** `/api/audio/elevenlabs/voices`: null when the gateway can't list them. */
+    suspend fun elevenLabsVoices(http: GatewayHttp, profile: String? = null): List<Voice>? = try {
+        val a = http.request("GET", "/api/audio/elevenlabs/voices", VoiceWire.profileQuery(profile), timeoutS = 20)
+        val o = a.json()?.asObj()
+        if (!a.ok || o == null || o.bool("available") == false) null
+        else (o["voices"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { item ->
+            val v = item as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            val id = v.str("voice_id")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            Voice(v.str("label") ?: v.str("name") ?: id, id)
+        }
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        null
     }
 }
 
