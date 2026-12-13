@@ -8,6 +8,14 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Goals and Tasks at iPhone depth. A goal's page shows its number with Update, its date and what is left, its bots,
+  pace, milestones with their tasks, and Pause, Resume, Mark Achieved, Let It Go and Delete; New Goal and Edit Goal
+  set the why, date, number, colour, bots and check-in, and the lead is asked for a plan in the goal's own chat. A
+  task's page messages its bot in the task's own chat and sets its goal and tags; History, the Completed Logbook and
+  Tasks Settings (Catch Tasks in Chats, Getting Tasks Ready, Suggested Tasks) are in, and Today leads with a Goals
+  shelf. The demo has a goal with milestones and a team.
+
 ### Fixed
 - Shift+Enter (or Enter, when Enter doesn't send) inside a list now carries the list on: under "- milk" the new line
   starts "- ", under "3. Ship it" it starts "4. ", and a checklist line starts "- [ ] ". Enter on an empty item ends the list.

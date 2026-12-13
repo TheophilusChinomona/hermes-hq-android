@@ -201,7 +201,7 @@ fun TasksScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
 
     when (val top = stack.last()) {
         TasksRoute.Overview -> TasksOverview(store, zone, botName, ::push, ::pop)
-        is TasksRoute.View -> TaskListPage(store, top.view, zone, botName, ::push, ::pop)
+        is TasksRoute.View -> TaskListPage(store, top.view, zone, botName, ::push, ::pop, env)
         is TasksRoute.Task -> st.tasks.firstOrNull { it.id == top.id }?.let { t ->
             TaskEditor(store, t, bots.map { it.profile to it.name }, zone, ::pop, openChat, env = env)
         } ?: run { LaunchedEffect(top) { pop() } }
@@ -457,7 +457,7 @@ internal fun SearchField(query: String, onChange: (String) -> Unit) {
 
 /** One view's tasks (Today, Upcoming, Inbox, a list, Bots' Tasks), grouped as upstream's `TodoViews.groups`. */
 @Composable
-private fun TaskListPage(store: TasksStore, view: TodoView, zone: ZoneId, botName: (String?) -> String, push: (TasksRoute) -> Unit, back: () -> Unit) {
+private fun TaskListPage(store: TasksStore, view: TodoView, zone: ZoneId, botName: (String?) -> String, push: (TasksRoute) -> Unit, back: () -> Unit, env: TasksEnv) {
     val st by store.state.collectAsState()
     val now = Instant.now()
     val groups = TodoViews.groups(st.tasks, view, st.sections, emptyList(), now, st.settings.sort, zone = zone)
@@ -470,6 +470,9 @@ private fun TaskListPage(store: TasksStore, view: TodoView, zone: ZoneId, botNam
             }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = TabBarClearance)) {
+            if (view == TodoView.Today && net.sitekings.hermeshq.more.GoalShelf.shows(false, st.goals)) item(key = "goals") {
+                GoalShelfRow(env, st.goals.orEmpty(), st.tasks)
+            }
             if (groups.isEmpty()) item { PageState(title, TodoViews.emptyText(view, title), TasksLook.icon(view)) }
             groups.forEach { g ->
                 item(key = g.kind.toString()) {

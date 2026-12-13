@@ -1065,3 +1065,42 @@ internal fun GoalTeamPage(env: TasksEnv, id: String) {
         }
     }
 }
+
+/**
+ * Today's Goals shelf (upstream `GoalShelfViews`): "Goals" with "All N ›", then a row of small cards that scrolls
+ * sideways (the ring, the name, the grey line and "Next: …"). A tap on a card opens its goal; a tap on "Goals" folds the
+ * shelf to its heading ("Goals 3"), kept on this device.
+ */
+@Composable
+internal fun GoalShelfRow(env: TasksEnv, goals: List<Goal>, tasks: List<TodoTask>) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("hq.goals", android.content.Context.MODE_PRIVATE) }
+    var folded by remember { mutableStateOf(prefs.getBoolean("shelfFolded", false)) }
+    val cards = net.sitekings.hermeshq.more.GoalShelf.cards(goals, tasks, Instant.now(), env.zone, env.goalBots)
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (folded) "Goals ${cards.size}" else "Goals", style = HQType.title3.copy(fontWeight = FontWeight.Bold), color = HQColors.label,
+                modifier = Modifier.weight(1f).tap { folded = !folded; prefs.edit().putBoolean("shelfFolded", folded).apply() }
+                    .semantics { contentDescription = if (folded) "Goals ${cards.size}, shows your goals" else "Goals, folds your goals to this line" })
+            Text(net.sitekings.hermeshq.more.GoalShelf.allWords(goals.size) + " ›", style = HQType.subheadline, color = HQColors.tint,
+                modifier = Modifier.tap { env.push(TasksRoute.Goals) })
+        }
+        if (!folded) androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(cards.size, key = { cards[it].id }) { i ->
+                val c = cards[i]
+                Column(Modifier.width(176.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface)
+                    .tap { env.push(TasksRoute.Goal(c.id)) }.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GoalRing(c.fraction, goalTint(c.color), 22.dp, 3.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(c.title, style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
+                    Text(c.line, style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                    Text(c.next, style = HQType.footnote, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
