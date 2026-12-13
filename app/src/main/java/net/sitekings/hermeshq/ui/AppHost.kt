@@ -156,8 +156,16 @@ private fun SignedIn(model: AppModel) {
         }
     }
 
+    // [groups] A gateway-hosted group chat open over the tabs (its own screen, not a ChatRoute).
+    var openRoom by remember { mutableStateOf<String?>(null) }
+
     val top = stack.lastOrNull()
     BackHandler(enabled = top != null) { stack.removeAt(stack.lastIndex) }
+    if (top == null) openRoom?.let { key ->
+        BackHandler { openRoom = null }
+        net.sitekings.hermeshq.ui.groups.GroupRoomScreen(model, key) { openRoom = null }
+        return
+    }
 
     if (top != null) {
         val chat = remember(top) { model.chat(top.storedId, top.profile, top.title) }
@@ -260,6 +268,7 @@ private fun SignedIn(model: AppModel) {
                     onMemo = { openBot(it, net.sitekings.hermeshq.ui.voice.VoiceLaunch.Kind.MEMO) },
                     // View Sessions: Sessions with this bot's chip picked.
                     onViewSessions = { bot -> model.sessionsCenter(context).setBotFilter(bot.profile); tab = 1 },
+                    onOpenRoom = { openRoom = it },
                 )
                 1 -> SessionsScreen(model) { row ->
                     model.clearSessionUnread(row)
@@ -283,7 +292,8 @@ private fun SignedIn(model: AppModel) {
                     // [settings] Tabs hidden in Settings › Appearance › Tabs open from More.
                     "bots" -> MorePageFrame("Bots", { morePage = null }) {
                         BotsScreen(model, emptySet(), onOpen = { openBot(it) }, onNewChat = { id, profile -> stack.add(ChatRoute(id, profile, "New Chat")) },
-                            onOpenChat = { row -> model.clearSessionUnread(row); stack.add(ChatRoute(row.id, row.profile, row.displayTitle)) })
+                            onOpenChat = { row -> model.clearSessionUnread(row); stack.add(ChatRoute(row.id, row.profile, row.displayTitle)) },
+                            onOpenRoom = { openRoom = it })
                     }
                     "sessions" -> MorePageFrame("Sessions", { morePage = null }) {
                         SessionsScreen(model) { row -> model.clearSessionUnread(row); stack.add(ChatRoute(row.id, row.profile, row.displayTitle)) }

@@ -121,6 +121,7 @@ private const val RECENT_WINDOW_S = 7 * 24 * 3600.0
 fun BotsScreen(
     model: AppModel, workingProfiles: Set<String>, onOpen: (Bot) -> Unit, onNewChat: (storedId: String, profile: String) -> Unit,
     onOpenChat: (SessionRow) -> Unit = {}, onTalk: (Bot) -> Unit = {}, onMemo: (Bot) -> Unit = {}, onViewSessions: (Bot) -> Unit = {},
+    onOpenRoom: (String) -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val store = remember { context.getSharedPreferences("bots-list", android.content.Context.MODE_PRIVATE) }
@@ -139,6 +140,11 @@ fun BotsScreen(
     var filterOpen by remember { mutableStateOf(false) }
     var plusOpen by remember { mutableStateOf(false) }
     var newBot by remember { mutableStateOf(false) }
+    // [groups] The gateway's group chats, under the bots (iOS's Group Chats block).
+    val hostedRooms = model.groups?.rooms?.collectAsState()?.value.orEmpty()
+    var newGroup by remember { mutableStateOf(false) }
+    var roomInfo by remember { mutableStateOf<String?>(null) }
+    var roomDelete by remember { mutableStateOf<net.sitekings.hermeshq.groups.HostedRoom?>(null) }
     var activity by remember { mutableStateOf(BotActivity.entries.firstOrNull { it.wire == store.getString("activity", null) } ?: BotActivity.ALL) }
     var groupBy by remember { mutableStateOf(BotGroupBy.entries.firstOrNull { it.wire == store.getString("groupBy", null) } ?: BotGroupBy.SECTIONS) }
     var pinnedLook by remember { mutableStateOf(PinnedLook.entries.firstOrNull { it.wire == store.getString("pinnedLook", null) } ?: PinnedLook.FACES) }
@@ -163,6 +169,17 @@ fun BotsScreen(
     val (pinned, rest) = if (q.isEmpty()) visible.partition { it.meta.pinned } else emptyList<Bot>() to visible
     val sections = if (groupBy == BotGroupBy.SECTIONS) rest.groupBy { it.meta.sectionName?.takeIf { n -> n.isNotBlank() } } else mapOf(null to rest)
     val hiddenCount = roster.bots.count { it.meta.hidden }
+    val roomLabels = roster.bots.associate { it.profile to it.name }
+    val rooms = net.sitekings.hermeshq.ui.groups.sortedRooms(hostedRooms.values).filter { r ->
+        net.sitekings.hermeshq.ui.groups.roomMatches(r, roomLabels, q) && when (activity) {
+            BotActivity.ALL -> true
+            BotActivity.ACTIVE -> r.running
+            BotActivity.RECENT, BotActivity.OLDER -> {
+                val recent = r.lastAt > 0 && now - r.lastAt / 1000.0 <= RECENT_WINDOW_S
+                if (activity == BotActivity.RECENT) recent else !recent
+            }
+        }
+    }
 
     @Composable
     fun botBlock(bot: Bot, isHidden: Boolean = false) {
@@ -221,6 +238,13 @@ fun BotsScreen(
                     CapsuleButton(Icons.Rounded.Add, "New") { plusOpen = true }
                     HQMenu(plusOpen, { plusOpen = false }) {
                         HQMenuItem("New Bot", Icons.Rounded.Add) { plusOpen = false; newBot = true }
+                        // [groups] iOS `GroupActions.newGroupDisabledReason`: online, and at least two bots shown.
+                        val groupBlock = when {
+                            model.connection == null || model.groups == null -> "Your gateway is offline"
+                            roster.bots.count { !it.meta.hidden } < 2 -> "Needs at least 2 bots"
+                            else -> null
+                        }
+                        HQMenuItem("New Group Chat", Icons.Outlined.Forum, enabled = groupBlock == null, subtitle = groupBlock) { plusOpen = false; newGroup = true }
                     }
                 }
             }
@@ -252,11 +276,22 @@ fun BotsScreen(
                     if (name != null || sections.size > 1) item("s-$name") { SectionHeader(name ?: "Unassigned") }
                     list.forEach { bot -> item(bot.profile) { Column { botBlock(bot) } } }
                 }
+                if (rooms.isNotEmpty()) {
+                    item("s-rooms") { SectionHeader("Group Chats", trailing = "${rooms.size}") }
+                    rooms.forEach { r ->
+                        item("room-" + r.key) {
+                            net.sitekings.hermeshq.ui.groups.GroupRow(
+                                model, r, roomLabels, compact = density == net.sitekings.hermeshq.settings.ListDensity.COMPACT,
+                                onOpen = { onOpenRoom(r.key) }, onInfo = { roomInfo = r.key }, onDelete = { roomDelete = r },
+                            )
+                        }
+                    }
+                }
                 if (hidden.isNotEmpty()) {
                     item("hidden") { SectionHeader("Hidden", folded = !showHidden, trailing = "${hidden.size}") { showHidden = !showHidden } }
                     if (showHidden) hidden.forEach { bot -> item("h-" + bot.profile) { Column { botBlock(bot, isHidden = true) } } }
                 }
-                if (filtered.isEmpty()) item("none") {
+                if (filtered.isEmpty() && rooms.isEmpty()) item("none") {
                     Text(if (q.isNotEmpty()) "No Results for “${query.trim()}”" else "No bots match this filter.", style = HQType.subheadline, color = HQColors.label2,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
                 }
@@ -264,6 +299,12 @@ fun BotsScreen(
         }
     }
     if (newBot) NewBotSheet(model) { newBot = false }
+    if (newGroup) net.sitekings.hermeshq.ui.groups.GroupBotsSheet(model) { key -> newGroup = false; key?.let(onOpenRoom) }
+    roomInfo?.let { key -> net.sitekings.hermeshq.ui.groups.GroupInfoSheet(model, key, onDismiss = { roomInfo = null }, onDeleted = { roomInfo = null }) }
+    roomDelete?.let { r ->
+        val ui = net.sitekings.hermeshq.ui.menus.LocalActionUi.current
+        net.sitekings.hermeshq.ui.groups.DeleteGroupAlert(r.name, onDelete = { ui.run("Couldn’t Delete ${r.name}") { model.groups?.disband(r.key) } }) { roomDelete = null }
+    }
 }
 
 /** One 44 pt button inside the header's glass capsule; `active` tints it (a filter is on). */
