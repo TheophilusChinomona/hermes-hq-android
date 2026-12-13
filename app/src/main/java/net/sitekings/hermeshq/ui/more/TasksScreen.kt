@@ -459,6 +459,7 @@ internal fun SearchField(query: String, onChange: (String) -> Unit) {
 @Composable
 private fun TaskListPage(store: TasksStore, view: TodoView, zone: ZoneId, botName: (String?) -> String, push: (TasksRoute) -> Unit, back: () -> Unit, env: TasksEnv) {
     val st by store.state.collectAsState()
+    var answeredToday by remember { mutableStateOf<String?>(null) }
     val now = Instant.now()
     val groups = TodoViews.groups(st.tasks, view, st.sections, emptyList(), now, st.settings.sort, zone = zone)
     val title = TodoViews.title(view, st.sections)
@@ -470,6 +471,16 @@ private fun TaskListPage(store: TasksStore, view: TodoView, zone: ZoneId, botNam
             }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = TabBarClearance)) {
+            // [goals step 3] A goal's offer at the top of Today, one at a time; the one you just answered keeps its Undo.
+            if (view == TodoView.Today && st.goalBots) {
+                val offer = net.sitekings.hermeshq.more.GoalOffers.today(st.offers, st.goals.orEmpty())
+                    ?: answeredToday?.let { id -> st.offers.firstOrNull { it.id == id && !it.isWaiting } }
+                if (offer != null) item(key = "offer-${offer.id}") {
+                    GoalOfferHost(env, offer, onAnswered = { answeredToday = offer.id }) {
+                        offer.goal?.let { push(TasksRoute.Goal(it)) } ?: offer.sessionId?.let { env.openChat(it, offer.bot, offer.title) }
+                    }
+                }
+            }
             if (view == TodoView.Today && net.sitekings.hermeshq.more.GoalShelf.shows(false, st.goals)) item(key = "goals") {
                 GoalShelfRow(env, st.goals.orEmpty(), st.tasks)
             }

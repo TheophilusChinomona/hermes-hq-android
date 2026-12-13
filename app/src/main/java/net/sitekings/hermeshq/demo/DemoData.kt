@@ -73,6 +73,8 @@ internal class DemoState(val startedAt: Double) {
     val files = LinkedHashMap<String, String>()
     val folders = HashSet<String>()
     val goals = ArrayList<net.sitekings.hermeshq.more.Goal>()
+    /** [goals step 3] Bots' offers (`offers` on GET /tasks). */
+    val offers = ArrayList<JsonObject>()
     var tasksRev = 1
     var taskSettings: JsonObject = buildJsonObject {
         put("enabled", true); put("ideas", false); put("sort", "smart"); put("capture", "ask"); put("prep_per_day", 6)
@@ -439,6 +441,7 @@ internal class DemoState(val startedAt: Double) {
         task("Order new office chairs", "me", null, null, done = true, doneDaysAgo = 40, tags = listOf("office"))
         goals += net.sitekings.hermeshq.demo.DemoGoals.seed(nowAt, today)
         goals += net.sitekings.hermeshq.demo.DemoGoals.someday(nowAt)
+        offers += net.sitekings.hermeshq.demo.DemoGoals.offer(nowAt, today)
     }
 
     /** The first minute after now that [matches] (local time), as the gateway writes it; [back] earlier for the last run. */

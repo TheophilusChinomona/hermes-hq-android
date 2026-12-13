@@ -177,6 +177,8 @@ data class TodoListAnswer(
     val ideas: Int?, val goals: List<Goal>?,
     /** The add-on puts bots on goals (hermes-hq-push 0.9.66): a lead, helpers, the check-in. */
     val goalBots: Boolean = false,
+    /** [goals step 3] Bots' offers (`offers`); null when the add-on sends none. */
+    val offers: List<TodoOffer>? = null,
 ) {
     companion object {
         fun from(e: JsonElement?): TodoListAnswer? {
@@ -185,6 +187,7 @@ data class TodoListAnswer(
                 o.i("rev") ?: 0, (o["tasks"] as? JsonArray)?.mapNotNull(TodoTask::from), (o["settings"] as? JsonObject)?.let(::TodoSettings),
                 (o["sections"] as? JsonArray)?.mapNotNull(TodoUserSection::from), o.b("unchanged") ?: false, o.i("ideas"),
                 (o["goals"] as? JsonArray)?.mapNotNull(Goal::from), o.b("goal_bots") ?: false,
+                (o["offers"] as? JsonArray)?.mapNotNull(TodoOffer::from),
             )
         }
     }

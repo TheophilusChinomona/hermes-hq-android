@@ -340,6 +340,7 @@ class DemoGateway {
             null -> if (method == "GET") 200 to buildJsonObject {
                 put("rev", s.tasksRev); put("tasks", JsonArray(s.tasks.toList())); put("settings", s.taskSettings)
                 put("sections", JsonArray(emptyList())); put("goals", JsonArray(s.goals.map(DemoGoals::json))); put("goal_bots", true)
+                put("offers", JsonArray(s.offers.toList()))
                 put("ideas", 0); put("unchanged", false)
             } else {
                 val task = JsonObject(buildJsonObject {
@@ -352,6 +353,7 @@ class DemoGateway {
             "settings" -> { if (method != "GET") s.taskSettings = JsonObject(s.taskSettings + body); 200 to s.taskSettings }
             "sections" -> 200 to buildJsonObject { put("sections", body.arr("sections") ?: JsonArray(emptyList())) }
             "ideas" -> 200 to buildJsonObject { put("on", false); put("ideas", JsonArray(emptyList())); put("looking", false) }
+            "offers" -> offer(parts.getOrNull(2) ?: throw DemoRefusal(404, "Offer not found"), body, now)
             else -> {
                 val i = s.tasks.indexOfFirst { it.str("id") == parts[1] }.takeIf { it >= 0 } ?: throw DemoRefusal(404, "Task not found")
                 s.tasksRev++
@@ -363,6 +365,46 @@ class DemoGateway {
                 s.tasks[i] = next
                 200 to next
             }
+        }
+    }
+
+    /** [goals step 3] POST /tasks/offers/{id}: accept adds its tasks under the goal (or not, "Just Tasks"), decline, undo. */
+    private fun offer(id: String, body: JsonObject, now: String): Pair<Int, JsonElement> {
+        val s = state
+        val i = s.offers.indexOfFirst { it.str("id") == id }.takeIf { it >= 0 } ?: throw DemoRefusal(404, "Offer not found")
+        val o = s.offers[i]
+        val action = body.str("action") ?: throw DemoRefusal(400, "action is required")
+        val waiting = o.str("state") == "new"
+        val next: Map<String, JsonElement> = when {
+            action == "accept" && waiting && o.str("kind") == "plan" && body.bool("plan") == false -> mapOf("state" to JsonPrimitive("declined"))
+            action == "accept" && waiting -> {
+                val inGoal = body.bool("in_goal") != false
+                val made = (o["tasks"] as? JsonArray).orEmpty().mapNotNull { it.asObj() }.map { t ->
+                    val task = buildJsonObject {
+                        put("id", s.newId("task")); put("rev", 1); put("status", "open"); put("title", t.str("title") ?: "")
+                        put("who", t.str("who") ?: "me"); t.str("bot")?.let { put("bot", it) }; t.str("due")?.let { put("due", it) }
+                        if (inGoal) o.str("goal")?.let { put("goal", it) }
+                        put("created_at", now); put("created_by", o.str("bot") ?: "default"); put("position", s.tasks.size + 1.0)
+                    }
+                    s.tasks += task
+                    task.str("id")!!
+                }
+                mapOf("state" to JsonPrimitive("accepted"), "added" to JsonArray(made.map(::JsonPrimitive)), "plan" to JsonPrimitive(body.bool("plan") != false),
+                    "in_goal" to JsonPrimitive(inGoal))
+            }
+            action == "decline" && waiting -> mapOf("state" to JsonPrimitive("declined"))
+            action == "undo" && o.str("state") == "accepted" -> {
+                val added = (o["added"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }.toSet()
+                s.tasks.removeAll { it.str("id") in added }
+                mapOf("state" to JsonPrimitive("undone"))
+            }
+            else -> throw DemoRefusal(409, "That offer was already answered.")
+        }
+        val answered = JsonObject(o + next + ("answered_at" to JsonPrimitive(now)))
+        s.offers[i] = answered
+        s.tasksRev++
+        return 200 to buildJsonObject {
+            put("rev", s.tasksRev); put("offer", answered); put("sections", JsonArray(emptyList())); put("goals", JsonArray(s.goals.map(DemoGoals::json)))
         }
     }
 

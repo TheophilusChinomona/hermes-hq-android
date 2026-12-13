@@ -83,6 +83,16 @@ class TasksApi(private val http: GatewayHttp) {
 
     suspend fun deleteGoal(id: String) { http.json("DELETE", "$GOALS/${seg(id)}") }
 
+    /** `POST /tasks/offers/{id}`: your tap on a bot's offer; `plan` / `in_goal` only for a goal's offer. */
+    suspend fun answerOffer(id: String, action: String, list: Boolean = true, goal: Pair<Boolean, Boolean>? = null): TodoOfferAnswer {
+        val body = buildMap<String, JsonElement> {
+            put("action", JsonPrimitive(action)); put("list", JsonPrimitive(list))
+            goal?.let { (plan, inGoal) -> put("plan", JsonPrimitive(plan)); put("in_goal", JsonPrimitive(inGoal)) }
+        }
+        return TodoOfferAnswer.from(http.json("POST", "$BASE/offers/${seg(id)}", body = JsonObject(body)))
+            ?: throw GatewayError("shape", "The gateway sent an answer this app can’t read.")
+    }
+
     companion object {
         const val BASE = "/api/plugins/hermes-hq-push/tasks"
         const val GOALS = "/api/plugins/hermes-hq-push/goals"
@@ -142,6 +152,8 @@ class TasksStore(private val api: TasksApi, private val scope: CoroutineScope) {
         val settings: TodoSettings = TodoSettings(),
         val goals: List<Goal>? = null,
         val goalBots: Boolean = false,
+        /** [goals step 3] Bots' offers, as last read. */
+        val offers: List<TodoOffer> = emptyList(),
         val ideas: Int? = null,
         val rev: Int? = null,
         val error: String? = null,
@@ -159,10 +171,39 @@ class TasksStore(private val api: TasksApi, private val scope: CoroutineScope) {
             if (a.unchanged) return
             _state.value = _state.value.copy(
                 loaded = true, tasks = a.tasks ?: _state.value.tasks, sections = a.sections ?: _state.value.sections,
-                settings = a.settings ?: _state.value.settings, goals = a.goals, goalBots = a.goals != null && a.goalBots, ideas = a.ideas, rev = a.rev, error = null,
+                settings = a.settings ?: _state.value.settings, goals = a.goals, goalBots = a.goals != null && a.goalBots,
+                offers = if (offersWriting > 0) _state.value.offers else a.offers ?: _state.value.offers, ideas = a.ideas, rev = a.rev, error = null,
             )
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             _state.value = _state.value.copy(error = MoreWire.reason(e))
+        }
+    }
+
+    private var offersWriting = 0
+
+    /**
+     * [goals step 3] Your tap on a goal's offer: the card changes at once, then shows the gateway's answer and the list
+     * is read again. A 409 (answered on another device) puts it back and says so. False when it didn't go.
+     */
+    suspend fun answerOffer(id: String, action: String, plan: Boolean = true, inGoal: Boolean = true): Boolean {
+        val before = _state.value.offers.firstOrNull { it.id == id } ?: return false
+        fun put(o: TodoOffer) { _state.value = _state.value.copy(offers = _state.value.offers.map { if (it.id == id) o else it }) }
+        put(GoalOffers.shown(before, action, plan, inGoal))
+        offersWriting++
+        return try {
+            val answer = api.answerOffer(id, action, goal = if (before.isGoal) plan to inGoal else null)
+            put(answer.offer)
+            answer.goals?.let { _state.value = _state.value.copy(goals = it) }
+            offersWriting--
+            reload()
+            true
+        } catch (e: CancellationException) { offersWriting--; throw e } catch (e: Exception) {
+            offersWriting--
+            put(before)
+            _state.value = _state.value.copy(notice = if ((e as? GatewayError)?.status == 409) "That was already answered on another device."
+                else "Couldn’t answer. ${MoreWire.reason(e)}")
+            if ((e as? GatewayError)?.status == 409) reload()
+            false
         }
     }
 

@@ -318,6 +318,10 @@ internal fun GoalPage(env: TasksEnv, id: String) {
                         yes = { patch(mapOf("offer_answer" to JsonPrimitive("done"))) }, no = { patch(mapOf("offer_answer" to JsonPrimitive("keep"))) })
                 }
             }
+            // [goals step 3] Its bots' offers: what waits for it, and what you accepted (with Undo).
+            if (!gone && env.goalBots) net.sitekings.hermeshq.more.GoalOffers.onGoal(st.offers, goal.id).forEach { o ->
+                item(key = "goal-offer-${o.id}") { GoalOfferHost(env, o) { talkToLead(null) } }
+            }
             if (!gone) GoalViews.offer(goal, tasks, GoalNotYet.said)?.let { o ->
                 item(key = "offer") {
                     OfferCard(o.text, o.yes, "Not Yet", yes = {
@@ -552,6 +556,23 @@ private fun GoalFactRow(
                 modifier = Modifier.padding(start = 8.dp).let { m -> if (onEnd != null) m.tap(onClick = onEnd) else m })
         }
     }
+}
+
+/** A goal's offer card wired to the store: a tap answers it (Change opens the goal's chat), Undo takes it back. */
+@Composable
+internal fun GoalOfferHost(env: TasksEnv, offer: net.sitekings.hermeshq.more.TodoOffer, onAnswered: () -> Unit = {}, change: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember(offer.id) { mutableStateOf(false) }
+    val goal = (offer.goal ?: offer.madeGoal)?.let { id -> env.store.state.value.goals?.firstOrNull { it.id == id } }
+    fun answer(action: String, plan: Boolean = true, inGoal: Boolean = true) {
+        if (busy) return
+        busy = true
+        onAnswered()
+        scope.launch { try { env.store.answerOffer(offer.id, action, plan, inGoal) } finally { busy = false } }
+    }
+    GoalOfferCard(offer, goal, env.botName, busy, env.zone,
+        tap = { b -> if (b.action == null) change() else answer(b.action, b.plan, b.inGoal) },
+        undo = { answer("undo") })
 }
 
 /** A question card: the words, the filled yes and the plain no (upstream `TaskCloseOfferCard`). */

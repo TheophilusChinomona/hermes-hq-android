@@ -87,4 +87,23 @@ internal object DemoGoals {
         id = "goal-5k", rev = 1, title = "Run a 5K", status = "paused", statusAt = now.minusSeconds(3 * 86400L).toString(), color = "orange",
         position = 2.0, createdAt = now.minusSeconds(30 * 86400L).toString(),
     )
+
+    /** [goals step 3] Juniper's plan for the beta, waiting at the top of Today and on the goal's page. */
+    fun offer(now: Instant, today: java.time.LocalDate): kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.buildJsonObject {
+        fun task(title: String, due: java.time.LocalDate, who: String, bot: String? = null) = kotlinx.serialization.json.buildJsonObject {
+            put("title", kotlinx.serialization.json.JsonPrimitive(title)); put("due", kotlinx.serialization.json.JsonPrimitive(due.toString()))
+            put("who", kotlinx.serialization.json.JsonPrimitive(who)); bot?.let { put("bot", kotlinx.serialization.json.JsonPrimitive(it)) }
+        }
+        put("id", kotlinx.serialization.json.JsonPrimitive("offer-beta-plan")); put("bot", kotlinx.serialization.json.JsonPrimitive("juniper"))
+        put("at", kotlinx.serialization.json.JsonPrimitive(now.minusSeconds(3600).toString())); put("kind", kotlinx.serialization.json.JsonPrimitive("plan"))
+        put("goal", kotlinx.serialization.json.JsonPrimitive("goal-beta")); put("title", kotlinx.serialization.json.JsonPrimitive("Launch the 2.5 beta"))
+        put("state", kotlinx.serialization.json.JsonPrimitive("new"))
+        put("built_on", kotlinx.serialization.json.JsonArray(listOf("The beta sign-up list on www.example.com", "About 3 hours a week").map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        put("tasks", kotlinx.serialization.json.JsonArray(listOf(
+            task("Write the second invite email", today.plusDays(1), "bot", "juniper"),
+            task("Pick 200 testers from the sign-up list", today.plusDays(2), "me"),
+            task("Summarise this week's crash reports", today.plusDays(3), "bot", "scout"),
+            task("Post the beta notes on the blog", today.plusDays(5), "me"),
+        )))
+    }
 }
