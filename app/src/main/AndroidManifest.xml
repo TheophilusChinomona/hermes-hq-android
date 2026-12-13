@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <!-- Settings › About › Updates: HQ installs its own verified updates (update/AppUpdates.kt) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- More › Terminal's lock: the phone's biometrics or screen lock before a shell opens (ui/more/TerminalLock.kt) -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- [voice] voice memos, Talk, dictation; Talk keeps going off screen (3x-talk-background.md) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

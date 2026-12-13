@@ -113,6 +113,10 @@ class TerminalBuffer(cols: Int, rows: Int, private val scrollbackLimit: Int = 20
     var cursorCol = 0; private set
     private var state = 0 // 0 text, 1 ESC, 2 CSI, 3 OSC/DCS string, 4 ESC inside a string, 5 charset select
     private val params = StringBuilder()
+    /** The string of an OSC being read (null for DCS and the like, which are skipped). */
+    private var osc: StringBuilder? = null
+    /** What the program in it called the window (OSC 0 or 2), as a tab's name shows. */
+    var title = ""; private set
     private var pendingWrap = false
     private val utf8 = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
@@ -175,8 +179,8 @@ class TerminalBuffer(cols: Int, rows: Int, private val scrollbackLimit: Int = 20
         when (state) {
             1 -> { escape(ch); return }
             2 -> { csi(ch); return }
-            3 -> { if (ch == '\u0007') state = 0 else if (ch == '\u001B') state = 4; return }
-            4 -> { state = if (ch == '\\') 0 else 3; return }
+            3 -> { if (ch == '\u0007') endString() else if (ch == '\u001B') state = 4 else osc?.let { if (it.length < 512) it.append(ch) }; return }
+            4 -> { if (ch == '\\') endString() else state = 3; return }
             5 -> { state = 0; return }
         }
         when (ch) {
@@ -190,6 +194,14 @@ class TerminalBuffer(cols: Int, rows: Int, private val scrollbackLimit: Int = 20
         }
     }
 
+    private fun endString() {
+        state = 0
+        val text = osc?.toString() ?: return
+        osc = null
+        val code = text.substringBefore(';', "")
+        if (code == "0" || code == "2") title = text.substringAfter(';').filter { it >= ' ' }.take(120)
+    }
+
     private fun put(ch: Char) {
         if (pendingWrap) { cursorCol = 0; lineFeed(); pendingWrap = false }
         grid[cursorRow][cursorCol] = ch
@@ -200,7 +212,8 @@ class TerminalBuffer(cols: Int, rows: Int, private val scrollbackLimit: Int = 20
         state = 0
         when (ch) {
             '[' -> { params.setLength(0); state = 2 }
-            ']', 'P', '_', '^', 'X' -> state = 3
+            ']' -> { osc = StringBuilder(); state = 3 }
+            'P', '_', '^', 'X' -> { osc = null; state = 3 }
             '(', ')', '*', '+', '#' -> state = 5
             'D' -> lineFeed()
             'E' -> { cursorCol = 0; lineFeed() }
