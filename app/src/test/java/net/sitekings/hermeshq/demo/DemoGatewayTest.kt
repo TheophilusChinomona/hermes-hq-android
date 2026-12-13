@@ -117,7 +117,7 @@ class DemoGatewayTest {
         assertTrue(sessions.any { it.unread } && sessions.any { it.pinned } && sessions.any { it.slice == "cron" })
         val working = conn.call("session.active_list").asObj()!!["sessions"].toString()
         assertTrue("Scout is at work", working.contains(DemoState.SCOUT_CHAT))
-        assertTrue(JobsApi(conn.http).list("all").size in 4..6)
+        assertTrue(JobsApi(conn.http).list("all").size in 4..7)  // with the revenue tile's update job
         assertTrue(TasksApi(conn.http).list().tasks.orEmpty().size >= 2)
         assertTrue(conn.call("projects.tree", buildJsonObject { put("profile", "default") }).toString().contains("Website"))
         val info = conn.http.json("GET", "/api/model/info", listOf("profile" to "scout")).asObj()!!
