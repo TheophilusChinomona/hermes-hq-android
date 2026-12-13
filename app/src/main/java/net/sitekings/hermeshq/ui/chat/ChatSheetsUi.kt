@@ -91,7 +91,7 @@ import net.sitekings.hermeshq.ui.kit.glass
 
 /** A sheet's header: ✕ on the left in a glass circle, the title centred, an optional action on the right. */
 @Composable
-private fun SheetHeader(title: String, onClose: () -> Unit, action: String? = null, onAction: () -> Unit = {}) {
+internal fun SheetHeader(title: String, onClose: () -> Unit, action: String? = null, onAction: () -> Unit = {}) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Box(Modifier.size(44.dp).glass(CircleShape, 2.dp).clickable(onClick = onClose).semantics { contentDescription = "Close" }.align(Alignment.CenterStart), Alignment.Center) {
             Icon(Icons.Rounded.Close, null, tint = HQColors.label, modifier = Modifier.size(22.dp))

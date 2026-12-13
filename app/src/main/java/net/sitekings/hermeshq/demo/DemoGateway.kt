@@ -43,6 +43,7 @@ import java.util.concurrent.TimeUnit
 class DemoGateway {
     private val lock = Any()
     internal val state = DemoState(System.currentTimeMillis() / 1000.0)
+    private val activity = DemoActivity(state)
     private val open = CopyOnWriteArraySet<DemoSocket>()
     /** Each chat's turn counter: a stop or a new turn makes the old turn's scheduled frames stale. */
     private val turns = HashMap<String, Int>()
@@ -411,6 +412,13 @@ class DemoGateway {
             "vault.list" -> buildJsonObject { put("items", JsonArray(emptyList())); put("entries", JsonArray(emptyList())) }
             "vault.sources" -> buildJsonObject { put("sources", JsonArray(emptyList())) }
             "subagent.roster" -> buildJsonObject { put("sessions", JsonArray(emptyList())) }
+            "subagent.list" -> activity.subagentList(chatOf(p))
+            "subagent.tail" -> activity.tail(chatOf(p), p.str("subagent_id") ?: "")
+            "subagent.steer" -> activity.steer(chatOf(p), p.str("subagent_id") ?: "", p.str("text") ?: "")
+            "subagent.interrupt" -> activity.interrupt(chatOf(p), p.str("subagent_id") ?: "")
+            "process.list" -> activity.processes(chatOf(p))
+            "process.kill" -> activity.kill(p.str("process_id") ?: "")
+            "bot_delivery.list" -> activity.deliveries(p.str("profile"))
             "delegation.status" -> buildJsonObject { put("delegations", JsonArray(emptyList())); put("active", JsonArray(emptyList())) }
             "display.status" -> buildJsonObject { put("supported", false); put("installed", false); put("running", false); put("missing", JsonArray(emptyList())) }
             else -> throw RpcError(-32601, NOT_AVAILABLE)

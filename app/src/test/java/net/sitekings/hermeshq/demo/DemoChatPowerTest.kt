@@ -1,0 +1,69 @@
+package net.sitekings.hermeshq.demo
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import net.sitekings.hermeshq.chat.ChatActivity
+import net.sitekings.hermeshq.chat.ChatSession
+import net.sitekings.hermeshq.chat.SubagentStatus
+import net.sitekings.hermeshq.chat.TranscriptCache
+import net.sitekings.hermeshq.net.GatewayConnection
+import net.sitekings.hermeshq.net.GatewayHttp
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.nio.file.Files
+
+/** The demo gateway answers the chat power reads (activity shelf, side tasks, usage) with invented data. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class DemoChatPowerTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @After fun tearDown() { scope.cancel() }
+
+    private fun connected(): GatewayConnection =
+        GatewayConnection(GatewayHttp(DemoGateway.account(), onAccountChanged = {}, onRejected = {}), scope, defaultProfile = { "default" }).also { it.start() }
+
+    private suspend fun opened(conn: GatewayConnection, id: String, profile: String): ChatSession {
+        val chat = ChatSession(id, profile, profile, conn, TranscriptCache(Files.createTempDirectory("demo-power").toFile()), scope)
+        chat.open()
+        withTimeout(10_000) { chat.state.first { !it.loading && chat.runtimeId != null } }
+        return chat
+    }
+
+    @Test fun theShelfHasHelpersTasksAndTeammates() = runBlocking {
+        val conn = connected()
+        assertTrue(conn.awaitReady(10_000))
+        val hero = opened(conn, DemoState.HERO_CHAT, "quill")
+        val shelf = ChatActivity(hero)
+        shelf.readList(hero.runtimeId!!)
+        val helpers = shelf.state.value.roster.items
+        assertEquals(2, helpers.size)
+        assertTrue(helpers.all { it.status == SubagentStatus.RUNNING })
+        assertTrue(shelf.steer(helpers[0].id, "Keep it under six words"))
+        assertTrue(shelf.stop(helpers[1].id))
+        shelf.refreshTeammates()
+        assertEquals(listOf("working", "waiting_on_you"), shelf.state.value.teammates.map { it.state.wire })
+
+        val scout = opened(conn, DemoState.SCOUT_CHAT, "scout")
+        val scoutShelf = ChatActivity(scout)
+        scoutShelf.refreshProcesses()
+        val proc = scoutShelf.state.value.processes.single()
+        assertTrue(proc.command.contains("watch_uptime"))
+        scoutShelf.kill(proc.id)
+        assertTrue(scoutShelf.state.value.processes.isEmpty())
+        scoutShelf.refreshTeammates()
+        assertFalse(scoutShelf.state.value.pill.isNotEmpty() && scoutShelf.state.value.teammates.isNotEmpty())
+        hero.close(); scout.close(); conn.stop()
+    }
+}

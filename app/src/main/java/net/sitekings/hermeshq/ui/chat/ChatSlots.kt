@@ -58,6 +58,11 @@ class ChatSheets {
     var threadFrom by mutableStateOf<ChatMessage?>(null)
     /** Swipe Left › Threads: this chat's threads. */
     var threads by mutableStateOf(false)
+    /** The activity shelf opened (its pill above the composer). */
+    var shelf by mutableStateOf(false)
+    /** ⋯ › Usage & Limits and ⋯ › Model Prices. */
+    var usage by mutableStateOf(false)
+    var prices by mutableStateOf(false)
 }
 
 enum class WorkspaceKind { FILES, CHANGES }

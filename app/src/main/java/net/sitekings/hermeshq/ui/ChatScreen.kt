@@ -136,6 +136,10 @@ fun ChatScreen(
     val voice = net.sitekings.hermeshq.ui.voice.rememberChatVoice(chat, requests, composer) // [voice]
     val botName = net.sitekings.hermeshq.ui.menus.LocalBotName.current
     var toolSheet by remember { mutableStateOf<Part.Tool?>(null) }
+    // The activity shelf: helpers, background commands and teammate waits, read while this chat shows.
+    val chatActivity = remember(chat) { net.sitekings.hermeshq.chat.ChatActivity(chat, net.sitekings.hermeshq.chat.TeammateDismissals(ctx)) }
+    LaunchedEffect(chatActivity) { chatActivity.run() }
+    val shelfState by chatActivity.state.collectAsState()
     var activity by remember { mutableStateOf<List<Part.Tool>?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, SlashCatalog.Confirmation>?>(null) }
     var confirmEdit by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -398,6 +402,7 @@ fun ChatScreen(
                 (list.size - seenCount).coerceAtLeast(0), Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 8.dp),
             ) { scope.launch { listState.animateScrollToItem(0) } }
         }
+        ActivityPill(shelfState) { sheets.shelf = true }
         QueueCard(
             state.queuedText, state.queued, state.queuePaused,
             onSendNow = { chat.sendQueuedNow(it) },
@@ -431,6 +436,10 @@ fun ChatScreen(
         } // [/voice]
     }
 
+    if (sheets.shelf) {
+        val liveSteps = if (state.busy) state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.parts?.filterIsInstance<Part.Tool>()?.filter { it.toolName !in SILENT_TOOLS } else null
+        ActivityShelfSheet(chatActivity, liveSteps, onSteps = { sheets.shelf = false; sheets.steps = it }) { sheets.shelf = false }
+    }
     if (sheets.add) AddSheet(chat, media, head, sheets) { sheets.add = false }
     if (sheets.commands) CommandsSheet(chat, botChat, ::pickCommand) { sheets.commands = false }
     if (sheets.models) ModelsSheet(chat, botName, sheets.modelsQuery) { sheets.models = false; sheets.modelsQuery = null }
