@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-13
+
+### Changed
+- Sessions, a project's page and Status & Maintenance now match the iPhone: project rows show the project's initials
+  and say what it is doing ("Working", "2 new"), a project's page has "‹ Projects", a project switcher, a star and an
+  "open chats" filter, and Status & Maintenance lists Restart, Update, the checks and a new Recent Logs page in one place.
+
 ## [0.3.2] - 2026-12-13
 
 ### Changed

@@ -282,3 +282,28 @@ object SessionFilterApply {
     /** The strip's tap: status and project go; the chip's bot stays. */
     fun clearStrip(st: SessionFilterState) = st.copy(prefs = st.prefs.copy(statusFilter = emptySet(), projectFilter = emptySet()))
 }
+
+/**
+ * A project's row on the Projects side and its page's counts (upstream `SessionProjectSummary.statusWords` / `preview`
+ * and `ProjectPageHeader.location`): a short status ahead of the row's line ("Working", "3 new", "Needs you"), then
+ * the shortest path that tells it apart from a namesake, else what its top chat is doing, else its newest chat.
+ */
+object ProjectRowWords {
+    fun status(g: SessionGroup): String? = when (g.digestState) {
+        SessionProjectState.NEEDS_YOU -> if (g.needs > 1) "${g.needs} need you" else "Needs you"
+        SessionProjectState.READY -> "${maxOf(1, g.ready)} new"
+        SessionProjectState.WORKING -> if (g.busy > 1) "${g.busy} working" else "Working"
+        SessionProjectState.QUIET, null -> null
+    }
+
+    fun preview(g: SessionGroup, home: Boolean): String? {
+        g.pathSuffix?.let { return it }
+        if (home) return "Chats without a project"
+        val chats = g.whole ?: g.total
+        if (chats == 0) return if (g.verifiedEmpty) "No chats yet" else "No recent chats"
+        return g.digestSubtitle?.trim()?.takeIf { it.isNotEmpty() } ?: g.latestTitle
+    }
+
+    /** "12 open chats" over a project's page. */
+    fun openChats(total: Int): String = "$total open ${if (total == 1) "chat" else "chats"}"
+}

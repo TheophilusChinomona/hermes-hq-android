@@ -35,7 +35,7 @@ import net.sitekings.hermeshq.ui.kit.HQType
 
 /** Pages that are ui/more's own: AppHost hands these route names here. */
 object MoreRoutes {
-    val own = setOf("favorites", "gateway", "import-sessions", "command-center", "usage", "spawn-tree", "star-map", "passwords", "shopping",
+    val own = setOf("favorites", "gateway", "import-sessions", "command-center", "command-center.logs", "usage", "spawn-tree", "star-map", "passwords", "shopping",
         "tasks", "files", "review", "terminal", "pinned", "marketplace", "capabilities", "connectors", "composio", "messaging", "webhooks")
     fun isOwn(route: String?) = route != null && (route in own || route.startsWith("plugin-page."))
 }
@@ -53,6 +53,7 @@ fun MoreTab(model: AppModel, toolRows: List<String>, page: String?, open: (Strin
         page == "gateway" -> GatewayPage(model, back)
         page == "import-sessions" -> ImportSessionsScreen(model, back, openChat)
         page == "command-center" -> StatusScreen(model, back) { open(it) }
+        page == "command-center.logs" -> RecentLogsScreen(model) { open("command-center") }
         page == "usage" -> UsageScreen(model, back)
         page == "spawn-tree" -> SpawnTreeScreen(model, back, openChat)
         page == "star-map" -> StarMapScreen(model, back)

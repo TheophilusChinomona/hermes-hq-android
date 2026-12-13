@@ -1,6 +1,7 @@
 package net.sitekings.hermeshq.ui.sessions
 
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.contentDescription
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -38,9 +40,11 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -89,7 +93,7 @@ import net.sitekings.hermeshq.sessions.SessionItem
 import net.sitekings.hermeshq.sessions.SessionListInput
 import net.sitekings.hermeshq.sessions.SessionListPipeline
 import net.sitekings.hermeshq.sessions.SessionPills
-import net.sitekings.hermeshq.sessions.SessionProjectState
+import net.sitekings.hermeshq.sessions.ProjectRowWords
 import net.sitekings.hermeshq.sessions.SessionProjects
 import net.sitekings.hermeshq.sessions.SessionRowDetail
 import net.sitekings.hermeshq.sessions.SessionRowWords
@@ -168,6 +172,8 @@ fun SessionsTab(
     var newProjectFor by remember { mutableStateOf<String?>(null) }
     var composeOpen by remember { mutableStateOf(false) }
     var reorderOpen by remember { mutableStateOf(initialReorder) }
+    // A project page's status filter ("12 open chats ⌄": Needs You, New, Working).
+    var pageChip by remember { mutableStateOf<SessionStatusChip?>(null) }
 
     val bots = remember(roster.bots) { RosterRules.sorted(roster.bots).filter { !it.meta.hidden } }
     val profiles = remember(bots) { bots.map { it.profile }.ifEmpty { listOf("default") } }
@@ -188,11 +194,10 @@ fun SessionsTab(
     fun endSearch() { searching = false; query = ""; center.clearSearch() }
     LaunchedEffect(Unit) { if (searching && query.isNotEmpty()) center.search(query, botFilter?.let { listOf(it) } ?: profiles) }
     LaunchedEffect(initialInfo, state.rows) { if (initialInfo != null && infoFor == null) infoFor = state.rows.firstOrNull { it.id == initialInfo } }
-    BackHandler(enabled = searching && place == SessionsPlace.List) { endSearch() }
-    BackHandler(enabled = place != SessionsPlace.List) {
-        if (place is SessionsPlace.Project) keepNew = emptySet()
-        place = SessionsPlace.List
-    }
+    fun leavePage() { keepNew = emptySet(); pageChip = null; place = SessionsPlace.List }
+    BackHandler(enabled = place != SessionsPlace.List) { leavePage() }
+    // Registered last, so a search on a project's page ends before the page closes.
+    BackHandler(enabled = searching && place != SessionsPlace.OtherApps) { endSearch() }
 
     // ---- What the pipeline is given ------------------------------------------------------------------------------
     fun outsideRow(r: SessionRow) = r.slice != "recents" || r.isBackgroundRun
@@ -243,6 +248,10 @@ fun SessionsTab(
         }
     }
 
+    /** On a project's page, whether a chat belongs to it; elsewhere every chat does. */
+    fun inPage(cwd: String?, profile: String): Boolean =
+        (place as? SessionsPlace.Project)?.let { SessionProjects.key(cwd, profile, projects) == it.key } ?: true
+
     fun open(it: SessionItem) {
         val row = it.row ?: return
         if (place is SessionsPlace.Project && row.unread) keepNew = keepNew + SessionListPipeline.key(it)
@@ -255,17 +264,32 @@ fun SessionsTab(
         else { collapsed = collapsed + g.id; opened = opened - g.id }
     }
 
+    val searchesHere = searching && place != SessionsPlace.OtherApps
     Column(Modifier.fillMaxSize().testTag("sessions.screen")) {
         when (val p = place) {
-            is SessionsPlace.Project -> PageBar(projectLabel(p.key, names)) { keepNew = emptySet(); place = SessionsPlace.List }
             SessionsPlace.OtherApps -> PageBar("Other Apps") { place = SessionsPlace.List }
-            SessionsPlace.List -> if (searching) {
+            else -> if (searching) {
+                val pageName = (p as? SessionsPlace.Project)?.let { projectLabel(it.key, names) }
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        SearchField(query, ::searchFor, botFilter?.let { "Search ${botNames[it] ?: it}’s chats" } ?: "Search all chats", autoFocus = initialSearch == null)
+                        SearchField(query, ::searchFor, pageName?.let { "Search $it" } ?: botFilter?.let { "Search ${botNames[it] ?: it}’s chats" } ?: "Search all chats",
+                            autoFocus = initialSearch == null)
                     }
                     Text("Cancel", style = HQType.body, color = HQColors.tintText,
                         modifier = Modifier.padding(end = 16.dp).tap { endSearch() })
+                }
+            } else if (p is SessionsPlace.Project) {
+                // A project's page (owner's screenshot): "‹ Projects" and the same Filter, Search and Compose capsule.
+                ProjectPageBar(::leavePage) {
+                    Box {
+                        HeaderCapsule(
+                            filterLabel = SessionFilterWords.buttonLabel(filterState),
+                            filterOn = SessionFilterWords.filterCount(filterState) > 0,
+                            onFilter = { menuOpen = true }, onSearch = { searching = true },
+                            onCompose = { composeIn(model, center, ui, botFilter ?: projectOwner(projects, p.key) ?: homeBot, p.key, onOpen) },
+                        )
+                        FilterSortMenu(menuOpen, SessionFilterMenuModel.nodes(filterState), { menuOpen = false }) { n -> n.action?.let(::pick) }
+                    }
                 }
             } else {
                 LargeTitleHeader("Sessions") {
@@ -307,9 +331,13 @@ fun SessionsTab(
         when {
             loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
             state.rows.isEmpty() && state.error != null -> ErrorState(state.error!!) { model.refreshSessions() }
-            searching && place == SessionsPlace.List -> SearchResults(
-                query = query, local = liveItems.filter { (botFilter == null || it.profile == botFilter) && SessionSearch.localMatch(it, query) },
-                search = search, botNames = botNames, bots = bots, onOpenItem = ::open,
+            searchesHere -> SearchResults(
+                query = query,
+                local = liveItems.filter { (botFilter == null || it.profile == botFilter) && inPage(it.cwd, it.profile) && SessionSearch.localMatch(it, query) },
+                search = if (place is SessionsPlace.Project) search.copy(hits = search.hits.filter { h ->
+                    state.rows.firstOrNull { it.id == h.sessionId && it.profile == h.profile }?.let { inPage(it.cwd, it.profile) } == true
+                }) else search,
+                botNames = botNames, bots = bots, onOpenItem = ::open,
                 onOpenHit = { hit ->
                     val known = state.rows.firstOrNull { it.id == hit.sessionId && it.profile == hit.profile }
                     onOpen(known ?: SessionRow(hit.sessionId, hit.title, null, hit.source, hit.profile, hit.started ?: 0.0, hit.lastActive ?: 0.0, 0, null, false, false, false, "search"))
@@ -320,7 +348,7 @@ fun SessionsTab(
                     is SessionsPlace.Project -> SessionListPipeline.groups(input.copy(
                         prefs = prefs.copy(groupBy = SessionGroupBy.PROJECT, projectFilter = setOf(p.key),
                             sortBy = if (SessionListPipeline.isFlat(prefs)) net.sitekings.hermeshq.sessions.SessionSortBy.UPDATED else prefs.sortBy),
-                        statusChip = null, projects = if (entries.any { it.key == p.key }) entries else entries + net.sitekings.hermeshq.sessions.SessionProjectEntry(p.key, projectLabel(p.key, labels)),
+                        statusChip = pageChip, projects = if (entries.any { it.key == p.key }) entries else entries + net.sitekings.hermeshq.sessions.SessionProjectEntry(p.key, projectLabel(p.key, labels)),
                     ))
                     SessionsPlace.OtherApps -> SessionListPipeline.appSections(input)
                     SessionsPlace.List -> SessionListPipeline.groups(input)
@@ -348,6 +376,14 @@ fun SessionsTab(
                             onOtherApps = { place = SessionsPlace.OtherApps },
                             onSeeAll = { center.setPrefs(prefs.withPills(SessionPills.PROJECTS)) },
                             onNewInProject = { key -> composeIn(model, center, ui, botFilter ?: projectOwner(projects, key) ?: homeBot, key, onOpen) },
+                            onCreateProject = if (noProjects) null else ({ pick(SessionFilterAction.NewProject) }),
+                            page = PageControls(
+                                switchTo = entries.filter { e -> (place as? SessionsPlace.Project)?.key != e.key }.map { it.key to it.displayName },
+                                favorites = order.favorites.toSet(), chip = pageChip,
+                                onSwitch = { key -> keepNew = emptySet(); pageChip = null; place = SessionsPlace.Project(key) },
+                                onFavorite = { key, on -> center.setFavorite(key, on) },
+                                onChip = { pageChip = it }, onEdit = { reorderOpen = true },
+                            ),
                         ) { it ->
                             val row = it.row
                             val head = model.botFor(it.profile)?.let { b -> Head.forBot(b) } ?: Head.default(it.profile)
@@ -492,6 +528,8 @@ private fun LazyListScope.sessionGroups(
     onOtherApps: () -> Unit,
     onSeeAll: () -> Unit,
     onNewInProject: (String) -> Unit,
+    onCreateProject: (() -> Unit)?,
+    page: PageControls,
     row: @Composable (SessionItem) -> Unit,
 ) {
     var projectsHeader = false
@@ -500,7 +538,7 @@ private fun LazyListScope.sessionGroups(
             g.id == SessionListPipeline.otherAppsId -> item("g-" + g.id) {
                 OtherAppsLine(g.total, g.platforms.joinToString(", ") { ChatSource.folderLabel(it) }, g.waiting, onOtherApps)
             }
-            g.id == SessionListPipeline.pageId -> item("g-page") { ProjectPageHeader(g, names, colors) { onNewInProject(g.pageKey ?: SessionProjects.homeKey) } }
+            g.id == SessionListPipeline.pageId -> item("g-page") { ProjectPageHeader(g, names, colors, page) { onNewInProject(g.pageKey ?: SessionProjects.homeKey) } }
             SessionListPipeline.isProject(g.id) && place == SessionsPlace.List -> {
                 val key = SessionListPipeline.projectKey(g.id) ?: continue
                 val home = key == SessionProjects.homeKey
@@ -508,22 +546,15 @@ private fun LazyListScope.sessionGroups(
                     projectsHeader = true
                     val count = if (directory) groups.count { SessionListPipeline.isProject(it.id) } else null
                     if (directory || !home) item("h-projects") {
-                        ProjectsCaption(count, if (directory) "Edit" else "See All", if (directory) onEdit else onSeeAll)
+                        ProjectsCaption(count, if (directory) "Edit" else "See All", if (directory) onEdit else onSeeAll,
+                            onCreate = if (directory) onCreateProject else null)
                     }
                 }
                 item("g-" + g.id) {
-                    val chats = g.whole ?: g.total
-                    val bot = g.digestProfile?.let { botNames[it] ?: RosterRules.readableProfile(it) }
-                    val live = g.digestState == SessionProjectState.WORKING || g.digestState == SessionProjectState.NEEDS_YOU
-                    val subtitle = when {
-                        live -> listOfNotNull(g.digestSubtitle ?: g.digestTitle, bot).joinToString(" · ")
-                        chats == 0 -> if (g.verifiedEmpty) "No chats yet" else "No recent chats"
-                        else -> listOfNotNull(if (chats == 1) "1 chat" else "$chats chats", g.latestTitle).joinToString(" · ")
-                    }
                     ProjectDirectoryRow(
                         key = key, title = if (home) SessionProjects.homeLabel else projectLabel(key, names),
-                        home = home, color = colors[key], working = g.busy, needs = g.needs,
-                        time = g.newest?.let { RosterRules.listTime((it * 1000).toLong()) }, subtitle = subtitle,
+                        home = home, color = colors[key], status = ProjectRowWords.status(g), state = g.digestState,
+                        preview = ProjectRowWords.preview(g, home),
                         favorite = g.favorite, onClick = { onProject(key) }, onNewChat = { onNewInProject(key) },
                     )
                 }
@@ -563,9 +594,9 @@ private fun HeaderCapsule(filterLabel: String, filterOn: Boolean, onFilter: () -
 }
 
 /**
- * Under the title (owner's screenshots): Chats | Projects and "All Bots ⌄", then the count capsules. On Chats they flow
- * in one run ("● N New", "◌ N Work", "N Needs You" when a chat waits on the owner); on Projects "All Bots ⌄" stands at
- * the right of the first line and New is gone (a project's row says what is new in it).
+ * Under the title (owner's screenshots, upstream `iosPrimaryBar`): on Chats, Chats | Projects with their icons, then
+ * "All Bots ⌄" and "● N New" on the same line; on Projects, the two words alone, with the bot picker only while a bot is
+ * picked (a project's row says what is new in it). Work and Needs You stay only while one is picked, to clear it.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -583,12 +614,12 @@ private fun ControlsRow(
     val projectsSide = showPills && pills == SessionPills.PROJECTS
     val segments: @Composable () -> Unit = {
         if (showPills) Row(Modifier.height(34.dp).glass(CircleShape, 2.dp).padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Segment("Chats", Icons.Rounded.Forum, pills == SessionPills.BOTS) { onPills(SessionPills.BOTS) }
-            Segment("Projects", Icons.Rounded.Folder, pills == SessionPills.PROJECTS) { onPills(SessionPills.PROJECTS) }
+            Segment("Chats", Icons.Outlined.Forum.takeIf { !projectsSide }, pills == SessionPills.BOTS) { onPills(SessionPills.BOTS) }
+            Segment("Projects", Icons.Outlined.Folder.takeIf { !projectsSide }, pills == SessionPills.PROJECTS) { onPills(SessionPills.PROJECTS) }
         }
     }
     val botPicker: @Composable () -> Unit = {
-        if (bots.size > 1) Box {
+        if (bots.size > 1 && (!projectsSide || botFilter != null)) Box {
             var open by remember { mutableStateOf(false) }
             val name = botFilter?.let { p -> bots.firstOrNull { it.profile == p }?.name ?: p } ?: "All Bots"
             Capsule(Modifier.testTag("sessions.bots"), onClick = { open = true }) {
@@ -607,7 +638,7 @@ private fun ControlsRow(
         }
     }
     val shownChips = listOf(SessionStatusChip.NEEDS_YOU, SessionStatusChip.NEW, SessionStatusChip.WORKING)
-        .filter { c -> !(projectsSide && c == SessionStatusChip.NEW) && ((counts[c] ?: 0) > 0 || chip == c) }
+        .filter { c -> chip == c || (!projectsSide && c == SessionStatusChip.NEW && (counts[c] ?: 0) > 0) }
     val chips: @Composable (List<SessionStatusChip>) -> Unit = { list ->
         list.forEach { c ->
             val n = counts[c] ?: 0
@@ -643,14 +674,16 @@ private fun ControlsRow(
 private val PillText = HQType.subheadline.copy(fontWeight = FontWeight.Medium)
 
 @Composable
-private fun Segment(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean, onClick: () -> Unit) {
+private fun Segment(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, on: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.height(30.dp).clip(CircleShape).let { if (on) it.background(HQColors.tint) else it }.tap(onClick = onClick).padding(horizontal = 10.dp)
             .testTag("sessions.pills.${label.lowercase()}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = if (on) Color.White else HQColors.label2, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(5.dp))
+        if (icon != null) {
+            Icon(icon, null, tint = if (on) Color.White else HQColors.label2, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+        }
         Text(label, style = PillText, color = if (on) Color.White else HQColors.label, maxLines = 1)
     }
 }
@@ -700,54 +733,123 @@ private fun PageBar(title: String, onBack: () -> Unit) {
     }
 }
 
+/** A project page's bar (owner's screenshot): a glass "‹ Projects" capsule at the left, the page's capsule at the right. */
+@Composable
+private fun ProjectPageBar(onBack: () -> Unit, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.height(44.dp).glass(CircleShape).tap(onClick = onBack).padding(start = 8.dp, end = 16.dp).testTag("sessions.page.back")
+                .semantics { contentDescription = "Back to Projects" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, null, tint = HQColors.label, modifier = Modifier.padding(start = 6.dp).size(20.dp))
+            Text("Projects", style = HQType.body, color = HQColors.label, maxLines = 1)
+        }
+        Spacer(Modifier.weight(1f))
+        trailing()
+    }
+}
+
+/** What a project page's header can do beyond showing itself: switch project, star it, filter by status, edit. */
+internal data class PageControls(
+    /** The other projects the name's ⌄ switches to (key, name). */
+    val switchTo: List<Pair<String, String>> = emptyList(),
+    val favorites: Set<String> = emptySet(),
+    val chip: SessionStatusChip? = null,
+    val onSwitch: (String) -> Unit = {},
+    val onFavorite: (String, Boolean) -> Unit = { _, _ -> },
+    val onChip: (SessionStatusChip?) -> Unit = {},
+    val onEdit: () -> Unit = {},
+)
+
 /**
- * A project page's top (upstream `ProjectPageHeader`): its mark and name (the name alone: the folder is in its own row),
- * the working folder as people write it ("~/software/app"; a tap shows the exact path), the counts, and New Chat.
+ * A project page's top (owner's screenshot, upstream `ProjectPageHeader`): its tile, its name (a ⌄ switches to another
+ * project), the star and ⋯; under them the working folder as people write it with ⓘ (a tap shows the exact path), and
+ * at the right "12 open chats", a menu that shows only what needs you, is new or is working.
  */
 @Composable
-private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, colors: Map<String, Int>, onNewChat: () -> Unit) {
+private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, colors: Map<String, Int>, controls: PageControls, onNewChat: () -> Unit) {
     val key = g.pageKey ?: SessionProjects.homeKey
     val home = key == SessionProjects.homeKey
     val name = projectLabel(key, names)
     val folder = key.takeIf { !home && (it.startsWith("/") || it.startsWith("~")) }
     var details by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).testTag("sessions.page")) {
+    var switching by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var filtering by remember { mutableStateOf(false) }
+    val favorite = key in controls.favorites
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp).testTag("sessions.page")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ProjectTile(key, home, 48.dp, colors[key])
+            ProjectTile(key, home, 40.dp, colors[key], name = name)
             Spacer(Modifier.width(12.dp))
-            Text(name, style = HQType.title2, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier.let { if (controls.switchTo.isNotEmpty()) it.tap { switching = true } else it }.testTag("sessions.page.switch"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(name, style = HQType.title3.copy(fontWeight = FontWeight.Bold), color = HQColors.label, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (controls.switchTo.isNotEmpty()) Icon(Icons.Rounded.KeyboardArrowDown, "Switch Project", tint = HQColors.label2,
+                        modifier = Modifier.padding(start = 4.dp).size(20.dp))
+                }
+                HQMenu(switching, { switching = false }, title = "Switch Project") {
+                    controls.switchTo.forEach { (k, label) -> HQMenuItem(label) { switching = false; controls.onSwitch(k) } }
+                }
+            }
+            if (!home) Box(Modifier.size(44.dp).tap { controls.onFavorite(key, !favorite) }.testTag("sessions.page.favorite"), Alignment.Center) {
+                Icon(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "Remove from Favorites" else "Add to Favorites",
+                    tint = HQColors.label2, modifier = Modifier.size(24.dp))
+            }
+            Box {
+                Box(Modifier.size(44.dp).tap { more = true }.testTag("sessions.page.more"), Alignment.Center) {
+                    Icon(Icons.Rounded.MoreHoriz, "Actions for $name", tint = HQColors.label2, modifier = Modifier.size(24.dp))
+                }
+                HQMenu(more, { more = false }) {
+                    HQMenuItem("New Chat", Icons.Outlined.Edit) { more = false; onNewChat() }
+                    if (folder != null) HQMenuItem("Folder Details", Icons.Outlined.Info) { more = false; details = true }
+                    HQMenuDivider()
+                    HQMenuItem("Reorder Projects") { more = false; controls.onEdit() }
+                }
+            }
         }
-        Row(
-            Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(HQColors.fill3)
-                .let { if (folder != null) it.tap { details = true } else it }.padding(horizontal = 12.dp, vertical = 10.dp)
-                .testTag("sessions.page.folder"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Folder, null, tint = HQColors.label2, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (home) "Chats in no project" else folder?.let(::shortFolder) ?: "Working folder unavailable",
-                style = HQType.subheadline, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
-            if (folder != null) Icon(Icons.Outlined.Info, "Folder Details", tint = HQColors.label3, modifier = Modifier.size(18.dp))
-        }
-        val summary = listOfNotNull(
-            "${g.total} ${if (g.total == 1) "chat" else "chats"}",
-            if (g.needs > 0) "${g.needs} need you" else null,
-            if (g.busy > 0) "${g.busy} working" else null,
-            if (g.ready > 0) "${g.ready} new" else null,
-        ).joinToString(" · ")
-        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (g.verifiedEmpty) "No chats yet" else summary, style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.height(36.dp).glass(CircleShape, 2.dp).tap(onClick = onNewChat).padding(horizontal = 14.dp).testTag("sessions.page.new")
-                    .semantics { contentDescription = "New Chat in $name" },
+                Modifier.weight(1f, fill = false).let { if (folder != null) it.tap { details = true } else it }.testTag("sessions.page.folder"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.Edit, null, tint = HQColors.tintText, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("New Chat", style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tintText)
+                Text(
+                    if (home) "Chats in no project" else folder?.let(::shortFolder) ?: "Working folder unavailable",
+                    style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                if (folder != null) Icon(Icons.Outlined.Info, "Folder Details", tint = HQColors.label2, modifier = Modifier.padding(start = 6.dp).size(17.dp))
             }
+            Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+            val choices = listOf(
+                Triple(SessionStatusChip.NEEDS_YOU, "Needs You", g.needs), Triple(SessionStatusChip.NEW, "New", g.ready),
+                Triple(SessionStatusChip.WORKING, "Working", g.busy),
+            )
+            val picked = choices.firstOrNull { it.first == controls.chip }
+            val words = picked?.let { "${it.second} (${it.third})" } ?: ProjectRowWords.openChats(g.total)
+            if (controls.chip != null || choices.any { it.third > 0 }) Box {
+                Row(Modifier.tap { filtering = true }.padding(vertical = 8.dp).testTag("sessions.page.place"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(words, style = HQType.footnote, color = if (picked != null) HQColors.tintText else HQColors.label2, maxLines = 1)
+                    Icon(Icons.Rounded.KeyboardArrowDown, "Filter chats by status", tint = if (picked != null) HQColors.tintText else HQColors.label2,
+                        modifier = Modifier.padding(start = 2.dp).size(16.dp))
+                }
+                HQMenu(filtering, { filtering = false }) {
+                    if (picked != null) { HQMenuItem("Show All Chats") { filtering = false; controls.onChip(null) }; HQMenuDivider() }
+                    choices.forEach { (chip, label, n) ->
+                        HQMenuItem("$label ($n)", checked = chip == controls.chip, enabled = n > 0 || chip == controls.chip) {
+                            filtering = false; controls.onChip(if (chip == controls.chip) null else chip)
+                        }
+                    }
+                }
+            } else if (g.total > 0) Text(words, style = HQType.footnote, color = HQColors.label2, maxLines = 1, modifier = Modifier.testTag("sessions.page.place"))
+        }
+        if (g.total == 0) Column(Modifier.padding(vertical = 8.dp)) {
+            Text(if (g.verifiedEmpty) "No chats yet" else "No recent chats", style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label)
+            Text(if (g.verifiedEmpty) "Tap New Chat at the top right to start a chat." else "Search this project for older chats.",
+                style = HQType.footnote, color = HQColors.label2)
         }
     }
     if (details && folder != null) {

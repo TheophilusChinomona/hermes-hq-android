@@ -222,6 +222,10 @@ class CommandCenterApi(private val http: GatewayHttp) {
         return o["name"].trimmedText() ?: action.actionName
     }
 
+    /** Recent Logs: `GET /api/logs?file=agent&lines=200[&level=ERROR|WARNING]`, oldest first as the gateway writes them. */
+    suspend fun logs(level: LogLevel = LogLevel.ALL, lines: Int = 200): List<String> =
+        LogLines.parse(http.json("GET", "/api/logs", LogLines.query(level, lines), timeoutS = 30))
+
     suspend fun actionStatus(name: String, lines: Int = 200): ActionStatus? {
         val a = http.request("GET", "/api/actions/${net.sitekings.hermeshq.pages.PagesRest.segment(name)}/status", listOf("lines" to "$lines"), timeoutS = 20)
         if (a.status == 404) return null
@@ -239,5 +243,32 @@ enum class MaintenanceAction(val title: String, val path: String, val sendsBody:
 
     val actionName: String get() = when (this) {
         RESTART -> "gateway-restart"; UPDATE -> "hermes-update"; DOCTOR -> "doctor"; AUDIT -> "security-audit"; BACKUP -> "backup"
+    }
+}
+
+/** Recent Logs' level menu (upstream `LogLevelFilter`): `level=` is a minimum, so Warnings lists errors too. */
+enum class LogLevel(val title: String, val query: String?) { ALL("All", null), ERRORS("Errors", "ERROR"), WARNINGS("Warnings", "WARNING") }
+
+/** The gateway's log lines (upstream `LogLines`). */
+object LogLines {
+    enum class Level { ERROR, WARNING }
+
+    fun query(level: LogLevel, lines: Int = 200): List<Pair<String, String>> =
+        listOf("file" to "agent", "lines" to "$lines") + listOfNotNull(level.query?.let { "level" to it })
+
+    /** `{"file","lines":[…]}`: each line without its line ending; anything that is not text is skipped. */
+    fun parse(e: JsonElement?): List<String> = ((e as? JsonObject)?.get("lines") as? JsonArray)?.mapNotNull { v ->
+        (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.trimEnd('\n', '\r')
+    } ?: emptyList()
+
+    /** The level stamped on a line ("2026-10-13 09:15:02,123 ERROR gateway.run: …"), read from its first words. */
+    fun level(line: String): Level? {
+        for (word in line.take(60).split(' ').filter { it.isNotEmpty() }.take(4)) {
+            when (word) {
+                "ERROR", "CRITICAL", "[ERROR]", "[CRITICAL]" -> return Level.ERROR
+                "WARNING", "WARN", "[WARNING]", "[WARN]" -> return Level.WARNING
+            }
+        }
+        return null
     }
 }

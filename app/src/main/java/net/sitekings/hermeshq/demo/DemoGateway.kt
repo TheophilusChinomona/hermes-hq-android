@@ -61,6 +61,7 @@ class DemoGateway {
     init {
         // Scout is at work when the demo opens; its reply lands a little later, as a real turn would.
         later(SCOUT_FINISH_MS) { finish(DemoState.SCOUT_CHAT, 0, DemoState.SCOUT_REPLY) }
+        later(HERO_FINISH_MS) { finish(DemoState.HERO_CHAT, 0, DemoState.HERO_REPLY) }
     }
 
     // ---- REST ----------------------------------------------------------------------------------------------------
@@ -91,7 +92,18 @@ class DemoGateway {
         val bot = s.bots[profile ?: "default"] ?: s.bots.getValue("default")
         val segments = path.split('/').filter { it.isNotEmpty() }
         when {
-            path == "/api/status" -> 200 to STATUS
+            path == "/api/status" -> 200 to JsonObject(STATUS + mapOf(
+                "gateway_running" to JsonPrimitive(true), "active_sessions" to JsonPrimitive(s.chats.values.count { it.running }),
+            ))
+            // Status & Maintenance: the update check and Recent Logs answer; the actions themselves stay offline-only.
+            path == "/api/hermes/update/check" -> 200 to buildJsonObject {
+                put("behind", 0); put("update_available", false); put("can_apply", false); put("current_version", STATUS.str("version"))
+            }
+            path == "/api/logs" -> 200 to buildJsonObject {
+                put("file", q("file") ?: "agent")
+                val floor = when (q("level")) { "ERROR" -> setOf("ERROR"); "WARNING" -> setOf("ERROR", "WARNING"); else -> null }
+                put("lines", JsonArray(s.logLines().filter { line -> floor == null || floor.any { " $it " in line } }.map(::JsonPrimitive)))
+            }
             path == "/api/auth/me" -> 200 to buildJsonObject { put("user", USERNAME); put("username", USERNAME); put("provider", "basic") }
             path == "/api/auth/ws-ticket" -> 200 to buildJsonObject { put("ticket", "demo-ticket") }
             path == "/auth/logout" -> ok()
@@ -555,6 +567,7 @@ class DemoGateway {
         private const val THINK_MS = 700L
         private const val WORD_MS = 60L
         private const val SCOUT_FINISH_MS = 45_000L
+        private const val HERO_FINISH_MS = 90_000L
         private val JSON = "application/json".toMediaType()
 
         /** Routes that need the real computer: voice, files, the terminal, the screen, maintenance and sign-ins. */

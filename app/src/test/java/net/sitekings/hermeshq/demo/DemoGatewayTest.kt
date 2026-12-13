@@ -132,6 +132,20 @@ class DemoGatewayTest {
         chat.close(); conn.stop()
     }
 
+    @Test fun statusAndMaintenanceLookFull() = runBlocking {
+        val api = net.sitekings.hermeshq.more.CommandCenterApi(GatewayHttp(DemoGateway.account(), onAccountChanged = {}, onRejected = {}))
+        val status = api.status()
+        assertEquals(true, status.gatewayRunning)
+        assertTrue((status.activeSessions ?: 0) >= 1)
+        assertEquals("Up to Date", api.updateCheck().words)
+        val all = api.logs()
+        assertTrue(all.size >= 5)
+        val errors = api.logs(net.sitekings.hermeshq.more.LogLevel.ERRORS)
+        assertTrue(errors.isNotEmpty() && errors.all { net.sitekings.hermeshq.more.LogLines.level(it) == net.sitekings.hermeshq.more.LogLines.Level.ERROR })
+        val warnings = api.logs(net.sitekings.hermeshq.more.LogLevel.WARNINGS)
+        assertTrue(warnings.size > errors.size && warnings.all { net.sitekings.hermeshq.more.LogLines.level(it) != null })
+    }
+
     @Test fun unknownMethodsAndOfflineFeaturesRefuseCleanly() = runBlocking {
         val conn = connected()
         assertTrue(conn.awaitReady(10_000))

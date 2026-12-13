@@ -214,6 +214,11 @@ internal class DemoState(val startedAt: Double) {
         pair("s-budget", "ledger", "Q3 budget review", "How are we doing against the Q3 budget?", "Spending is 4% under plan. Travel is the only line over, by $120.", 3 * 86400.0, cwd = FINANCE)
         pair("s-groceries", "sage", "Weekly groceries", "Add oat milk and lemons.", "Added oat milk and lemons to the list.", 3 * 86400.0 + 3600)
         pair("s-api", "default", "API rate limits", "How often does the API limit reset?", "The limit resets every 60 seconds. You can send 600 requests per window.", 4 * 86400.0, cwd = WEBSITE)
+        // At work in the Website project when the demo opens (Sessions' Working group, the project's "Working" line).
+        chat(HERO_CHAT, "quill", "Homepage hero refresh", 60.0, cwd = WEBSITE) {
+            listOf(row("user", "Write three new headlines for the homepage hero.", 70.0))
+        }.apply { running = true; partial = "Drafting three headline options…"; prompt = rows.last().text("content") }
+        pair("s-trip-plan", "sage", "Lisbon itinerary", "Plan two days in Lisbon.", "Day one: Alfama and the castle. Day two: Belém and the riverside.", 5 * 86400.0, unread = true, cwd = TRAVEL)
         pair("cron-brief", "default", "Morning brief", "Morning brief, as a short summary.", "Good morning. Two meetings today, one invoice due Friday, and the backups ran cleanly.", 9 * 3600.0, source = "cron")
 
         fun at(h: Int, m: Int, day: DayOfWeek? = null): (ZonedDateTime) -> Boolean = { t -> t.hour == h && t.minute == m && (day == null || t.dayOfWeek == day) }
@@ -274,6 +279,24 @@ internal class DemoState(val startedAt: Double) {
         put("is_active", c.running)
     }
 
+    /** Recent Logs: an invented agent log, oldest first, stamped minutes before now as the gateway writes it. */
+    fun logLines(): List<String> {
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss,SSS")
+        val lines = listOf(
+            "INFO gateway.run: Gateway started on port 9119",
+            "INFO gateway.profiles: Loaded 7 profiles",
+            "INFO cron.scheduler: Next run: Morning brief at 07:00",
+            "WARNING tools.web: Slow answer from search provider (2.4 s)",
+            "INFO session.store: Saved chat Release notes 2.4",
+            "ERROR tools.web: Request to example.com timed out after 30 s; retrying",
+            "INFO tools.web: Retry succeeded",
+            "INFO session.store: Saved chat Invoice #1042",
+            "INFO gateway.ws: Client connected (HQ)",
+        )
+        val now = java.time.LocalDateTime.now()
+        return lines.mapIndexed { i, l -> now.minusMinutes(((lines.size - i) * 7).toLong()).format(fmt) + " " + l }
+    }
+
     fun profileRow(b: DemoBot): JsonObject = buildJsonObject {
         put("name", b.profile); put("is_default", b.profile == "default"); put("is_active", b.profile == "default")
         (b.uiMeta["hermes-bots"] as? JsonObject)?.text("title")?.let { put("display_name", it) }
@@ -297,6 +320,7 @@ internal class DemoState(val startedAt: Double) {
             when (profile) {
                 "default", "quill" -> project("website", "Website", WEBSITE)
                 "ledger" -> project("finance", "Finance", FINANCE)
+                "sage" -> project("travel", "Travel Plans", TRAVEL)
             }
         })
     }
@@ -307,6 +331,9 @@ internal class DemoState(val startedAt: Double) {
         const val THREAD_CHAT = "thread-staging"
         const val WEBSITE = "/home/demo/projects/website"
         const val FINANCE = "/home/demo/projects/finance"
+        const val TRAVEL = "/home/demo/projects/travel-plans"
+        const val HERO_CHAT = "s-hero"
+        const val HERO_REPLY = "Three options for the hero:\n\n1. Your work, in one calm place\n2. Less busywork, more done\n3. Everything your team needs, nothing it doesn’t"
         val UNREAD_BOTS = listOf("juniper", "ledger")
         /** The Atlas reply the staging thread hangs under (its stored row id; the seed numbers rows from 1). */
         const val ANCHOR_ROW = 6L

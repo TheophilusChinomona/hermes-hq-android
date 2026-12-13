@@ -16,6 +16,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowCircleUp
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import net.sitekings.hermeshq.more.LogLevel
+import net.sitekings.hermeshq.more.LogLines
+import net.sitekings.hermeshq.ui.kit.GlassCircleButton
+import net.sitekings.hermeshq.ui.kit.HQMenu
+import net.sitekings.hermeshq.ui.kit.HQMenuItem
+import net.sitekings.hermeshq.ui.kit.tap
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -114,42 +138,54 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
             r == null && failed != null -> FailedState("Couldn’t Load Status", "Status & Maintenance", failed!!) { failed = null; gen++ }
             r == null -> PageState("Loading…", spinner = true)
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = TabBarClearance)) {
+                // Owner's screenshot (upstream `CommandCenterSystem`): Version, Messaging with its dot, Active Sessions.
                 item {
-                    MoreGroup(header = "Gateway") {
-                        FactRow("Status", r.gatewayWords, valueColor = if (r.gatewayRunning == false) HQColors.red else HQColors.label2)
-                        RowDivider(16); FactRow("Version", r.versionWords)
-                        r.releaseDate?.let { RowDivider(16); FactRow("Released", it) }
-                        RowDivider(16); FactRow("Active Chats", r.sessionsWords)
-                    }
-                }
-                item {
-                    MoreGroup(header = "Updates", footer = update?.message) {
-                        FactRow("Hermes", when { checking && update == null -> "Checking…"; update == null -> "Couldn’t check"; else -> update!!.words })
-                        val u = update
-                        if (u != null && u.canUpdateNow && r.canUpdateHermes) {
-                            RowDivider(16)
-                            ActionRow(MaintenanceAction.UPDATE.title, busy = running == MaintenanceAction.UPDATE, enabled = running == null) { confirm = MaintenanceAction.UPDATE }
-                        }
+                    MoreGroup(header = "Status") {
+                        StatusFact("Version", r.versionWords)
                         RowDivider(16)
-                        ActionRow("Check Again", enabled = !checking) { gen++ }
+                        StatusFact("Messaging", r.gatewayWords, dot = r.gatewayRunning?.let { if (it) SysColors.green(LocalHQDark.current) else HQColors.red })
+                        RowDivider(16)
+                        StatusFact("Active Sessions", r.sessionsWords)
                     }
                 }
                 if (r.platforms.isNotEmpty()) item {
-                    MoreGroup(header = "Messaging") {
+                    MoreGroup(header = "Messaging Platforms", footer = "For the whole gateway, all bots together. Each bot’s apps are set up in Messaging.") {
                         r.platforms.forEachIndexed { i, p ->
                             if (i > 0) RowDivider(16)
-                            FactRow(p.name, p.errorMessage ?: p.words, valueColor = when { p.isDown -> HQColors.red; p.isUp -> SysColors.green(LocalHQDark.current); else -> HQColors.label2 })
+                            FactRow(p.name, p.errorMessage ?: p.words, valueColor = when { p.isDown -> HQColors.red; p.isUp -> SysColors.green(LocalHQDark.current); else -> HQColors.label2 },
+                                onClick = if (p.isDown || !p.isUp) ({ open("messaging") }) else null)
                         }
                     }
                 }
+                // One Maintenance list (upstream `CommandCenterMaintenance` on the phone): Restart and Update lead it,
+                // the three checks, then Recent Logs; every row with its mark.
                 item {
-                    MoreGroup(header = "Maintenance", footer = "Run a health check, security audit, or backup on ${MoreWire.hostPhrase}. Nothing is sent anywhere else.") {
-                        listOf(MaintenanceAction.DOCTOR, MaintenanceAction.AUDIT, MaintenanceAction.BACKUP).forEachIndexed { i, a ->
-                            if (i > 0) RowDivider(16)
-                            ActionRow(a.title, busy = running == a, enabled = running == null) { start(a) }
+                    val u = update
+                    val footer = listOfNotNull(
+                        u?.message?.takeIf { (!u.canUpdateNow || !r.canUpdateHermes) && u.behind != 0 },
+                        "Run a health check, security audit, or backup on ${MoreWire.hostPhrase}. Nothing is sent anywhere else.",
+                    ).joinToString("\n")
+                    MoreGroup(header = "Maintenance", footer = footer) {
+                        MaintenanceRow(MaintenanceAction.RESTART.title, Icons.Rounded.Refresh, busy = running == MaintenanceAction.RESTART, enabled = running == null) {
+                            confirm = MaintenanceAction.RESTART
                         }
-                        RowDivider(16)
-                        ActionRow(MaintenanceAction.RESTART.title, color = LocalChatColors.current.danger, busy = running == MaintenanceAction.RESTART, enabled = running == null) { confirm = MaintenanceAction.RESTART }
+                        RowDivider(60)
+                        val canUpdate = u != null && u.canUpdateNow && r.canUpdateHermes
+                        MaintenanceRow(
+                            MaintenanceAction.UPDATE.title, Icons.Outlined.ArrowCircleUp, tint = canUpdate,
+                            value = when { checking && u == null -> "Checking…"; u == null -> "Couldn’t Check"; else -> u.updateWords },
+                            busy = running == MaintenanceAction.UPDATE, enabled = canUpdate && running == null,
+                        ) { confirm = MaintenanceAction.UPDATE }
+                        if (!checking && (u == null || u.couldNotCheck)) {
+                            RowDivider(60)
+                            ActionRow("Check Again") { gen++ }
+                        }
+                        listOf(MaintenanceAction.DOCTOR, MaintenanceAction.AUDIT, MaintenanceAction.BACKUP).forEach { a ->
+                            RowDivider(60)
+                            MaintenanceRow(a.title, a.mark, busy = running == a, enabled = running == null) { start(a) }
+                        }
+                        RowDivider(60)
+                        MaintenanceRow("Recent Logs", Icons.Outlined.Description, chevron = true) { open("command-center.logs") }
                     }
                 }
                 actionError?.let { item { MoreGroup { NoteRow(it, HQColors.red) } } }
@@ -161,7 +197,6 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
                         }
                     }
                 }
-                item { MoreGroup { MoreRow("Usage", MoreGlyphs.of("chart.bar.fill"), androidx.compose.ui.graphics.Color(0xFF0A84FF)) { open("usage") } } }
             }
         }
     }
@@ -174,6 +209,100 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
             confirmButton = { HQAlertButton(onClick = { confirm = null; start(a) }) { Text(if (restart) "Restart" else "Update", color = if (restart) LocalChatColors.current.danger else HQColors.tint) } },
             dismissButton = { HQAlertButton(onClick = { confirm = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** A Status row: its label, and at the far right its value (after a coloured dot for Messaging). */
+@Composable
+private fun StatusFact(label: String, value: String, dot: Color? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = HQType.body, color = HQColors.label, maxLines = 1, modifier = Modifier.weight(1f))
+        dot?.let { Box(Modifier.padding(start = 12.dp, end = 8.dp).size(9.dp).clip(CircleShape).background(it)) }
+        Text(value, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (dot == null) 12.dp else 0.dp))
+    }
+}
+
+/** A maintenance action's mark (upstream `MaintenanceAction.symbol`). */
+private val MaintenanceAction.mark: ImageVector get() = when (this) {
+    MaintenanceAction.DOCTOR -> Icons.Outlined.MonitorHeart
+    MaintenanceAction.AUDIT -> Icons.Outlined.Shield
+    MaintenanceAction.BACKUP -> Icons.Outlined.Storage
+    MaintenanceAction.RESTART -> Icons.Rounded.Refresh
+    MaintenanceAction.UPDATE -> Icons.Outlined.ArrowCircleUp
+}
+
+/**
+ * One Maintenance row (upstream `MaintenanceMark` and its row): the glyph on a quiet 28 dp tile, the title, then a
+ * value ("Up to Date"), a spinner while it runs, or a chevron. [tint] marks an update that can be applied now.
+ */
+@Composable
+private fun MaintenanceRow(
+    title: String, icon: ImageVector, value: String? = null, tint: Boolean = false, chevron: Boolean = false,
+    busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().tap(enabled = enabled && !busy, onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp)
+            .testTag("command-center.row.$title"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(HQColors.fill3), Alignment.Center) {
+            Icon(icon, null, tint = if (tint) HQColors.tint else HQColors.label2, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(title, style = HQType.body, color = if (tint) HQColors.tint else HQColors.label, maxLines = 1, modifier = Modifier.weight(1f))
+        value?.let { Text(it, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp)) }
+        if (busy) CircularProgressIndicator(Modifier.padding(start = 8.dp).size(18.dp), strokeWidth = 2.dp)
+        if (chevron) Icon(Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(22.dp))
+    }
+}
+
+/**
+ * Status & Maintenance › Recent Logs (upstream `CommandCenterLogs`): the gateway's last 200 log lines, newest first, in
+ * monospace (errors red, warnings orange); the level menu at the top right asks for All, Errors or Warnings.
+ */
+@Composable
+fun RecentLogsScreen(model: AppModel, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val http = model.connection?.http
+    var level by rememberSaveable { mutableStateOf(LogLevel.ALL) }
+    var lines by remember { mutableStateOf<List<String>?>(null) }
+    var shown by remember { mutableStateOf(LogLevel.ALL) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    var gen by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    LaunchedEffect(http, level, gen) {
+        http ?: return@LaunchedEffect
+        try { lines = CommandCenterApi(http).logs(level).asReversed(); shown = level; failed = null }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { failed = MoreWire.reason(e) }
+    }
+    MorePage("Recent Logs", onBack, actions = {
+        Box {
+            GlassCircleButton(Icons.Rounded.FilterList, "Level", tint = if (level != LogLevel.ALL) HQColors.tint else HQColors.label) { menu = true }
+            HQMenu(menu, { menu = false }, title = "Level") {
+                LogLevel.entries.forEach { l -> HQMenuItem(l.title, checked = l == level) { menu = false; level = l } }
+            }
+        }
+    }) {
+        val list = lines
+        when {
+            list == null && failed != null -> FailedState("Couldn’t Load Logs", "Recent Logs", failed!!) { failed = null; gen++ }
+            list == null -> PageState("Loading logs…", spinner = true)
+            list.isEmpty() -> PageState(if (shown == LogLevel.ALL) "No Logs" else "No ${shown.title}",
+                if (shown == LogLevel.ALL) "The gateway’s log is empty." else "The gateway’s recent log has no ${shown.title.lowercase()}.", Icons.Outlined.Description)
+            else -> LazyColumn(Modifier.fillMaxSize().testTag("command-center.logs.list"), contentPadding = PaddingValues(bottom = TabBarClearance)) {
+                failed?.let { reason -> item { MoreGroup { NoteRow("Couldn’t refresh. Showing the last lines. $reason", HQColors.label2) } } }
+                items(list.size) { i ->
+                    val line = list[i]
+                    var whole by remember(line) { mutableStateOf(false) }
+                    Text(
+                        line.ifEmpty { " " }, style = HQType.caption1.copy(fontFamily = FontFamily.Monospace),
+                        color = when (LogLines.level(line)) { LogLines.Level.ERROR -> HQColors.red; LogLines.Level.WARNING -> HQColors.orange; null -> HQColors.label },
+                        maxLines = if (whole) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().let { if (line.length > 120) it.tap { whole = !whole } else it }.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
     }
 }
 

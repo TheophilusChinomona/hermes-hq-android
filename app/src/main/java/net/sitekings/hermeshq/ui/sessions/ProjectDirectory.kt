@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -60,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import net.sitekings.hermeshq.sessions.ProjectColors
 import net.sitekings.hermeshq.sessions.SessionManualOrder
+import net.sitekings.hermeshq.sessions.SessionProjectState
+import net.sitekings.hermeshq.sessions.SessionProjects
 import net.sitekings.hermeshq.ui.LocalHQDark
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
@@ -75,19 +78,27 @@ internal fun projectColor(key: String, color: Int?): Color {
     return Color(muted(r), muted(g), muted(b))
 }
 
-/** A project's mark: its colour's faint rounded square with a filled folder in the colour (a house for Home). */
+/**
+ * A project's mark: its colour's faint rounded square with a filled folder in the colour (a house for Home). Given the
+ * project's [name] and no colour of the owner's, its initials stand in the colour instead (upstream `ProjectFolderTile`).
+ */
 @Composable
-internal fun ProjectTile(key: String, home: Boolean, size: Dp, color: Int? = null) {
+internal fun ProjectTile(key: String, home: Boolean, size: Dp, color: Int? = null, name: String? = null) {
     val accent = if (home) HQColors.label2 else projectColor(key, color)
     val fill = if (home) HQColors.fill3 else accent.copy(alpha = if (LocalHQDark.current) 0.22f else 0.14f)
+    val initials = if (!home && color == null) name?.let(SessionProjects::initials) else null
     Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.27f)).background(fill), Alignment.Center) {
-        Icon(if (home) Icons.Rounded.Home else Icons.Rounded.Folder, null, tint = accent, modifier = Modifier.size(size * 0.56f))
+        if (initials != null) Text(
+            initials, color = accent, maxLines = 1,
+            style = HQType.body.copy(fontSize = with(LocalDensity.current) { (size * 0.39f).toSp() }, fontWeight = FontWeight.SemiBold),
+        )
+        else Icon(if (home) Icons.Rounded.Home else Icons.Rounded.Folder, null, tint = accent, modifier = Modifier.size(size * 0.56f))
     }
 }
 
-/** "Projects  14" over the first project, with Edit (Reorder Projects) or See All on the right. */
+/** "Projects  14" over the first project, with New Project and Edit (Reorder Projects) or See All on the right. */
 @Composable
-internal fun ProjectsCaption(count: Int?, action: String?, onAction: (() -> Unit)?) {
+internal fun ProjectsCaption(count: Int?, action: String?, onAction: (() -> Unit)?, onCreate: (() -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp).testTag("sessions.projects.caption"),
         verticalAlignment = Alignment.CenterVertically,
@@ -95,17 +106,20 @@ internal fun ProjectsCaption(count: Int?, action: String?, onAction: (() -> Unit
         Text("Projects", style = HQType.callout.copy(fontWeight = FontWeight.Medium), color = HQColors.label2)
         count?.let { Spacer(Modifier.width(8.dp)); Text("$it", style = HQType.callout, color = HQColors.label3) }
         Spacer(Modifier.weight(1f))
+        if (onCreate != null) Box(Modifier.size(44.dp).tap(onClick = onCreate).testTag("sessions.projects.create"), Alignment.Center) {
+            Icon(Icons.Outlined.CreateNewFolder, "New Project", tint = HQColors.tintText, modifier = Modifier.size(24.dp))
+        }
         if (action != null && onAction != null) Text(
             action, style = HQType.callout, color = HQColors.tintText,
-            modifier = Modifier.tap(onClick = onAction).padding(vertical = 4.dp).testTag("sessions.projects.edit"),
+            modifier = Modifier.padding(start = 8.dp).tap(onClick = onAction).padding(vertical = 4.dp).testTag("sessions.projects.edit"),
         )
     }
 }
 
 /**
- * One project on the Projects side (owner's screenshot): the coloured folder tile, the name, on the right the working
- * capsule "◌ 3" (or the needs-you count, or the last activity's time) and a round +; under the name what it is doing
- * and which bot, else "N chats · <newest chat>", or "No chats yet". The row opens the project's page.
+ * One project on the Projects side (owner's screenshot, upstream directory row): its tile (initials unless the owner
+ * gave it a colour), the name, under it a short status ("Working" in grey, "3 new" in the tint, "Needs you" in orange)
+ * ahead of the row's line, and a plain + at the right that starts a chat in it. The row opens the project's page.
  */
 @Composable
 internal fun ProjectDirectoryRow(
@@ -113,56 +127,38 @@ internal fun ProjectDirectoryRow(
     title: String,
     home: Boolean,
     color: Int?,
-    working: Int,
-    needs: Int,
-    time: String?,
-    subtitle: String,
+    status: String?,
+    state: SessionProjectState?,
+    preview: String?,
     favorite: Boolean,
     onClick: () -> Unit,
     onNewChat: (() -> Unit)?,
 ) {
     Row(
-        Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 12.dp, top = 7.dp, bottom = 7.dp).testTag("sessions.project.$title"),
+        Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).testTag("sessions.project.$title"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ProjectTile(key, home, 28.dp, color)
+        ProjectTile(key, home, 36.dp, color, name = title)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, style = HQType.body.copy(fontWeight = FontWeight.Medium), color = HQColors.label, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (favorite) Icon(Icons.Rounded.Star, "Favorite", tint = HQColors.label3, modifier = Modifier.padding(start = 4.dp).size(13.dp))
-                }
-                when {
-                    needs > 0 -> CountCapsule(needs, "sessions.project.needs") {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(HQColors.orange))
-                    }
-                    working > 0 -> CountCapsule(working, "sessions.project.working") { WorkingRing(11.dp, color = HQColors.label2) }
-                    time != null -> Text(time, style = HQType.footnote, color = HQColors.label2, maxLines = 1)
-                }
+                Text(title, style = HQType.body.copy(fontWeight = FontWeight.Medium), color = HQColors.label, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (favorite) Icon(Icons.Rounded.Star, "Favorite", tint = HQColors.label3, modifier = Modifier.padding(start = 4.dp).size(13.dp))
             }
-            Text(subtitle, style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 1.dp))
+            Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (status != null) Text(
+                    status, maxLines = 1, modifier = Modifier.padding(end = 6.dp).testTag("sessions.project.status"),
+                    style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold),
+                    color = when (state) { SessionProjectState.NEEDS_YOU -> HQColors.orange; SessionProjectState.READY -> HQColors.tintText; else -> HQColors.label2 },
+                )
+                preview?.let { Text(it, style = HQType.subheadline, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
         }
-        if (onNewChat != null) Box(
-            Modifier.padding(start = 10.dp).size(28.dp).clip(CircleShape).background(HQColors.fill3).tap(onClick = onNewChat)
-                .testTag("sessions.project.new.$title"),
-            Alignment.Center,
-        ) { Icon(Icons.Rounded.Add, "New Chat in $title", tint = HQColors.label, modifier = Modifier.size(18.dp)) }
-        else Spacer(Modifier.width(38.dp))
-    }
-}
-
-@Composable
-private fun CountCapsule(count: Int, tag: String, mark: @Composable () -> Unit) {
-    Row(
-        Modifier.height(22.dp).clip(CircleShape).background(HQColors.fill3).padding(horizontal = 7.dp).testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        mark()
-        Spacer(Modifier.width(4.dp))
-        Text("$count", style = HQType.footnote, color = HQColors.label)
+        if (onNewChat != null) Box(Modifier.padding(start = 6.dp).size(44.dp).tap(onClick = onNewChat).testTag("sessions.project.new.$title"), Alignment.Center) {
+            Icon(Icons.Rounded.Add, "New Chat in $title", tint = HQColors.label, modifier = Modifier.size(24.dp))
+        }
+        else Spacer(Modifier.width(50.dp))
     }
 }
 
