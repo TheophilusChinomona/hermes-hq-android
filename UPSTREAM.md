@@ -14,7 +14,7 @@ upstream: protocol and behavior changes land there first, and this repo follows 
 1. Clone or update the upstream repo next to this one (default path `../hermes-hq-app`).
 2. Run `scripts/upstream-diff.sh` to see what changed in `docs/spec`, `HermesKit/Net` and `Tests` since the commit above.
 3. For each change that touches a ported area, update the matching Kotlin (map below) and its unit test.
-4. Run `./gradlew testDebugUnitTest assembleDebug` and the fixture test (README, "End-to-end test").
+4. Run `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest assembleDirectDebug` and the fixture tests (README, "Build it yourself" › "End-to-end tests").
 5. Update the commit in the table above in the same change.
 
 ## Spec → Kotlin map
