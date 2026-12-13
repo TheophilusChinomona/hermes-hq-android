@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-13
+
 ### Added
 - Matrix bot heads, the iPhone's dot-matrix theme: thirteen LED outlines with slit eyes that look, blink and glitch,
   lit by mood (a comet while thinking, a radar sweep while searching, rain while running), in the head editor and
