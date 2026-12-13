@@ -120,7 +120,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Provider › Sign Out / Disconnect | button | `DELETE /api/providers/oauth/<id>` | Done |
 | Provider › Show in Model Menus, rename | switch / text | app-local (`ProviderPrefs`); your own endpoint renames on the gateway | Done. Settings model menus honour it; the chat model sheet (`ui/chat/ChatSheetsUi.kt`, the chat agent's) still needs `ProviderPrefs.apply` |
 | Providers › Add Provider (presets, custom endpoint editor), Select mode | chooser / form | `/api/providers/custom-endpoints` (+ `/validate`, `DELETE /{id}`), `/api/env` | Done (`CustomProviders.kt`: Popular, On Your Network, Other Service…, Built Into Hermes; editor with Test Connection, key, default model, Connection mode, context window, Remove Provider) |
-| Provider › Sign In in Terminal | button | terminal | Missing (no terminal on Android; the "Add Account" command shows to copy instead) |
+| Provider › Sign In in Terminal | button | terminal | Done (Add Account… shows the command to copy and Sign In in Terminal, which opens More › Terminal in a new tab, runs it once the shell answers, and reads the accounts again on the way back; not offered on the demo gateway) |
 | Keys (Tools, Providers; add, edit, delete, reveal) | rows | `/api/env`, `/api/env/reveal` | Done (masked; values never logged) |
 | Billing | read-only | `billing.state` | Done |
 

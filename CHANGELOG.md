@@ -8,6 +8,15 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Matrix bot heads, the iPhone's dot-matrix theme: thirteen LED outlines with slit eyes that look, blink and glitch,
+  lit by mood (a comet while thinking, a radar sweep while searching, rain while running), in the head editor and
+  Roll. A project page's ⋯ now has Files, Project Settings… (Icon & Color, Move Quiet Chats to Done, Coding Project,
+  Notifications, New Chats' model and reasoning), Coding Project, Sort (Needs Me First, Newest, By Status) and
+  Repository…, synced with the iPhone. More › Composio sets Composio up with your key (kept encrypted on the phone),
+  connects apps through Composio's sign-in page and chooses which bots use them. A provider's Add Account… can Sign In
+  in Terminal.
+
 ## [0.3.5] - 2026-12-13
 
 ### Added

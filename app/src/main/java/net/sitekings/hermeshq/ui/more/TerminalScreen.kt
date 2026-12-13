@@ -131,8 +131,11 @@ import java.util.concurrent.TimeUnit
  * to 8 s) and resumes from the last byte shown; End Shell and closing a running tab ask first.
  */
 @Composable
-fun TerminalScreen(model: AppModel, onBack: () -> Unit) {
-    val http = model.connection?.http
+fun TerminalScreen(model: AppModel, onBack: () -> Unit, initialCommand: String? = null) = TerminalScreen(model.connection?.http, onBack, initialCommand)
+
+/** [initialCommand]: Sign In in Terminal's command, typed into a new shell once it answers. */
+@Composable
+fun TerminalScreen(http: GatewayHttp?, onBack: () -> Unit, initialCommand: String? = null) {
     if (http == null) {
         MorePage("Terminal", onBack) { PageState("Not Connected", "Terminal opens once this gateway is connected.") }
         return
@@ -149,6 +152,8 @@ fun TerminalScreen(model: AppModel, onBack: () -> Unit) {
     val prefs = remember { context.getSharedPreferences("more", Context.MODE_PRIVATE) }
     val allowedKey = "hq.terminal.allowed.${account.key}"
     var allowed by remember { mutableStateOf(prefs.getBoolean(allowedKey, false)) }
+    /** Turned on just now (its one tab is unused, so a command runs there rather than in a new tab). */
+    val allowedAtOpen = remember { !prefs.getBoolean(allowedKey, false) }
     var declined by remember { mutableStateOf(false) }
     val host = GatewayNaming.title(account)
     when {
@@ -168,7 +173,7 @@ fun TerminalScreen(model: AppModel, onBack: () -> Unit) {
             return
         }
     }
-    TerminalSession(http, prefs, host, onBack)
+    TerminalSession(http, prefs, host, onBack, TerminalScreenWords.initialCommand(initialCommand), firstOpen = allowedAtOpen)
 }
 
 /** The page's words that don't come from the wire. */
@@ -178,6 +183,12 @@ internal object TerminalScreenWords {
         append("What you type runs on that computer, with the same access Hermes has there, including its files. ")
         append("Turn it on only for a computer you trust.")
         if (unlock) append(" ${TerminalUnlock.MEANS.replaceFirstChar { it.uppercase() }} is asked each time the Terminal opens.")
+    }
+
+    /** A command to run once a shell is live (Sign In in Terminal): one line of at most 300 visible characters. */
+    fun initialCommand(command: String?): String? {
+        val raw = command?.trim()?.takeIf { it.isNotEmpty() && it.length <= 300 } ?: return null
+        return raw.takeIf { r -> r.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() } }
     }
 }
 
@@ -212,6 +223,8 @@ private class TermTab(var session: String, customName: String) {
     /** End Shell was chosen here: the card says so rather than the exit code. */
     var endedHere = false
     var exitCode: Int? = null
+    /** Sign In in Terminal: typed with Return once this new shell first answers. */
+    var pendingCommand: String? = null
     /** Close Tab: the tab goes once its shell has ended. */
     var closing = false
     /** New Shell while one is open: the next shell starts once this one has ended. */
@@ -253,6 +266,14 @@ private class TerminalShells(private val http: GatewayHttp, private val prefs: a
 
     fun openAll() { open = true; tabs.forEach(::connect) }
 
+    /** Gives [command] a brand-new tab (or the unused first tab just turned on), so a running shell is never typed into. */
+    fun prepare(command: String, firstOpen: Boolean) {
+        if (firstOpen && tabs.size == 1) { tabs[0].pendingCommand = command; return }
+        if (tabs.size >= TerminalTabs.MAX_TABS) return
+        newTab()
+        front.pendingCommand = command
+    }
+
     fun hangUp() { tabs.forEach { it.stop() } }
 
     fun connect(tab: TermTab) {
@@ -293,7 +314,15 @@ private class TerminalShells(private val http: GatewayHttp, private val prefs: a
         override fun onOpen(webSocket: WebSocket, response: Response) { scope.launch { if (tab.socket === webSocket) { tab.phase = TermPhase.Live; tab.everLive = true } } }
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             val data = bytes.toByteArray()
-            scope.launch { if (tab.socket === webSocket) { tab.buffer.write(data); tab.shown += data.size; tab.version++ } }
+            scope.launch {
+                if (tab.socket !== webSocket) return@launch
+                tab.buffer.write(data); tab.shown += data.size; tab.version++
+                // The shell's first output (its prompt): the waiting command is typed once, after a beat.
+                tab.pendingCommand?.let { command ->
+                    tab.pendingCommand = null
+                    scope.launch { delay(300); if (tab.socket === webSocket) tab.send(command + "\r") }
+                }
+            }
         }
         override fun onMessage(webSocket: WebSocket, text: String) {
             scope.launch {
@@ -403,11 +432,14 @@ private class TerminalShells(private val http: GatewayHttp, private val prefs: a
 private fun Context.activity(): Activity? = generateSequence(this) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
 
 @Composable
-private fun TerminalSession(http: GatewayHttp, prefs: android.content.SharedPreferences, host: String, onBack: () -> Unit) {
+private fun TerminalSession(
+    http: GatewayHttp, prefs: android.content.SharedPreferences, host: String, onBack: () -> Unit,
+    initialCommand: String? = null, firstOpen: Boolean = false,
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clip = LocalClipboardManager.current
-    val shells = remember { TerminalShells(http, prefs, scope) }
+    val shells = remember { TerminalShells(http, prefs, scope).also { s -> initialCommand?.let { s.prepare(it, firstOpen) } } }
     var gate by remember { mutableStateOf<Gate>(Gate.Asking) }
     var lockOn by remember { mutableStateOf(TerminalTabs.requiresUnlock(prefs)) }
     /** The app went away with the lock on: the shells stay connected but hidden, and take no keys, until unlocked. */

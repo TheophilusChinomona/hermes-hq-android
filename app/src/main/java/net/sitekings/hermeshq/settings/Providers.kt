@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -464,8 +465,16 @@ private fun ProviderPage(
     var pickStrategy by remember { mutableStateOf(false) }
     var addKey by remember { mutableStateOf(false) }
     var addAccount by remember { mutableStateOf(false) }
+    // Sign In in Terminal: HQ's Terminal runs the add-account command; back here, the accounts are read again.
+    var terminal by remember { mutableStateOf<String?>(null) }
     var signIn by remember { mutableStateOf(false) }
     var confirmOut by remember { mutableStateOf<String?>(null) }  // "plain" | "sign_out" | "disconnect"
+
+    terminal?.let { command ->
+        androidx.activity.compose.BackHandler { terminal = null; onChanged() }
+        net.sitekings.hermeshq.ui.more.TerminalScreen(conn.http, onBack = { terminal = null; onChanged() }, initialCommand = command)
+        return
+    }
 
     LaunchedEffect(p.id, poolAvailable) {
         if (poolAvailable && p.pool.size > 1) strategy = runCatching { wire.strategy(poolKey) }.getOrNull()
@@ -625,7 +634,8 @@ private fun ProviderPage(
             run("Couldn’t add the key.", null) { wire.addPoolKey(poolKey, key, label) }
         }
     }
-    if (addAccount) AddAccountDialog(p.id, p.name, host, onDismiss = { addAccount = false })
+    if (addAccount) AddAccountDialog(p.id, p.name, host, onDismiss = { addAccount = false },
+        onTerminal = if (conn.http.isDemo) null else ({ command -> addAccount = false; terminal = command }))
     confirmOut?.let { mode ->
         val a = account
         if (a != null) {
@@ -673,7 +683,7 @@ private fun AddKeyDialog(provider: String, placeholder: String, onDismiss: () ->
 
 /** Another OAuth account has no gateway start route: this shows the command to run on the gateway's computer. */
 @Composable
-private fun AddAccountDialog(providerId: String, name: String, host: String, onDismiss: () -> Unit) {
+private fun AddAccountDialog(providerId: String, name: String, host: String, onDismiss: () -> Unit, onTerminal: ((String) -> Unit)? = null) {
     val context = LocalContext.current
     var label by remember { mutableStateOf("") }
     val command = ProviderLogic.oauthAddCommand(providerId, label)
@@ -684,7 +694,12 @@ private fun AddAccountDialog(providerId: String, name: String, host: String, onD
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(label, { label = it }, singleLine = true, placeholder = { Text("Nickname (e.g. Work, Personal)") }, modifier = Modifier.fillMaxWidth())
                 Text(command, style = HQType.body, color = HQColors.label)
-                Text("Run this command on $host, complete the browser sign-in, then pull to refresh.", style = HQType.footnote, color = HQColors.label2)
+                if (onTerminal != null) {
+                    Text("Sign In in Terminal", style = HQType.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = HQColors.tint,
+                        modifier = Modifier.fillMaxWidth().clickable(onClick = { onTerminal(command) }).padding(vertical = 6.dp))
+                    Text("Opens HQ’s Terminal and runs the sign-in flow automatically. When you finish and close Terminal, the new account appears here right away.",
+                        style = HQType.footnote, color = HQColors.label2)
+                } else Text("Run this command on $host, complete the browser sign-in, then pull to refresh.", style = HQType.footnote, color = HQColors.label2)
             }
         },
         confirmButton = {
