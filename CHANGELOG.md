@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-13
+
 ### Added
 - Capabilities in depth, as on the iPhone: Skills, Tools, Connectors and Plugins tabs. Tools have setup pages (provider,
   keys, one-time install, model, the terminal's backend) and show configuration issues; connectors can be added (web
