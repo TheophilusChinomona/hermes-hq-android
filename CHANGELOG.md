@@ -8,6 +8,16 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-13
+
+### Added
+- Shopping, Travel and Proactive deck cards in chats, as on the iPhone. Product cards show photos, prices and ratings
+  with Buy, Notify Me and a product page (Why It Fits, Where to Buy, Details); an order card shows the items, charges,
+  total, shipping and payment with Cancel and Pay. Flight and hotel cards open a page with Book, Watch Fare or Rate
+  and Open Site. A bot's deck of suggested tasks shows one card at a time with Hide (and Undo) and Start. Draft cards'
+  conversation preview now skips greetings and quoted lines. The demo gateway has an "Offsite trip and gear" chat
+  with one of each.
+
 ### Fixed
 - Shift+Enter (or Enter, when Enter doesn't send) inside a list now carries the list on: under "- milk" the new line
   starts "- ", under "3. Ship it" it starts "4. ", and a checklist line starts "- [ ] ". Enter on an empty item ends the list.

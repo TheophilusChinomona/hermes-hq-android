@@ -13,6 +13,7 @@ import net.sitekings.hermeshq.chat.ChatSession
 import net.sitekings.hermeshq.chat.TranscriptCache
 import net.sitekings.hermeshq.chat.cards.AskCards
 import net.sitekings.hermeshq.chat.cards.CardDelivery
+import net.sitekings.hermeshq.chat.cards.ShoppingCards
 import net.sitekings.hermeshq.net.GatewayConnection
 import net.sitekings.hermeshq.net.GatewayHttp
 import net.sitekings.hermeshq.ui.chat.TranscriptCards
@@ -67,6 +68,31 @@ class DemoCardsTest {
         }
         val state = CardState.of(answered.messages, answered.queuedText)
         assertEquals(AskCards.Answer.Choice(3, "Not yet."), state.askAnswers[askCard.rowId]?.answer)
+        withContext(chatThread) { chat.close() }; conn.stop()
+    }
+
+    /** [shopping] [travel] [proactive-deck] The "Offsite trip and gear" chat draws products, an order, flights, hotels and a deck. */
+    @Test fun theRichCardsChatDrawsEachKind() = runBlocking {
+        val http = GatewayHttp(DemoGateway.account(), onAccountChanged = {}, onRejected = {})
+        val conn = GatewayConnection(http, scope, defaultProfile = { "default" }).also { it.start() }
+        val chat = ChatSession(DemoState.RICH_CARDS_CHAT, "sage", "Sage", conn, TranscriptCache(Files.createTempDirectory("demo-rich").toFile()), chatScope)
+        withContext(chatThread) { chat.open() }
+        withTimeout(10_000) { chat.state.first { !it.loading && it.messages.isNotEmpty() } }
+
+        val cards = chat.messages.flatMap { m -> TranscriptCards.cards(m) }
+        val products = cards.filterIsInstance<TranscriptCards.Card.Products>().single().products
+        assertEquals(listOf("Trail Runner 2", "Ridge Hiker Mid"), products.products.map { it.title })
+        assertEquals("p-d6dc20a2", products.products[0].id)
+        val order = cards.filterIsInstance<TranscriptCards.Card.Order>().single()
+        assertTrue(!order.running)
+        assertEquals(ShoppingCards.OrderState.WAITING, CardState.of(chat.messages, emptyList()).shopping.orderStates[order.callId])
+        assertEquals(2, cards.filterIsInstance<TranscriptCards.Card.Flights>().single().flights.flights.size)
+        assertEquals(2, cards.filterIsInstance<TranscriptCards.Card.Hotels>().single().hotels.hotels.size)
+        val deck = cards.filterIsInstance<TranscriptCards.Card.Deck>().single().deck
+        assertEquals(listOf("pt-0a1b2c3d4e", "pt-5f6a7b8c9d"), deck.tasks.map { it.id })
+        // Every link in it is example.com.
+        val urls = products.products.flatMap { listOf(it.url) + it.offers.map { o -> o.url } + it.images }
+        assertTrue(urls.all { it.startsWith("https://example.com/") })
         withContext(chatThread) { chat.close() }; conn.stop()
     }
 }

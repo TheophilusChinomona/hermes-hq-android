@@ -140,9 +140,27 @@ fun ChatScreen(
         composer.cardStrip = null
         composer.set(composer.beforeStrip)
     }
+    // [proactive-deck] Started, hidden and expired deck cards, kept per bot and told to the plugin (nothing leaves the demo).
+    val deckStore = remember { net.sitekings.hermeshq.chat.cards.ProactiveDeckStore.get(ctx) }
+    val deckScope = "${chat.accountKey}|${chat.profile}"
+    val deckQuery = remember(chat) { net.sitekings.hermeshq.ui.profiles.scopeQuery(chat.profile)?.let { listOf("profile" to it) } ?: emptyList() }
+    val deckClient = remember(chat) {
+        val conn = chat.voiceConnection
+        if (conn.http.isDemo) null else net.sitekings.hermeshq.chat.cards.ProactiveDeckStore.Client { method, path, query ->
+            conn.http.request(method, path, query).let { it.status to it.body }
+        }
+    }
     val cards = remember(chat) {
         net.sitekings.hermeshq.ui.chat.cards.CardBoard(
             send = { text -> chat.send(text) },
+            photo = if (chat.voiceConnection.http.isDemo) null else net.sitekings.hermeshq.ui.chat.cards.CardPhotos::load,
+            deckHide = { task -> deckStore.hide(task.id, deckScope, deckClient, deckQuery, timed = !net.sitekings.hermeshq.ui.chat.cards.CardA11y.screenReader(ctx)) },
+            deckUndo = { id ->
+                deckStore.undoHide(id, deckScope, deckClient, deckQuery) { restored ->
+                    if (!restored) android.widget.Toast.makeText(ctx, net.sitekings.hermeshq.chat.cards.ProactiveDeckCards.UNDO_FAILED_WORDS, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            deckStart = { text -> chat.send(text, mode = net.sitekings.hermeshq.chat.SendMode.QUEUE) },
             open = { uri -> runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri.toString()))) } },
             openStrip = { strip ->
                 if (composer.cardStrip == null) composer.beforeStrip = if (composer.editingMessage != null || composer.editingQueued != null) drafts.read(chat.draftKey) else composer.text
@@ -156,6 +174,12 @@ fun ChatScreen(
     }
     val cardState = remember(state.messages, state.queuedText) { net.sitekings.hermeshq.ui.chat.cards.CardState.of(state.messages, state.queuedText) }
     if (cards.state !== cardState) cards.state = cardState
+    val deckRevision by deckStore.revision.collectAsState()
+    val deckInput = remember(state.messages, state.queuedText, deckRevision) { deckStore.rowsInput(state.messages, state.queuedText, deckScope) }
+    if (cards.deck != deckInput) cards.deck = deckInput
+    val hasDeck = state.messages.any { m -> m.parts.any { it is Part.Tool && it.toolName == net.sitekings.hermeshq.chat.cards.ProactiveDeckCards.TOOL } }
+    LaunchedEffect(chat, hasDeck) { if (hasDeck && deckClient != null) deckStore.sync(deckClient, deckQuery, deckScope) }
+    androidx.compose.runtime.DisposableEffect(chat) { onDispose { deckStore.closeHideOffer(deckScope) } }
     val voice = net.sitekings.hermeshq.ui.voice.rememberChatVoice(chat, requests, composer) // [voice]
     val botName = net.sitekings.hermeshq.ui.menus.LocalBotName.current
     var toolSheet by remember { mutableStateOf<Part.Tool?>(null) }
@@ -487,6 +511,8 @@ fun ChatScreen(
     if (sheets.link) LinkDialog(onAttach = { url -> sheets.link = false; if (url !in composer.links) composer.links = composer.links + url }) { sheets.link = false }
     if (sheets.info) ChatInfoSheet(chat, botName) { sheets.info = false }
     cards.thread?.let { (title, messages) -> net.sitekings.hermeshq.ui.chat.cards.CardThreadSheet(title, messages) { cards.thread = null } }
+    cards.productPage?.let { page -> CompositionLocalProvider(net.sitekings.hermeshq.ui.chat.cards.LocalCards provides cards) { net.sitekings.hermeshq.ui.chat.cards.ProductPageSheet(page) { cards.productPage = null } } }
+    cards.travelPage?.let { page -> CompositionLocalProvider(net.sitekings.hermeshq.ui.chat.cards.LocalCards provides cards) { net.sitekings.hermeshq.ui.chat.cards.TravelPageSheet(page) { cards.travelPage = null } } }
     if (sheets.threads) net.sitekings.hermeshq.ui.chat.ThreadsSheet(threads, onOpen = { t -> sheets.threads = false; onOpenChat(t.storedId, net.sitekings.hermeshq.chat.ThreadRules.name(t)) }) { sheets.threads = false }
     if (sheets.prompts) PromptsSheet(composer.text, onInsert = { sheets.insert = it }) { sheets.prompts = false }
     if (sheets.botChats && model != null) BotChatsSheet(model, chat.profile, botName, chat.storedId, onOpen = onOpenChat) { sheets.botChats = false }

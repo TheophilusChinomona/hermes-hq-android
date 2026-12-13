@@ -245,6 +245,113 @@ internal class DemoState(val startedAt: Double) {
             )
         }
 
+        // [shopping] [travel] [proactive-deck] One chat with Sage's richer cards: products, an order to approve, flights,
+        // hotels and a deck of tasks she could take on. All of it invented (example.com).
+        fun done(id: String, content: String, agoS: Double, name: String) = row("tool", content, agoS) {
+            mapOf("tool_call_id" to JsonPrimitive(id), "tool_name" to JsonPrimitive(name))
+        }
+        chat(RICH_CARDS_CHAT, "sage", "Offsite trip and gear", 20 * 60.0) {
+            val deck = buildJsonObject {
+                put("ok", true); put("intro", "Tasks I could help with:"); put("shown", 2)
+                putJsonArray("tasks") {
+                    add(buildJsonObject {
+                        put("card_id", "pt-0a1b2c3d4e"); put("title", "Draft the offsite packing list")
+                        put("pitch", "The offsite is two weeks out and nobody has a packing list yet. I can draft one from last year's notes.")
+                        put("action_prompt", "Draft a packing list for the team offsite from last year's notes."); put("icon", "checklist")
+                        put("category", "prepared_draft"); put("source", "Calendar · Offsite in 2 weeks")
+                    })
+                    add(buildJsonObject {
+                        put("card_id", "pt-5f6a7b8c9d"); put("title", "Compare the two venue quotes")
+                        put("pitch", "Both venue quotes arrived this week. I can put them side by side with the totals.")
+                        put("action_prompt", "Compare both venue quotes and summarise the differences."); put("icon", "compare")
+                        put("category", "prepared_draft")
+                    })
+                }
+            }
+            listOf(
+                row("user", "Find me trail shoes, flights to New York for the offsite, and a hotel near Midtown.", 30 * 60.0),
+                row("assistant", "", 29 * 60.0) {
+                    mapOf("tool_calls" to toolCall("s1", "show_products", buildJsonObject {
+                        put("note", "Two picks with a wide toe box.")
+                        putJsonArray("products") {
+                            add(buildJsonObject {
+                                put("title", "Trail Runner 2"); put("store", "Example Outfitters"); put("url", "https://example.com/p/trail-runner-2")
+                                put("price", 129.99); put("was", 159.99); put("rating", 4.6); put("reviews", 1234); put("badge", "Best value")
+                                put("image", "https://example.com/img/trail-runner-2.jpg"); put("delivery", "Free shipping")
+                                putJsonArray("why") { add("Wide toe box"); add("Grippy on wet rock") }
+                                putJsonArray("caution") { add("Runs a half size small") }
+                                putJsonArray("options") { add(buildJsonObject { put("name", "Colour"); put("value", "Navy") }); add(buildJsonObject { put("name", "Size"); put("value", "10") }) }
+                                putJsonArray("specs") { add(buildJsonObject { put("label", "Weight"); put("value", "280 g") }) }
+                                putJsonArray("offers") { add(buildJsonObject { put("store", "Demo Goods"); put("url", "https://example.com/d/trail-runner-2"); put("price", 134) }) }
+                            })
+                            add(buildJsonObject {
+                                put("title", "Ridge Hiker Mid"); put("store", "Demo Goods"); put("url", "https://example.com/d/ridge-hiker-mid")
+                                put("price", 149); put("rating", 4.3); put("stock", "out")
+                            })
+                        }
+                        putJsonArray("follow_ups") { add("Show cheaper ones"); add("Only waterproof") }
+                    }.toString()))
+                },
+                done("s1", """{"ok":true}""", 29 * 60.0 - 1, "show_products"),
+                row("assistant", "", 27 * 60.0) {
+                    mapOf("tool_calls" to toolCall("s2", "order_card", buildJsonObject {
+                        put("store", "Example Outfitters"); put("total", 140.39); put("currency", "USD")
+                        putJsonArray("items") {
+                            add(buildJsonObject { put("title", "Trail Runner 2"); put("detail", "Navy, 10"); put("qty", 1); put("price", 129.99); put("url", "https://example.com/p/trail-runner-2") })
+                        }
+                        putJsonArray("charges") { add(buildJsonObject { put("label", "Shipping"); put("amount", 0) }); add(buildJsonObject { put("label", "Tax"); put("amount", 10.4) }) }
+                        put("ship_to", buildJsonObject { put("name", "Wren Example"); put("address", "1 Demo Street") })
+                        put("pay_with", "Visa ending 4242"); put("arrives", "Fri, Nov 20")
+                    }.toString()))
+                },
+                done("s2", """{"ok":true,"waiting":true}""", 27 * 60.0 - 1, "order_card"),
+                row("assistant", "", 25 * 60.0) {
+                    mapOf("tool_calls" to toolCall("s3", "show_flights", buildJsonObject {
+                        put("trip", "SFO → JFK · Thu May 14 – Sun May 17 · Round trip · 1 adult")
+                        putJsonArray("flights") {
+                            add(buildJsonObject {
+                                put("airline", "Example Air"); put("flight_number", "EA 412"); put("origin", "SFO"); put("destination", "JFK")
+                                put("depart_time", "8:15 AM"); put("arrive_time", "4:45 PM"); put("duration", "5h 30m"); put("stops", 0)
+                                put("cabin", "Economy"); put("fare_tier", "Main Cabin"); put("price", 348); put("was", 412); put("currency", "USD")
+                                put("url", "https://example.com/flights/ea412"); put("badge", "Best")
+                                put("carry_on", "1 carry-on included"); put("checked_bag", "$35 first bag")
+                                put("change_rule", "Free changes, pay fare difference"); put("refund_rule", "Credit for cancellations before departure")
+                                putJsonArray("why") { add("Nonstop with a carry-on included") }
+                            })
+                            add(buildJsonObject {
+                                put("airline", "CloudJet"); put("flight_number", "CJ 88"); put("origin", "SFO"); put("destination", "JFK")
+                                put("depart_time", "10:05 AM"); put("arrive_time", "8:10 PM"); put("duration", "7h 05m"); put("stops", 1); put("stop_summary", "1 stop · DEN")
+                                put("cabin", "Economy"); put("price", 279); put("currency", "USD"); put("url", "https://example.com/flights/cj88")
+                            })
+                        }
+                    }.toString()))
+                },
+                done("s3", """{"ok":true}""", 25 * 60.0 - 1, "show_flights"),
+                row("assistant", "", 24 * 60.0) {
+                    mapOf("tool_calls" to toolCall("s4", "show_hotels", buildJsonObject {
+                        put("location", "Midtown, New York"); put("check_in", "May 14"); put("check_out", "May 17"); put("guests", "1 guest")
+                        putJsonArray("hotels") {
+                            add(buildJsonObject {
+                                put("name", "The Example Midtown"); put("neighborhood", "Midtown"); put("address", "100 Example Ave, New York")
+                                put("rating", 4.5); put("reviews", 842); put("stars", 4); put("price_per_night", 289); put("total_price", 867); put("currency", "USD")
+                                put("url", "https://example.com/hotels/example-midtown"); put("cancellation", "Free cancellation until May 12")
+                                putJsonArray("amenities") { add("Wi-Fi"); add("Gym") }
+                            })
+                            add(buildJsonObject {
+                                put("name", "Demo Park Hotel"); put("neighborhood", "Hell's Kitchen"); put("rating", 4.2)
+                                put("price_per_night", 219); put("currency", "USD"); put("url", "https://example.com/hotels/demo-park")
+                            })
+                        }
+                    }.toString()))
+                },
+                done("s4", """{"ok":true}""", 24 * 60.0 - 1, "show_hotels"),
+                row("assistant", "", 21 * 60.0) {
+                    mapOf("tool_calls" to toolCall("s5", "proactive_task_deck", buildJsonObject { put("intro", "Tasks I could help with:") }.toString()))
+                },
+                done("s5", deck.toString(), 21 * 60.0 - 1, "proactive_task_deck"),
+                row("assistant", "Shoes, an order ready for your OK, two flights, two hotels, and a couple of things I could take off your plate.", 20 * 60.0),
+            )
+        }
         pair("s-invites", "juniper", "Team offsite planning", "Find a date for the team offsite in May.", "Three dates work for everyone: May 12, 19 and 26. The 19th has the best weather forecast so far.", 30 * 60.0, unread = true, pinned = true)
         pair("s-invoice", "ledger", "Invoice #1042", "What is invoice #1042 for?", "Invoice #1042 is the March design retainer from example.com, $480. Due Friday. Want me to schedule it?", 100 * 60.0, unread = true, cwd = FINANCE)
         pair("s-newsletter", "nova", "Newsletter intro", "Give me three subject lines for the newsletter.", "1. What we shipped in March\n2. Faster sync, calmer inbox\n3. Dark mode is here", 6 * 3600.0)
@@ -370,6 +477,7 @@ internal class DemoState(val startedAt: Double) {
         const val SCOUT_CHAT = "chat-scout"
         const val THREAD_CHAT = "thread-staging"
         const val CARDS_CHAT = "chat-cards"
+        const val RICH_CARDS_CHAT = "chat-rich-cards"
         const val WEBSITE = "/home/demo/projects/website"
         const val FINANCE = "/home/demo/projects/finance"
         const val TRAVEL = "/home/demo/projects/travel-plans"

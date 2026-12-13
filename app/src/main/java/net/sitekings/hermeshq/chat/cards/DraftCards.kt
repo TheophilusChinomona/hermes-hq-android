@@ -236,6 +236,20 @@ object DraftCards {
         return READY_BOILERPLATE.containsMatchIn(CardText.collapsed(t))
     }
 
+    /**
+     * A thread message's words for the card's preview (the iPhone's DraftThreadText.flat): its lines run together,
+     * without an opening greeting ("Hi Alex,") or the lines it quotes from an earlier email ("> …"). The second value is
+     * false when that left anything out or changed its shape.
+     */
+    fun threadPreview(words: String): Pair<String, Boolean> {
+        var lines = CardText.lines(words).map(CardText::trimSpaces).filter { it.isNotEmpty() }
+        val all = lines.size
+        val said = lines.filter { !it.startsWith(">") }
+        if (said.isNotEmpty()) lines = said
+        if (lines.size > 1 && CardText.count(lines[0]) <= 40 && lines[0].endsWith(",")) lines = lines.drop(1)
+        return lines.joinToString(" ") to (all <= 1)
+    }
+
     /** The button under the preview that opens the conversation a draft answers. */
     fun threadTitle(d: Draft): String = if (d.thread.size == 1) "Show Whole Message" else "Show Conversation (${d.thread.size})"
 
