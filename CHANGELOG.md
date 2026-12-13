@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-13
+
 ### Added
 - More › Terminal now matches the iPhone: up to eight shell tabs (open, close, switch, rename, move), named by what runs
   in them, and Require Unlock (on at first) asks for your fingerprint, face or screen lock each time it opens, locks
