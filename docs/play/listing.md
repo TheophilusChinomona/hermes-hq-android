@@ -31,6 +31,7 @@ HQ is the Android port of HQ for iOS, published with its maintainer's permission
 - App icon 512×512: `docs/play/icon-512.png`
 - Feature graphic 1024×500: `docs/play/feature-graphic.png`
 - Phone screenshots (1080×1920, demo data only): `docs/play/screenshots/`
+  - Regenerate: `HQ_PLAYSHOTS=1 JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew testDirectDebugUnitTest --tests '*PlayStoreShotsTest*' --rerun` (PlayStoreShotsTest; skipped without `HQ_PLAYSHOTS=1`)
 
 ## App content answers
 - **Ads:** No.
