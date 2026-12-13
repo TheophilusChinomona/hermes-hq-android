@@ -46,4 +46,17 @@ class AuthorityWireTest {
         val p = buildJsonObject { put("session_id", "rt1"); put("hold_queue", true) }
         assertFalse(AuthorityWire.adapt("session.interrupt", p, false).second.containsKey("hold_queue"))
     }
+
+    /** [groups] iOS AuthorityWire leaves the `groups.*` verbs as they are on both sockets: their keys go out unchanged. */
+    @Test fun groupVerbsPassThroughBothSockets() {
+        val send = buildJsonObject {
+            put("profile", "default"); put("room_id", "room-1"); put("event_id", "e1")
+            put("payload", buildJsonObject { put("text", "hi"); put("thread_id", "t1") })
+        }
+        val verbs = listOf("groups.list", "groups.create", "groups.send", "groups.log", "groups.state", "groups.stop", "groups.rename",
+            "groups.disband", "groups.members.update", "groups.capabilities")
+        for (verb in verbs) for (authority in listOf(true, false)) {
+            assertEquals(verb to send, AuthorityWire.adapt(verb, send, authority, generation = 3))
+        }
+    }
 }
