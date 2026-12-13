@@ -199,7 +199,7 @@ fun BotsScreen(
 
     val botsList = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
-        LargeTitleHeader("Bots", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(botsList)) {
+        LargeTitleHeader("Bots", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(botsList), subtitle = { GatewaySubtitle(model) }) {
             Row(Modifier.height(44.dp).glass(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     CapsuleButton(Icons.AutoMirrored.Rounded.Sort, "Filter", active = activity != BotActivity.ALL) { filterOpen = true }

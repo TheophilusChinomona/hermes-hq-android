@@ -325,6 +325,14 @@ class AppModel(private val context: Context) {
         begin(makeHttp(account))
     }
 
+    /** A gateway signed in to elsewhere (Hermes Cloud's agent): saved, made current and opened, as a Nous sign-in is. */
+    fun adoptAccount(account: GatewayAccount) {
+        scope.launch {
+            saveAccount(account, makeCurrent = true)
+            begin(makeHttp(account))
+        }
+    }
+
     private fun makeHttp(account: GatewayAccount) = GatewayHttp(
         account,
         onAccountChanged = { a -> scope.launch(Dispatchers.IO) { vault.replace(a); _accounts.value = vault.load().accounts } },

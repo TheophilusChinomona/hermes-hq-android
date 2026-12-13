@@ -8,6 +8,14 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.13] - 2026-12-13
+
+### Added
+- Hermes Cloud, as on the iPhone: sign in to Nous Portal once, then pick one of your agents or make a new one, and watch
+  it come up. HQ then signs you in to it. You can start, stop, restart, rename or delete an agent from its own page.
+  With two or more gateways, the name under the Bots and Sessions titles opens a gateway menu: switch gateways,
+  Manage Agent…, Add Gateway…, Hermes Cloud… and Manage Gateways….
+
 ## [0.4.12] - 2026-12-13
 
 ### Fixed

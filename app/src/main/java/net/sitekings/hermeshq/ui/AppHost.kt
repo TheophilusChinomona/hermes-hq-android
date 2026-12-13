@@ -94,11 +94,14 @@ fun AppHost(model: AppModel) {
         is AppModel.Phase.SignedOut -> {
             val accounts by model.accounts.collectAsState()
             val other = accounts.firstOrNull { it.signedIn && it.key != p.prefill?.key }
-            SignInScreen(model, p.prefill, p.reason, onCancel = other?.let { { model.switchTo(it) } })
+            Box(Modifier.fillMaxSize()) {
+                SignInScreen(model, p.prefill, p.reason, onCancel = other?.let { { model.switchTo(it) } })
+                net.sitekings.hermeshq.cloud.GatewaySheetHost(model) // [cloud]
+            }
         }
         is AppModel.Phase.Offline -> ErrorState(p.reason) { model.retryLaunch() }
         is AppModel.Phase.SignedIn -> ActionHost {
-            Box(Modifier.fillMaxSize()) { SignedIn(model); SystemNotices(model) } // [system]
+            Box(Modifier.fillMaxSize()) { SignedIn(model); SystemNotices(model); net.sitekings.hermeshq.cloud.GatewaySheetHost(model) } // [system] [cloud]
         }
     }
 }
