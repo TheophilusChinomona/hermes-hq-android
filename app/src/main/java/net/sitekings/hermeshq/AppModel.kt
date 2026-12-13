@@ -63,6 +63,9 @@ class AppModel(private val context: Context) {
         private set
     var requests: RequestCenter? = null
         private set
+    /** [groups] The account's gateway-hosted group chats (`groups.*`). */
+    var groups: net.sitekings.hermeshq.groups.HostedRooms? = null
+        private set
     /** The signed-in account's photos and files (spec 1x-attachments). */
     private var attachments: AttachmentCenter? = null
 
@@ -208,6 +211,9 @@ class AppModel(private val context: Context) {
         val rc = RequestCenter(conn, scope).also { it.start() }
         requests = rc
         attachments = AttachmentCenter(context, conn, scope)
+        val rooms = net.sitekings.hermeshq.groups.HostedRooms.forConnection(conn, scope, profiles = { _roster.value.bots.map { it.profile } },
+            owner = { _roster.value.bots.let { b -> (b.firstOrNull { it.profile == "default" } ?: b.firstOrNull { it.isDefault })?.profile } })
+        groups = rooms
         _roster.value = RosterState(bots = readRosterCache(http.account) ?: emptyList(), loading = true)
         _sessions.value = SessionsState()
         rawRows = emptyList()
@@ -218,6 +224,9 @@ class AppModel(private val context: Context) {
         if (foreground) syncService()
         conn.start()
         sessionJobs += scope.launch { conn.readyCount.collect { if (it > 0) { refreshRoster(); refreshSessions() } } }
+        // [groups] Each new socket lists the rooms again (once the roster names the bots); a roster change may add an owner.
+        sessionJobs += scope.launch { conn.readyCount.collect { if (it > 0 && _roster.value.bots.isNotEmpty()) rooms.connectionReady() } }
+        sessionJobs += scope.launch { _roster.collect { if (it.bots.isNotEmpty() && conn.link.value is GatewayConnection.Link.Ready) rooms.refresh() } }
         sessionJobs += scope.launch {
             conn.events.collect { e ->
                 if (e.type == "sessions.changed") {
@@ -259,6 +268,7 @@ class AppModel(private val context: Context) {
         chats.values.forEach { it.close() }; chats.clear()
         connection?.stop(); connection = null
         requests?.clear(); requests = null
+        groups?.shutdown(); groups = null
         attachments?.close(); attachments = null
     }
 

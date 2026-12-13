@@ -55,6 +55,14 @@ class DemoGateway {
         put("install_method", "git"); put("channel", updateChannel); put("channel_selectable", true)
     }
 
+    /** [groups] The demo's gateway-hosted group chats. */
+    private val groups = DemoGroups(state.startedAt, { state.bots.keys.toSet() }, lock, { ms, work -> later(ms, work) }) { roomId ->
+        emit("groups.changed", "", buildJsonObject {
+            put("room_ids", buildJsonArray { add(JsonPrimitive(roomId)) }); put("broadcast_id", nextGroupsBroadcast())
+        })
+    }
+    private fun nextGroupsBroadcast(): String = synchronized(lock) { groups.nextBroadcast() }
+
     /** Cron Inbox deliveries marked read (`inbox.read`). */
     private val inboxRead = HashSet<String>()
 
@@ -469,7 +477,7 @@ class DemoGateway {
             "prompt.btw", "prompt.background" -> sideTask(p, btw = method == "prompt.btw")
             "delegation.status" -> buildJsonObject { put("delegations", JsonArray(emptyList())); put("active", JsonArray(emptyList())) }
             "display.status" -> buildJsonObject { put("supported", false); put("installed", false); put("running", false); put("missing", JsonArray(emptyList())) }
-            else -> throw RpcError(-32601, NOT_AVAILABLE)
+            else -> if (method.startsWith("groups.")) groups.rpc(method, p) else throw RpcError(-32601, NOT_AVAILABLE)
         }
     }
 
