@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Chat power features from the iPhone app: an activity pill above the composer opens a shelf with the reply's steps,
+  helpers (live output, Steer, Stop), background commands (Stop Task) and teammates the bot waits on; /btw asks a side
+  question and /bg runs a task in the background, each answering in a row that opens; on gateways that keep their own
+  queue, queued messages show there with Send Now and Delete, Stop holds the queue and Resume sends it on; and the
+  chat's ⋯ menu has Usage & Limits (plan windows, rate limits, this chat's tokens and cost, balances) and Model Prices.
+
 ## [0.4.0] - 2026-12-13
 
 ### Changed
