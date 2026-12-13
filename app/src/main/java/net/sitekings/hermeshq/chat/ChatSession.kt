@@ -20,6 +20,7 @@ import net.sitekings.hermeshq.chat.attachments.DraftAttachment
 import net.sitekings.hermeshq.model.ChatMessage
 import net.sitekings.hermeshq.model.ChatMessage.Role
 import net.sitekings.hermeshq.model.Part
+import net.sitekings.hermeshq.net.AuthorityWire
 import net.sitekings.hermeshq.net.GatewayConnection
 import net.sitekings.hermeshq.net.GatewayError
 import net.sitekings.hermeshq.net.GatewayEvent
@@ -483,9 +484,10 @@ class ChatSession(
         var rid = rid0
         var resumed = false
         val busyDeadline = System.currentTimeMillis() + 6_000
+        val submissionId = AuthorityWire.newSubmissionId() // [authority] one per send, kept through retries; stripped on a plain sidecar
         while (true) {
             val params = buildJsonObject {
-                put("session_id", rid); put("text", text); put("profile", profile)
+                put("session_id", rid); put("text", text); put("profile", profile); put("submission_id", submissionId)
                 if (queued) put("queued", true)
                 extra?.forEach { (k, v) -> put(k, v) }
             }

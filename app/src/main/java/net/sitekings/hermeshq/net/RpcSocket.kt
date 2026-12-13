@@ -58,6 +58,18 @@ class RpcSocket(
     private val opened = CompletableDeferred<Unit>()
     @Volatile private var closedReported = false
 
+    /** [authority] `gateway.ready` said this socket is served by the session authority (see [AuthorityWire]). */
+    @Volatile var sessionAuthority: Boolean = false
+        private set
+    /** [authority] session → its latest turn (`execution_generation`). */
+    private val generations = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun noteGeneration(session: String, generation: Int, snapshot: Boolean = false) {
+        if (session.isEmpty()) return
+        if (generations.size > 256) generations.clear()
+        if (snapshot || generation >= (generations[session] ?: 0)) generations[session] = generation
+    }
+
     /** Dials and waits for the handshake (15 s, spec 01 §13.1). */
     suspend fun connect() {
         val request = Request.Builder().url(url).build()
@@ -76,18 +88,25 @@ class RpcSocket(
         val id = nextId.getAndIncrement()
         val waiter = CompletableDeferred<JsonElement>()
         pending[id.toString()] = waiter
+        // [authority] The frame as this socket's server takes it; the caller keeps the app's own verb.
+        val (verb, wire) = AuthorityWire.adapt(method, params, sessionAuthority, params.str("session_id")?.let { generations[it] })
         val frame = buildJsonObject {
             put("jsonrpc", "2.0")
             put("id", id)
-            put("method", method)
-            put("params", params)
+            put("method", verb)
+            put("params", wire)
         }
         if (ws?.send(frame.toString()) != true) {
             pending.remove(id.toString())
             throw RpcTransportException("socket closed")
         }
         return try {
-            withTimeout(timeoutMs) { waiter.await() }
+            withTimeout(timeoutMs) { waiter.await() }.also { result ->
+                // [authority] a snapshot states the session's turn as it is now
+                val o = result as? JsonObject
+                val runtime = o?.str("session_id"); val generation = o?.int("execution_generation")
+                if (runtime != null && generation != null) noteGeneration(runtime, generation, snapshot = true)
+            }
         } catch (e: TimeoutCancellationException) {
             throw RpcTransportException("request timed out after ${timeoutMs / 1000}s: $method")
         } finally {
@@ -173,7 +192,9 @@ class RpcSocket(
                     payload = params.obj("payload") ?: JsonObject(emptyMap()),
                     seq = params.long("seq"),
                 )
+                params.int("execution_generation")?.let { noteGeneration(event.sessionId, it) } // [authority]
                 if (type == "gateway.ready") {
+                    sessionAuthority = event.payload.bool("session_authority") == true // [authority]
                     if (event.payload.bool("heartbeat") == true) startHeartbeat()
                     onReady(event.payload)
                 }

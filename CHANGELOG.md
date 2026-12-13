@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-13
+
+### Fixed
+- Sending failed with "Couldn't send: invalid_params" on gateway-hosted Hermes (its own sign-in page, the browser
+  Desktop, a Team Gateway). HQ now speaks that gateway's session-authority wire like the iPhone app: each send carries
+  a request id, and Stop/redirect, approvals and new chats use the keys it expects.
+
 ## [0.3.3] - 2026-12-13
 
 ### Changed
