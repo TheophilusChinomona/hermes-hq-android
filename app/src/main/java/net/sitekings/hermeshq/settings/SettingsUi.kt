@@ -3,6 +3,7 @@ package net.sitekings.hermeshq.settings
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -211,18 +212,22 @@ fun ActionRow(title: String, destructive: Boolean = false, enabled: Boolean = tr
     RowDivider()
 }
 
-/** A radio row inside a page (a choice made in place). */
+/** A radio row inside a page (a choice made in place): iOS's title with a tinted checkmark on the chosen row. */
 @Composable
 fun RadioRow(title: String, selected: Boolean, help: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = null, enabled = enabled, modifier = Modifier.padding(8.dp))
-        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            Text(title, fontSize = 16.sp)
-            help?.let { Text(it, fontSize = 13.sp, color = LocalChatColors.current.secondaryText) }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = HQType.body, color = if (enabled) HQColors.label else HQColors.label3)
+            help?.let { Text(it, style = HQType.footnote, color = HQColors.label2) }
         }
+        if (selected) Icon(
+            androidx.compose.material.icons.Icons.Rounded.Check, null, tint = if (enabled) HQColors.tint else HQColors.label3,
+            modifier = Modifier.padding(start = 8.dp).size(22.dp),
+        )
     }
 }
 
@@ -243,7 +248,7 @@ fun FailureCard(text: String, onRetry: (() -> Unit)?, onDismiss: (() -> Unit)? =
 
 @Composable
 fun LoadingRow() {
-    Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { CircularProgressIndicator() }
+    Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
 }
 
 /** Pick one of [options] (value to label, with an optional second line). */

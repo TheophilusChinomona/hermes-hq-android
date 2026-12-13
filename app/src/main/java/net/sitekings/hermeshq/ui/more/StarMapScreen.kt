@@ -276,7 +276,7 @@ private fun NodeSheet(model: AppModel, profile: String, node: StarNode) {
                     Text(error!!, style = HQType.subheadline, color = HQColors.label2)
                     if (error == "Couldn’t load this.") Text("Try Again", style = HQType.subheadline, color = HQColors.tint, modifier = Modifier.padding(top = 6.dp).tap { error = null; gen++ })
                 }
-                content == null -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Loading…", color = HQColors.label2) }
+                content == null -> Row(verticalAlignment = Alignment.CenterVertically) { net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Loading…", color = HQColors.label2) }
                 else -> MarkdownText(content!!, HQColors.label)
             }
         }

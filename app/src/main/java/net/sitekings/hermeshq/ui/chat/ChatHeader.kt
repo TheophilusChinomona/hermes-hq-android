@@ -306,7 +306,7 @@ fun WorkspaceSheet(chat: ChatSession, workspace: ChatWorkspace, kind: WorkspaceK
                     Text(error!!, style = HQType.body, color = HQColors.label2, textAlign = TextAlign.Center)
                     TextButton(onClick = { attempt++ }) { Text("Try Again") }
                 }
-                kind == WorkspaceKind.FILES && entries == null || kind == WorkspaceKind.CHANGES && changes == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                kind == WorkspaceKind.FILES && entries == null || kind == WorkspaceKind.CHANGES && changes == null -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.align(Alignment.Center))
                 kind == WorkspaceKind.FILES -> LazyColumn {
                     if (entries!!.isEmpty()) item { Text("This folder is empty.", style = HQType.body, color = HQColors.label2, modifier = Modifier.padding(24.dp)) }
                     items(entries!!, key = { it.path }) { e ->
@@ -322,7 +322,7 @@ fun WorkspaceSheet(chat: ChatSession, workspace: ChatWorkspace, kind: WorkspaceK
                             Icon(if (e.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Description, null, tint = if (e.isDirectory) HQColors.tint else HQColors.label2, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp))
                             Text(e.name, style = HQType.body, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp)
+                            if (loading) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(16.dp), strokeWidth = 1.5.dp)
                         }
                     }
                 }

@@ -126,7 +126,7 @@ fun MediaImage(
                 Text("Couldn't load photo", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text("Tap to try again", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
             }
-            spinner -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            spinner -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(16.dp), strokeWidth = 2.dp)
         }
     }
 }

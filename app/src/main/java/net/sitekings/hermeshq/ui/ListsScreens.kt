@@ -227,7 +227,7 @@ fun BotsScreen(
         }
         if (searching) SearchField(query, { query = it }, "Search bots", autoFocus = true)
         when {
-            roster.loading && roster.bots.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            roster.loading && roster.bots.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             roster.bots.isEmpty() && roster.error != null -> ErrorState(roster.error!!) { model.refreshRoster() }
             roster.bots.isEmpty() -> EmptyState("No Bots Yet", "Create a Hermes profile on your computer and it shows up here.")
             else -> LazyColumn(Modifier.fillMaxSize(), state = botsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {

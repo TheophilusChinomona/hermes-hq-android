@@ -251,7 +251,7 @@ private fun MaintenanceRow(
         Spacer(Modifier.width(14.dp))
         Text(title, style = HQType.body, color = if (tint) HQColors.tint else HQColors.label, maxLines = 1, modifier = Modifier.weight(1f))
         value?.let { Text(it, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp)) }
-        if (busy) CircularProgressIndicator(Modifier.padding(start = 8.dp).size(18.dp), strokeWidth = 2.dp)
+        if (busy) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.padding(start = 8.dp).size(18.dp), strokeWidth = 2.dp)
         if (chevron) Icon(Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(22.dp))
     }
 }

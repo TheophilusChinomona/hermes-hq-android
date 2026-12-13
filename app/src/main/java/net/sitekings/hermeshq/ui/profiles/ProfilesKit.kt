@@ -108,7 +108,7 @@ internal fun ActionRow(
             title, style = HQType.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             color = when { !enabled -> HQColors.label3; destructive -> HQColors.red; icon == null -> HQColors.tintText; else -> HQColors.label },
         )
-        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        if (busy) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
         value?.let { Text(it, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp)) }
         if (chevron && !destructive && icon != null) Icon(Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(22.dp))
     }

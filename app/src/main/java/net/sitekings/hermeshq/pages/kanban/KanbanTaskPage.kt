@@ -190,7 +190,7 @@ internal fun KanbanTaskPage(
                 Button(onClick = { loadError = null; reload++ }) { Text("Try Again") }
             }
             d == null -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                CircularProgressIndicator()
+                net.sitekings.hermeshq.ui.kit.ActivitySpinner()
                 Text("Loading…", color = colors.secondaryText, modifier = Modifier.padding(top = 8.dp))
             }
             else -> TaskBody(model, store, d, state, busy, logExists, log, tab, { tab = it }, ::write, openTask, notify)

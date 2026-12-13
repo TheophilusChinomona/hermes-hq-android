@@ -355,7 +355,7 @@ fun ChatScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             backdrop?.let { net.sitekings.hermeshq.ui.chat.ChatBackdropView(it, dark, ctx, Modifier.matchParentSize()) }
             when {
-                state.loading && state.messages.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.loading && state.messages.isEmpty() -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.align(Alignment.Center))
                 state.loadError != null && state.messages.isEmpty() -> ErrorState(state.loadError!!) { chat.retryOpen() }
                 state.messages.isEmpty() -> EmptyState("No messages yet", "Say hello.")
                 else -> LazyColumn(Modifier.fillMaxSize(), state = listState, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
@@ -380,7 +380,7 @@ fun ChatScreen(
                     }
                     if (state.olderAvailable) item(key = "older") {
                         Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) {
-                            if (state.loadingOlder) CircularProgressIndicator(Modifier.size(22.dp))
+                            if (state.loadingOlder) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(22.dp))
                             else TextButton(onClick = { chat.loadOlder() }) { Text("Load Earlier Messages") }
                         }
                     }
@@ -555,8 +555,8 @@ private fun ClarifyDock(c: Ask.Clarify, rc: RequestCenter) {
             q.choices.forEach { choice ->
                 val on = choice in picks
                 Row(Modifier.fillMaxWidth().clickable { picks = if (q.multi) (if (on) picks - choice else picks + choice) else setOf(choice); if (!q.multi) typed = "" }, verticalAlignment = Alignment.CenterVertically) {
-                    if (q.multi) Checkbox(on, null) else RadioButton(on, null)
-                    Text(choice, Modifier.padding(start = 4.dp))
+                    Box(Modifier.padding(10.dp)) { net.sitekings.hermeshq.ui.kit.HQCheckCircle(on) }
+                    Text(choice, Modifier.padding(start = 2.dp))
                 }
             }
         }

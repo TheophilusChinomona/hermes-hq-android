@@ -354,7 +354,7 @@ private fun ActiveCard(model: AppModel) {
         Text("Running bots and background helpers stream live here.", style = HQType.caption1, color = HQColors.label2, maxLines = 2)
     } else rows.take(3).forEach { r ->
         Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp); Spacer(Modifier.width(8.dp))
+            net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(12.dp), strokeWidth = 1.5.dp); Spacer(Modifier.width(8.dp))
             Text(r.record.goal ?: "Subagent", style = HQType.footnote, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

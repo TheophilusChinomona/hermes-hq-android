@@ -229,7 +229,7 @@ private fun TrayTile(a: DraftAttachment, media: ChatMediaContext, onTap: () -> U
 @Composable
 fun UploadOverlay(upload: UploadState) {
     when (upload) {
-        UploadState.Preparing -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        UploadState.Preparing -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
         is UploadState.Uploading -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)), Alignment.Center) {
             CircularProgressIndicator(progress = { upload.fraction }, modifier = Modifier.size(24.dp), color = Color.White, strokeWidth = 2.5.dp)
         }

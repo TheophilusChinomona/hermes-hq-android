@@ -109,7 +109,7 @@ private fun TabRow(title: String, on: Boolean, canToggle: Boolean, up: (() -> Un
             if (act != null) Icon(icon, if (icon == Icons.Rounded.KeyboardArrowUp) "Move $title up" else "Move $title down", tint = HQColors.label2,
                 modifier = Modifier.padding(horizontal = 4.dp).size(28.dp).clickable(onClick = act))
         }
-        Switch(checked = on, onCheckedChange = { onToggle() }, enabled = canToggle, modifier = Modifier.padding(start = 6.dp))
+        androidx.compose.foundation.layout.Box(Modifier.padding(start = 6.dp)) { net.sitekings.hermeshq.ui.kit.HQSwitch(on, if (canToggle) ({ _ -> onToggle() }) else null) }
     }
 }
 

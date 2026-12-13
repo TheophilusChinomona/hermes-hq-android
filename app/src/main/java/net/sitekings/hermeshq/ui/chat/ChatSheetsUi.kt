@@ -246,7 +246,7 @@ fun CommandsSheet(chat: ChatSession, botChat: Boolean, onPick: (SlashCatalog.Row
                         Text(error!!, style = HQType.body, color = HQColors.label2)
                         TextButton(onClick = { attempt++ }) { Text("Try Again") }
                     }
-                    sections == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    sections == null -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.align(Alignment.Center))
                     sections.isEmpty() -> Text(if (query.isEmpty()) "No Commands Available" else "No Results", style = HQType.body, color = HQColors.label2, modifier = Modifier.align(Alignment.Center))
                     else -> LazyColumn {
                         sections.forEach { s ->
@@ -328,7 +328,7 @@ fun ModelsSheet(chat: ChatSession, botName: String, initialQuery: String?, onDis
                         Text(error!!, style = HQType.body, color = HQColors.label2, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         TextButton(onClick = { attempt++ }) { Text("Try Again") }
                     }
-                    list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    list == null -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.align(Alignment.Center))
                     else -> LazyColumn {
                         val words = query.lowercase().split(' ').filter { it.isNotBlank() }
                         list.filter { it.isReady }.forEach { p ->

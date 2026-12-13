@@ -222,7 +222,7 @@ private fun JobsList(
         }
         if (searching) SearchField(query, { query = it }, "Search jobs", autoFocus = true)
         when {
-            !state.loaded && state.error == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            !state.loaded && state.error == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             !state.loaded -> ErrorState("Couldn’t Load Jobs\n${state.error}") { store.refresh() }
             state.jobs.isEmpty() -> EmptyState("No Jobs", "Jobs run a prompt${scopeBot?.let { " for ${it.name}" } ?: ""} on a schedule. Tap + to make one.")
             shown.isEmpty() -> EmptyState("No Results for “${query.trim()}”", "Check the spelling, or try another word.")
@@ -288,7 +288,7 @@ private fun SectionHeader(section: JobWords.Section, count: Int, folded: Boolean
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         when (section) {
             JobWords.Section.NEEDS_ATTENTION -> Text("⚠ ", color = colors.danger, fontSize = 14.sp)
-            JobWords.Section.RUNNING -> { CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp); Spacer(Modifier.width(6.dp)) }
+            JobWords.Section.RUNNING -> { net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(12.dp), strokeWidth = 1.5.dp); Spacer(Modifier.width(6.dp)) }
             else -> Unit
         }
         Text(section.title, style = net.sitekings.hermeshq.ui.kit.HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface)

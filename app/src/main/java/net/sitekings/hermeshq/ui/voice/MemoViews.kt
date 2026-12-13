@@ -432,7 +432,7 @@ fun MemoBubble(memo: VoiceMemo, mine: Boolean, pending: Boolean, failed: Boolean
                     .semantics { contentDescription = if (playing) "Pause ${memo.title}" else "Play ${memo.title}" },
                 Alignment.Center,
             ) {
-                if (current && player.loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = bg, strokeWidth = 2.dp)
+                if (current && player.loading) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), color = bg, strokeWidth = 2.dp)
                 else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = bg, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(8.dp))

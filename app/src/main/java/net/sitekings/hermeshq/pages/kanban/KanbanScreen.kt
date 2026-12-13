@@ -269,7 +269,7 @@ private fun KanbanBoardPage(
             when {
                 board == null && state.error != null -> LoadFailed(state.error!!) { scope.launch { store.refresh(force = true) } }
                 board == null -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    CircularProgressIndicator()
+                    net.sitekings.hermeshq.ui.kit.ActivitySpinner()
                     Text("Loading…", color = LocalChatColors.current.secondaryText, modifier = Modifier.padding(top = 8.dp))
                 }
                 tasks.isEmpty() -> EmptyChip(status, query) { newTask(if (status == "ready") "ready" else "triage") }

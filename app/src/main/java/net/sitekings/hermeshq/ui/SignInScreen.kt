@@ -182,7 +182,7 @@ fun SignInScreen(model: AppModel, prefill: GatewayAccount?, reason: String?, onC
                     enabled = !busy && address.isNotBlank() && username.isNotBlank() && password.isNotEmpty(), onClick = ::signInPassword,
                 )
             }
-            if (busy) CircularProgressIndicator(Modifier.size(28.dp))
+            if (busy) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(28.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
             Spacer(Modifier.height(4.dp))
             HQCapsuleButton("Try the Demo", prominent = false, enabled = !busy, onClick = ::tryDemo)

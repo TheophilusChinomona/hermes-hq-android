@@ -5,6 +5,10 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.foundation.border
@@ -20,6 +24,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -519,17 +525,40 @@ class BubbleShape(private val mine: Boolean, private val tail: Boolean = true, p
     }
 }
 
-/** The iOS switch: green when on, a white knob, no Material thumb icon. */
+/** The iOS switch: a 51 × 31 capsule, green when on, a white 27 pt knob that slides across. Null [onChange] = read-only. */
 @Composable
 fun HQSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?) {
-    val green = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0xFF30D158) else Color(0xFF34C759)
-    androidx.compose.material3.Switch(
-        checked = on, onCheckedChange = onChange,
-        colors = androidx.compose.material3.SwitchDefaults.colors(
-            checkedTrackColor = green, checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent,
-            uncheckedTrackColor = HQColors.fill, uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent,
-        ),
-    )
+    val dark = net.sitekings.hermeshq.ui.LocalHQDark.current
+    val green = if (dark) Color(0xFF30D158) else Color(0xFF34C759)
+    val track by androidx.compose.animation.animateColorAsState(if (on) green else HQColors.fill, androidx.compose.animation.core.tween(200), label = "switchTrack")
+    val knob by androidx.compose.animation.core.animateDpAsState(if (on) 22.dp else 2.dp, androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 900f), label = "switchKnob")
+    Box(
+        Modifier.androidx_minimumTouch()
+            .let { m ->
+                if (onChange == null) m.semantics { role = androidx.compose.ui.semantics.Role.Switch; toggleableState = androidx.compose.ui.state.ToggleableState(on) }
+                else m.toggleable(on, interactionSource = remember { MutableInteractionSource() }, indication = null, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
+            },
+        Alignment.Center,
+    ) {
+        Box(Modifier.size(51.dp, 31.dp).clip(CircleShape).background(track).alpha(if (onChange == null) 0.5f else 1f)) {
+            Box(
+                Modifier.offset(x = knob, y = 2.dp).size(27.dp).shadow(2.dp, CircleShape, ambientColor = Color(0x33000000), spotColor = Color(0x33000000))
+                    .clip(CircleShape).background(Color.White),
+            )
+        }
+    }
+}
+
+/** At least 48 dp to touch, as Android asks, however small the control draws. */
+private fun Modifier.androidx_minimumTouch(): Modifier = this.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+
+/** iOS's selection mark: a tinted disc with a white check when [on], an empty grey ring otherwise (22 pt). */
+@Composable
+fun HQCheckCircle(on: Boolean, enabled: Boolean = true) {
+    val a = if (enabled) 1f else 0.4f
+    if (on) Box(Modifier.size(22.dp).clip(CircleShape).background(HQColors.tint.copy(alpha = a)), Alignment.Center) {
+        Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+    } else Box(Modifier.size(22.dp).border(1.5.dp, HQColors.label3.copy(alpha = HQColors.label3.alpha * a), CircleShape))
 }
 
 /**
@@ -618,5 +647,37 @@ fun HQField(
             androidx.compose.material3.LocalTextStyle provides HQType.footnote,
             androidx.compose.material3.LocalContentColor provides if (isError) HQColors.red else HQColors.label2,
         ) { Box(Modifier.padding(start = 4.dp, top = 4.dp)) { supportingText() } }
+    }
+}
+
+/**
+ * iOS's activity indicator in place of Material's spinning arc: eight rounded spokes, one bright, the rest fading
+ * behind it, stepping round once a second. Takes `CircularProgressIndicator`'s indeterminate parameters; 28 dp
+ * unless sized.
+ */
+@Composable
+fun ActivitySpinner(modifier: Modifier = Modifier, color: Color = Color.Unspecified, strokeWidth: Dp = Dp.Unspecified) {
+    val ink = if (color == Color.Unspecified) HQColors.label2 else color
+    val turn by androidx.compose.animation.core.rememberInfiniteTransition(label = "spinner").animateFloat(
+        0f, 8f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "spokes",
+    )
+    androidx.compose.foundation.Canvas(modifier.defaultMinSize(28.dp, 28.dp).semantics { contentDescription = "Loading" }) {
+        val r = size.minDimension / 2f
+        val w = if (strokeWidth == Dp.Unspecified) r * 0.2f else strokeWidth.toPx().coerceAtLeast(r * 0.14f)
+        val lead = turn.toInt() % 8
+        for (i in 0 until 8) {
+            val age = (lead - i + 8) % 8
+            val a = 1f - age * 0.11f
+            val angle = Math.toRadians(i * 45.0 - 90.0)
+            val dx = kotlin.math.cos(angle).toFloat()
+            val dy = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                ink.copy(alpha = ink.alpha * a.coerceIn(0.2f, 1f)),
+                center + androidx.compose.ui.geometry.Offset(dx * r * 0.46f, dy * r * 0.46f),
+                center + androidx.compose.ui.geometry.Offset(dx * (r - w / 2f), dy * (r - w / 2f)),
+                strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+        }
     }
 }

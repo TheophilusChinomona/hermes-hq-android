@@ -117,7 +117,7 @@ internal fun JobEditorScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onClose, enabled = !saving) { Text("✕", fontSize = 18.sp) }
             Text(if (isEdit) "Edit Job" else "New Job", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
-            if (saving) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
+            if (saving) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
             else TextButton(onClick = ::save, enabled = canSave) { Text(if (isEdit) "Save" else "Create", fontWeight = FontWeight.SemiBold) }
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
@@ -178,7 +178,7 @@ internal fun JobEditorScreen(
             if (!isEdit) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Run Once Now", fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Switch(runOnce, { runOnce = it }, enabled = !saving)
+                    net.sitekings.hermeshq.ui.kit.HQSwitch(runOnce, if (saving) null else ({ runOnce = it }))
                 }
             }
             if (invalid != null && dirty) Note(invalid)
@@ -290,12 +290,12 @@ private fun <T> Picker(label: String?, value: String, options: List<Pair<String,
 private fun DeliveryList(rows: List<DeliveryRow>, saving: Boolean, onPick: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
         rows.forEachIndexed { i, row ->
-            if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), thickness = 0.5.dp)
+            if (i > 0) HorizontalDivider(Modifier.padding(start = 54.dp), thickness = 0.5.dp, color = net.sitekings.hermeshq.ui.kit.HQColors.separator)
             Row(
                 Modifier.fillMaxWidth().clickable(enabled = row.selectable && !saving) { onPick(row.id) }.padding(end = 16.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Checkbox(checked = row.checked, onCheckedChange = { onPick(row.id) }, enabled = row.selectable && !saving)
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { net.sitekings.hermeshq.ui.kit.HQCheckCircle(row.checked, enabled = row.selectable && !saving) }
                 Column(Modifier.weight(1f)) {
                     Text(row.title, fontSize = 16.sp)
                     row.note?.let { Text(it, fontSize = 13.sp, color = LocalChatColors.current.secondaryText) }

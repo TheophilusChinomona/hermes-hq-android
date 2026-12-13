@@ -87,7 +87,7 @@ private data class ChatRoute(val storedId: String, val profile: String, val titl
 fun AppHost(model: AppModel) {
     val phase by model.phase.collectAsState()
     when (val p = phase) {
-        AppModel.Phase.Launching -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+        AppModel.Phase.Launching -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
         is AppModel.Phase.SignedOut -> {
             val accounts by model.accounts.collectAsState()
             val other = accounts.firstOrNull { it.signedIn && it.key != p.prefill?.key }
@@ -298,7 +298,7 @@ private fun SignedIn(model: AppModel) {
             FloatingTabBar(tabs, barScreens.indexOf(tab).coerceAtLeast(0)) { i -> val t = barScreens[i]; if (t == tab && t == 4) morePage = null; tab = t }
         }
     }
-    if (opening) Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+    if (opening) Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
     openError?.let {
         HQAlertDialog(onDismissRequest = { openError = null }, confirmButton = { HQAlertButton(onClick = { openError = null }) { Text("OK") } }, text = { Text(it) })
     }

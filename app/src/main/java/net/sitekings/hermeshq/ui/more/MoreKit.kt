@@ -250,7 +250,7 @@ fun FactRow(label: String, value: String?, valueColor: Color = HQColors.label2, 
 @Composable
 fun NoteRow(text: String, color: Color = HQColors.label2, spinner: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (spinner) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)) }
+        if (spinner) { net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)) }
         Text(text, style = HQType.subheadline, color = color)
     }
 }
@@ -260,7 +260,7 @@ fun NoteRow(text: String, color: Color = HQColors.label2, spinner: Boolean = fal
 fun ActionRow(text: String, color: Color = HQColors.tint, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().tap(enabled = enabled && !busy, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = HQType.body, color = if (enabled) color else HQColors.label3, modifier = Modifier.weight(1f))
-        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        if (busy) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
     }
 }
 
@@ -269,7 +269,7 @@ fun ActionRow(text: String, color: Color = HQColors.tint, enabled: Boolean = tru
 fun PageState(title: String, body: String? = null, icon: ImageVector? = null, spinner: Boolean = false, retry: (() -> Unit)? = null, details: String? = null, extra: (@Composable () -> Unit)? = null) {
     val clip = LocalClipboardManager.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (spinner) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp); Spacer(Modifier.height(14.dp)) }
+        if (spinner) { net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(28.dp), strokeWidth = 2.5.dp); Spacer(Modifier.height(14.dp)) }
         icon?.let { Icon(it, null, tint = HQColors.label3, modifier = Modifier.size(44.dp)); Spacer(Modifier.height(12.dp)) }
         Text(title, style = HQType.title3, color = HQColors.label, textAlign = TextAlign.Center)
         body?.let { Spacer(Modifier.height(6.dp)); Text(it, style = HQType.subheadline, color = HQColors.label2, textAlign = TextAlign.Center) }

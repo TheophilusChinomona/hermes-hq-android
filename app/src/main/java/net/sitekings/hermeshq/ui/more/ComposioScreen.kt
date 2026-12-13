@@ -159,7 +159,7 @@ private fun ComposioHome(cm: ComposioModel, onBack: () -> Unit, go: (ComposioPla
         "Remove Composio?", "Your bots lose these apps, and this phone forgets the key. Connected accounts stay in your Composio project.",
         "Remove", destructive = true,
     ) { removing = true; scope.launch { cm.remove(); removing = false } }) { confirmRemove = false }
-    if (removing) Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+    if (removing) Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
 }
 
 private fun LazyListScope.homeLists(cm: ComposioModel, go: (ComposioPlace) -> Unit, retry: () -> Unit) {
@@ -317,7 +317,7 @@ private fun ComposioBots(cm: ComposioModel, onBack: () -> Unit) {
                             Text("All Bots", style = HQType.body, color = HQColors.label)
                             Text("Includes bots you create later", style = HQType.subheadline, color = HQColors.label2)
                         }
-                        if (cm.applyingAll) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        if (cm.applyingAll) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
                         else HQSwitch(cm.allBots) { cm.setAllBots(it) }
                     }
                 }
@@ -344,7 +344,7 @@ private fun BotRow(cm: ComposioModel, bot: Bot, dark: Boolean) {
             Spacer(Modifier.width(12.dp))
             Text(bot.name, style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
             when {
-                bot.profile in cm.botBusy -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                bot.profile in cm.botBusy -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
                 cm.allBots && state == ComposioModel.BotState.On -> Text("On", style = HQType.subheadline, color = SysColors.green(dark))
                 else -> HQSwitch(on) { cm.setBot(bot.profile, it) }
             }

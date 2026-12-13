@@ -212,7 +212,7 @@ private fun ReasoningRow(r: Part.Reasoning) {
     val colors = LocalChatColors.current
     Column(Modifier.padding(horizontal = 8.dp, vertical = 3.dp).clip(RoundedCornerShape(10.dp)).clickable { open = !open }.padding(vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (r.open) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.5.dp, color = colors.secondaryText)
+            if (r.open) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(15.dp), strokeWidth = 1.5.dp, color = colors.secondaryText)
             else Icon(Icons.Outlined.Lightbulb, null, tint = colors.secondaryText, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
             Text(if (r.open) "Thinking…" else "Thought", style = HQType.subheadline, color = colors.secondaryText)
@@ -238,7 +238,7 @@ private fun ActivityRow(tools: List<Part.Tool>, actions: RowActions) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
-            live -> CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.5.dp, color = colors.secondaryText)
+            live -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(15.dp), strokeWidth = 1.5.dp, color = colors.secondaryText)
             tools.any { it.isError } -> Icon(Icons.Rounded.ErrorOutline, null, tint = colors.danger, modifier = Modifier.size(18.dp))
             else -> Icon(Icons.Outlined.Terminal, null, tint = colors.secondaryText, modifier = Modifier.size(18.dp))
         }
@@ -261,7 +261,7 @@ private fun SlashRow(command: String, output: String, onHold: (() -> Unit)?) {
                 .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             if (output == "Running…" || output.endsWith("…") && output.length < 60) Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = colors.secondaryText)
+                net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = colors.secondaryText)
                 Spacer(Modifier.width(8.dp))
                 Text(output, style = HQType.footnote, color = colors.secondaryText)
             } else Text(
@@ -292,7 +292,7 @@ private fun StepItem(t: Part.Tool, startOpen: Boolean) {
     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(HQColors.fill3)) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
-                t.running -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp)
+                t.running -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(16.dp), strokeWidth = 1.5.dp)
                 t.isError -> Icon(Icons.Rounded.ErrorOutline, null, tint = colors.danger, modifier = Modifier.size(18.dp))
                 else -> Icon(Icons.Rounded.CheckCircle, null, tint = colors.success, modifier = Modifier.size(18.dp))
             }

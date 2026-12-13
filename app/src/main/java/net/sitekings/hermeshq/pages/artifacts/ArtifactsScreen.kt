@@ -195,7 +195,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
                 val shown = matching.filter { segment.kind == null || it.kind == segment.kind }
                 when {
                     shown.isNotEmpty() -> ArtifactList(model, shown, segment, store, ::open, ::showInChat, ::copy, artifactsList) { segment = Segment.IMAGES }
-                    !state.loaded || (state.refreshing && state.all.isEmpty()) -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    !state.loaded || (state.refreshing && state.all.isEmpty()) -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
                     state.error != null && state.all.isEmpty() -> ErrorState("Couldn’t Load Artifacts. ${state.error}") {
                         store.refresh(profiles, model::ownerName, force = true)
                     }
@@ -430,7 +430,7 @@ private fun PictureViewer(store: ArtifactsStore, r: ArtifactRecord, back: () -> 
                     modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
                 )
                 is Loaded.Failed -> Text(p.reason, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
-                Loaded.Waiting -> CircularProgressIndicator(color = Color.White)
+                Loaded.Waiting -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(color = Color.White)
             }
         }
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -466,7 +466,7 @@ private fun TextViewer(store: ArtifactsStore, r: ArtifactRecord, back: () -> Uni
         }
         val result = loaded
         when {
-            result == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            result == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             result.isFailure -> {
                 val e = result.exceptionOrNull()
                 Text(

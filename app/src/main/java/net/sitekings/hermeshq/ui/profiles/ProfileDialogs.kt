@@ -373,7 +373,7 @@ internal fun CommandBox(command: String?, error: String?) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(HQColors.fill3).padding(10.dp), Alignment.CenterStart) {
         when {
             error != null -> Text(error, style = HQType.footnote, color = HQColors.red)
-            command == null -> CircularProgressIndicator(Modifier.padding(2.dp).width(16.dp).height(16.dp), strokeWidth = 2.dp)
+            command == null -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.padding(2.dp).width(16.dp).height(16.dp), strokeWidth = 2.dp)
             else -> SelectionContainer { Text(command, style = HQType.subheadline.copy(fontFamily = FontFamily.Monospace), color = HQColors.label) }
         }
     }

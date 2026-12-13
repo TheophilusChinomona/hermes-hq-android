@@ -583,7 +583,7 @@ fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClo
 @Composable
 private fun Waiting(text: String) {
     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        CircularProgressIndicator()
+        net.sitekings.hermeshq.ui.kit.ActivitySpinner()
         Text(text, style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(top = 12.dp))
     }
 }
@@ -615,7 +615,7 @@ private fun LivePicture(screen: ScreenController) {
             ),
         Alignment.Center,
     ) {
-        if (image == null) CircularProgressIndicator()
+        if (image == null) net.sitekings.hermeshq.ui.kit.ActivitySpinner()
         else Canvas(Modifier.matchParentSize().graphicsLayer(scaleX = screen.zoom, scaleY = screen.zoom, translationX = screen.pan.x, translationY = screen.pan.y)) {
             screen.frames // redraw on every finished frame
             screen.pointerMoves
@@ -702,7 +702,7 @@ private fun ControlBar(screen: ScreenController, typing: Boolean, onTyping: (Boo
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(ControlWords.screenCaption(lease, mine, screen.name), style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.weight(1f))
-            if (screen.leaseBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            if (screen.leaseBusy) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
             if (mine) ControlButton(ControlWords.GIVE, enabled = !screen.leaseBusy) { onTyping(false); screen.give() }
             else {
                 ControlButton(ControlWords.TAKE, prominent = true, enabled = !screen.leaseBusy) { screen.take() }

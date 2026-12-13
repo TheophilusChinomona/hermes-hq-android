@@ -98,7 +98,7 @@ internal fun KanbanNewTaskPage(model: AppModel, store: KanbanStore, initialStart
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = close, enabled = !saving) { Text("✕", fontSize = 18.sp) }
             Text("New Task", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            if (saving) CircularProgressIndicator(Modifier.padding(12.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp)
+            if (saving) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.padding(12.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp)
             else TextButton(onClick = ::add, enabled = title.isNotBlank()) { Text("Add", fontWeight = FontWeight.SemiBold) }
         }
         error?.let { Text(it, color = colors.danger, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
@@ -139,7 +139,7 @@ internal fun KanbanNewTaskPage(model: AppModel, store: KanbanStore, initialStart
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Goal Mode", modifier = Modifier.weight(1f))
-                    Switch(goalMode, { goalMode = it })
+                    net.sitekings.hermeshq.ui.kit.HQSwitch(goalMode) { goalMode = it }
                 }
                 Text(
                     "The task uses this board’s workspace and the bot’s own model. Change those on the desktop board.",

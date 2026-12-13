@@ -232,7 +232,7 @@ internal fun BotProfilesList(
                 }
                 when {
                     state.loading && state.profiles.isEmpty() -> item {
-                        Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() }
+                        Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
                     }
                     state.error != null && state.profiles.isEmpty() -> item { LoadFailed(state.error) { scope.launch { onRefresh() } } }
                     else -> {

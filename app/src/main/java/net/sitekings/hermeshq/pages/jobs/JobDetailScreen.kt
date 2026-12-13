@@ -165,7 +165,7 @@ internal fun JobDetailScreen(
                 Group("Run History · ${list?.size ?: 0}", JobWords.lastRunNote(job, now)) {
                     when {
                         list == null && runsError != null -> Text(runsError!!, color = colors.secondaryText, modifier = Modifier.padding(16.dp))
-                        list == null -> Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+                        list == null -> Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(20.dp), strokeWidth = 2.dp) }
                         list.isEmpty() -> Text("No saved runs yet", color = colors.secondaryText, modifier = Modifier.padding(16.dp))
                         else -> list.forEachIndexed { i, run ->
                             if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp)
@@ -190,7 +190,7 @@ internal fun JobDetailScreen(
 private fun Tile(glyph: String, label: String, spinning: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     FilledTonalButton(onClick = onClick, enabled = enabled, modifier = modifier.height(56.dp), shape = RoundedCornerShape(14.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (spinning) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(glyph, fontSize = 16.sp)
+            if (spinning) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(glyph, fontSize = 16.sp)
             Text(label, fontSize = 13.sp)
         }
     }
@@ -259,7 +259,7 @@ internal fun RunDocumentScreen(store: JobsStore, job: CronJob, run: CronRun, tit
                 MarkdownText(text!!, MaterialTheme.colorScheme.onSurface)
             }
             error != null -> ErrorState(error!!) { attempt++ }
-            else -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            else -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
         }
     }
 }

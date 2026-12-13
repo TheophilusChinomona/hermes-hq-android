@@ -362,7 +362,7 @@ fun SessionsTab(
 
         val loading = state.loading && state.rows.isEmpty()
         when {
-            loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             state.rows.isEmpty() && state.error != null -> ErrorState(state.error!!) { model.refreshSessions() }
             searchesHere -> SearchResults(
                 query = query,

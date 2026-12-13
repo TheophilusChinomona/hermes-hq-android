@@ -603,7 +603,7 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, onClose
                         if (typing) BrowserKeyField(onText = { watch.input(BrowserInput.Text(it)) }, onKey = { watch.input(BrowserInput.Key(it)) })
                     }
                     watch.waiting -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Text("$shown is finishing a step…", style = HQType.footnote, color = HQColors.label2, modifier = Modifier.weight(1f, fill = false))
                         GlassTextButton("Cancel") { watch.give() }
                     }

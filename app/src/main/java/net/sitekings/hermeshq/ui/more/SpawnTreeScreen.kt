@@ -126,7 +126,7 @@ fun SpawnTreeScreen(model: AppModel, onBack: () -> Unit, openChat: (String, Stri
                                         Row(Modifier.fillMaxWidth().let { m -> openIt?.let { m.tap(onClick = it) } ?: m }
                                             .padding(start = (16 + row.indent * 16).dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                             when (r.status) {
-                                                SpawnStatus.RUNNING -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                SpawnStatus.RUNNING -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
                                                 SpawnStatus.QUEUED -> Icon(Icons.Filled.Schedule, null, tint = HQColors.label3, modifier = Modifier.size(20.dp))
                                                 SpawnStatus.DONE -> Icon(Icons.Filled.CheckCircle, null, tint = SysColors.green(net.sitekings.hermeshq.ui.LocalHQDark.current), modifier = Modifier.size(20.dp))
                                                 SpawnStatus.FAILED -> Icon(Icons.Filled.Error, null, tint = HQColors.red, modifier = Modifier.size(20.dp))

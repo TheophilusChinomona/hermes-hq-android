@@ -530,7 +530,7 @@ private fun StepRow(step: AddOnStep) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(24.dp), Alignment.Center) {
             when (step.state) {
-                AddOnStepState.Active -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                AddOnStepState.Active -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
                 AddOnStepState.Done -> Icon(Icons.Rounded.Check, "Done", tint = HQColors.tint, modifier = Modifier.size(20.dp))
                 AddOnStepState.Skipped -> Text("–", style = HQType.body, color = HQColors.label3)
                 AddOnStepState.Pending -> Box(Modifier.size(14.dp).border(1.5.dp, HQColors.label3, CircleShape))
