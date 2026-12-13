@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Changed
+- HQ now looks and feels like the iPhone app: iOS system colours (true black in dark, system blue, grey detail text),
+  large titles that fold into a centred title as you scroll, glass back buttons with the title centred on pushed pages,
+  More and its pages on iOS grouped cards, glass segmented controls with a blue chosen segment, iOS alerts, switches,
+  checkmarks, text fields and loading spinner, and taps that grey like iOS instead of rippling. Other themes in
+  Settings › Appearance keep their own colours.
+
 ## [0.3.6] - 2026-12-13
 
 ### Added
