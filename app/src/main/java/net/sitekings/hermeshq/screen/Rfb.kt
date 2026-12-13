@@ -49,7 +49,7 @@ class RfbFramebuffer private constructor(val width: Int, val height: Int) {
     }
 }
 
-/** What the client sends (message types 0, 2 and 3 only). */
+/** What the client sends: 0, 2 and 3, and 4, 5 and 6 while this phone holds the screen (docs/spec/3x-screen.md §2.3). */
 object RfbMessage {
     /** CopyRect, Raw, LastRect, DesktopSize, ExtendedDesktopSize: in this order. Never Cursor or anything push-based. */
     val ENCODINGS = intArrayOf(1, 0, -224, -223, -308)
@@ -66,6 +66,18 @@ object RfbMessage {
 
     fun updateRequest(incremental: Boolean, width: Int, height: Int): ByteArray =
         (listOf<Byte>(3, if (incremental) 1 else 0, 0, 0, 0, 0) + be16(width) + be16(height)).toByteArray()
+
+    /** ClientCutText's limit (`MAX_PASTE_CUT_TEXT`); longer text is typed instead. */
+    const val MAX_CUT_TEXT = 262_144
+
+    /** KeyEvent `[4, down, 0, 0, keysym]`. */
+    fun key(keysym: Int, down: Boolean): ByteArray = (listOf<Byte>(4, if (down) 1 else 0, 0, 0) + be32(keysym)).toByteArray()
+
+    /** PointerEvent `[5, mask, x, y]`: mask bit 0 left, 1 middle, 2 right, 3 wheel up, 4 wheel down. */
+    fun pointer(mask: Int, x: Int, y: Int): ByteArray = (listOf<Byte>(5, (mask and 0xFF).toByte()) + be16(x) + be16(y)).toByteArray()
+
+    /** ClientCutText `[6, 0, 0, 0, length, latin-1 bytes]`. */
+    fun cutText(latin1: ByteArray): ByteArray = (listOf<Byte>(6, 0, 0, 0) + be32(latin1.size)).toByteArray() + latin1
 
     private fun be16(v: Int): List<Byte> { val c = v.coerceIn(0, 65535); return listOf((c shr 8).toByte(), (c and 0xFF).toByte()) }
     private fun be32(v: Int): List<Byte> = listOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())

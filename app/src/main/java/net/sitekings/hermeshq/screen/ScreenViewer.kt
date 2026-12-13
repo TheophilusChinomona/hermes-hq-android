@@ -11,6 +11,37 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +85,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import net.sitekings.hermeshq.chat.attachments.MediaLoadError
 import net.sitekings.hermeshq.chat.attachments.MediaLoader
 import net.sitekings.hermeshq.net.GatewayConnection
@@ -75,9 +108,10 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * One open Bot Screen, view only (upstream `ScreenSession` + `ScreenshotFeed`, docs/spec/3x-screen.md §4–§5): asks
+ * One open Bot Screen (upstream `ScreenSession` + `ScreenshotFeed`, docs/spec/3x-screen.md §4–§5): asks
  * `display.status`, then either observes the live desktop over the display socket (RFB), or, on a gateway that can't
- * share a screen, polls the bot's newest stored computer or browser screenshot. Taking control is not offered on Android.
+ * share a screen, polls the bot's newest stored computer or browser screenshot. Take Control takes the lease
+ * (`display.lease.acquire`); while this phone holds it, pointer and key events go to the screen.
  */
 class ScreenController(private val conn: GatewayConnection, val profile: String, val name: String, private val scope: CoroutineScope, cacheDir: File) {
     var phase by mutableStateOf<ScreenPhase>(ScreenPhase.Connecting)
@@ -98,6 +132,41 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
         private set
     var frames by mutableIntStateOf(0)
         private set
+    /** The id `display.observe` minted for this viewer (its lease is held by this id's hash). */
+    var viewerId by mutableStateOf<String?>(null)
+        private set
+    /** A lease call is running: both buttons wait. */
+    var leaseBusy by mutableStateOf(false)
+        private set
+    /** The failed call's words, with Dismiss. */
+    var error by mutableStateOf<String?>(null)
+    /** A short pill over the bar (control taken away, the gesture line, nothing to paste). */
+    var notice by mutableStateOf<String?>(null)
+    /** Where the pointer is on the desktop while in control. */
+    val pointer = ScreenPointer()
+    var pointerMoves by mutableIntStateOf(0)
+        private set
+    /** The local view: zoom (1 to 5) and pan of the drawn desktop. */
+    var zoom by mutableFloatStateOf(1f)
+        private set
+    var pan by mutableStateOf(Offset.Zero)
+        private set
+
+    fun zoomBy(change: Float, by: Offset) {
+        zoom = (zoom * change).coerceIn(1f, 5f)
+        pan = if (zoom == 1f) Offset.Zero else pan + by
+    }
+
+    fun fit() { zoom = 1f; pan = Offset.Zero }
+    /** The left button is held (a drag): moves carry it. */
+    var buttonMask = 0
+        private set
+
+    /** This phone holds the screen's control. */
+    val mine: Boolean get() = ScreenWire.holds(status?.lease, viewerId)
+    private var evictions = ArrayDeque<Long>()
+    private var noticeJob: Job? = null
+    private var events: Job? = null
 
     private val media = MediaLoader(conn.http, File(cacheDir, "screen-shots"))
     private var socket: WebSocket? = null
@@ -116,6 +185,13 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
             return
         }
         phase = ScreenPhase.Connecting
+        if (events == null) events = scope.launch {
+            conn.events.collect { e ->
+                val lease = ScreenWire.eventLease(e.type, e.payload, status?.profileKey) ?: return@collect
+                val now = status ?: return@collect
+                if (!lease.isOlder(now.lease)) setLease(lease)
+            }
+        }
         work = scope.launch {
             var unavailable = false
             val read = try {
@@ -155,12 +231,13 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
     private suspend fun attach() {
         stopPolling()
         val observed = try {
-            ScreenObserved.parse(conn.call("display.observe", ScreenWire.observeParams(profile, null), ScreenWire.OBSERVE_TIMEOUT_MS))
+            ScreenObserved.parse(conn.call("display.observe", ScreenWire.observeParams(profile, viewerId), ScreenWire.OBSERVE_TIMEOUT_MS))
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             phase = ScreenPhase.Ended("Couldn’t Connect", ScreenWire.sentence(ScreenWire.message(e))); return
         }
         if (observed == null) { phase = ScreenPhase.Ended("Couldn’t Connect", "The gateway’s answer could not be read."); return }
         status = observed.status
+        viewerId = observed.viewerId
         val url = ScreenWire.socketUrl(conn.http.baseUrl, observed.path, observed.ticket)
         if (url == null) { phase = ScreenPhase.Ended("Couldn’t Connect", "This gateway’s address can’t carry a screen."); return }
         val client = conn.http.client.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
@@ -192,6 +269,12 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
         override fun onMessage(webSocket: WebSocket, text: String) = Unit
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            if (code == ScreenWire.Close.CONTROL_TAKEN) {
+                ended = true
+                webSocket.cancel()
+                if (!closed) scope.launch { if (socket === webSocket) { socket = null; evicted() } }
+                return
+            }
             val (title, detail) = ScreenWire.ending(code, name)
             end(webSocket, title, detail)
         }
@@ -222,6 +305,107 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
                 pictureSize = IntSize(buffer.width, buffer.height)
                 frames++
             }
+        }
+    }
+
+    // ---- Control (docs/spec/3x-screen.md §5.5–§5.8) ------------------------------------------------------
+
+    private fun setLease(lease: ScreenLease?) {
+        val was = mine
+        status = status?.copy(lease = lease)
+        if (was && !mine) { buttonMask = 0 }
+        if (!was && mine) say(ControlWords.SCREEN_GESTURES, 8_000)
+    }
+
+    fun say(text: String, ms: Long = 3_000) {
+        noticeJob?.cancel()
+        notice = text
+        noticeJob = scope.launch { delay(ms); notice = null }
+    }
+
+    /** Take Control (or another viewer's: the lease is last writer wins). */
+    fun take() = leaseCall("display.lease.acquire") { ScreenWire.acquireParams(profile, it ?: return@leaseCall null) }
+
+    /** Give Back: the bot has it again. */
+    fun give() = leaseCall("display.lease.release") { ScreenWire.releaseParams(profile, it, force = false) }
+
+    /** End Their Control: another viewer's control ends and the bot has it again. */
+    fun endTheirs() = leaseCall("display.lease.release") { ScreenWire.releaseParams(profile, null, force = true) }
+
+    private fun leaseCall(method: String, params: (String?) -> kotlinx.serialization.json.JsonObject?) {
+        if (leaseBusy) return
+        val body = params(viewerId) ?: return
+        leaseBusy = true
+        scope.launch {
+            try {
+                val lease = ScreenWire.leaseAnswer(conn.call(method, body, ScreenWire.LEASE_TIMEOUT_MS))
+                error = null
+                if (lease != null) setLease(lease)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                error = ScreenWire.sentence(ScreenWire.message(e))
+            } finally { leaseBusy = false }
+        }
+    }
+
+    /** Close 4000: another viewer took control. Watching again; a fourth time inside 10 s stops. */
+    private fun evicted() {
+        val now = System.currentTimeMillis()
+        evictions.addLast(now)
+        while (evictions.isNotEmpty() && now - evictions.first() > 10_000) evictions.removeFirst()
+        buttonMask = 0
+        status = status?.copy(lease = status?.lease?.copy(viewerHash = null))
+        if (evictions.size > 3) { phase = ScreenPhase.Ended("Disconnected", ControlWords.TAKEN); return }
+        say(ControlWords.TAKEN)
+        open()
+    }
+
+    /** Sends input only while this phone holds the screen and the stream is live (the gateway would drop it anyway). */
+    private fun input(messages: List<ByteArray>) {
+        val s = socket ?: return
+        if (!mine || phase != ScreenPhase.Live) return
+        messages.forEach { s.send(ByteString.of(*it)) }
+    }
+
+    private fun at(): Pair<Int, Int> = pointer.wire(pictureSize.width, pictureSize.height)
+
+    /** One finger moved the pointer by [dx], [dy] over a drawn desktop of [drawnW] × [drawnH]. */
+    fun moveBy(dx: Float, dy: Float, drawnW: Float, drawnH: Float) {
+        if (!mine) return
+        pointer.moveBy(dx, dy, drawnW, drawnH, pictureSize.width, pictureSize.height)
+        pointerMoves++
+        val (x, y) = at()
+        input(listOf(RfbMessage.pointer(buttonMask, x, y)))
+    }
+
+    fun gesture(outs: List<ScreenGesture.Out>) {
+        val (x, y) = at()
+        outs.forEach { out ->
+            when (out) {
+                ScreenGesture.Out.PRESS -> buttonMask = 1
+                ScreenGesture.Out.RELEASE -> buttonMask = 0
+                else -> Unit
+            }
+            input(ScreenPointerWire.messages(out, x, y))
+        }
+    }
+
+    fun wheel(down: Boolean) { val (x, y) = at(); input(ScreenPointerWire.wheel(down, buttonMask, x, y)) }
+
+    fun key(keysym: Int, mods: Set<ScreenKeys.Mod>) = input(ScreenKeys.chord(keysym, mods))
+
+    /** Typed text, a slice at a time so a long paste never stalls; losing control drops the rest. */
+    fun type(text: String, mods: Set<ScreenKeys.Mod> = emptySet()) {
+        if (text.length <= ScreenKeys.TYPING_SLICE) { input(ScreenKeys.text(text, mods)); return }
+        scope.launch {
+            text.chunked(ScreenKeys.TYPING_SLICE).forEach { slice -> if (!mine || closed) return@launch; input(ScreenKeys.text(slice, mods)); yield() }
+        }
+    }
+
+    fun paste(text: String?) {
+        when (val p = ScreenKeys.paste(text, status?.isMac == true)) {
+            ScreenKeys.Paste.Empty -> say(ControlWords.NOTHING_TO_PASTE)
+            is ScreenKeys.Paste.Clipboard -> input(p.messages)
+            is ScreenKeys.Paste.Typed -> type(p.text)
         }
     }
 
@@ -293,12 +477,32 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
 
     private fun dropSocket() { socket?.cancel(); socket = null }
 
-    /** The viewer closed: the socket drops without handing the screen back, the poll stops. */
+    /**
+     * The viewer closed. Holding with the stream open: its close 1000 hands the screen back. Holding with the stream
+     * down: a release by id with `force`, in a task that outlives the viewer (bounded 10 s). Otherwise the socket drops
+     * without a close frame, which keeps any lease where it is.
+     */
     fun close() {
         closed = true
         work?.cancel()
+        events?.cancel()
+        noticeJob?.cancel()
         stopPolling()
-        dropSocket()
+        val holding = mine
+        val open = socket
+        socket = null
+        when {
+            holding && open != null -> open.close(1000, null)
+            holding -> {
+                val params = ScreenWire.releaseParams(profile, viewerId, force = true)
+                CoroutineScope(Dispatchers.IO).launch {
+                    try { withTimeout(ScreenWire.LEASE_TIMEOUT_MS) { conn.call("display.lease.release", params, ScreenWire.LEASE_TIMEOUT_MS) } }
+                    catch (e: Exception) { Log.i(TAG, "hand back on leave failed: ${e.javaClass.simpleName}") }
+                }
+                open?.cancel()
+            }
+            else -> open?.cancel()
+        }
     }
 
     companion object {
@@ -319,6 +523,8 @@ fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClo
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val screen = remember(conn, profile) { ScreenController(conn, profile, name, scope, context.cacheDir) }
+    var typing by remember { mutableStateOf(false) }
+    if (!screen.mine || screen.phase != ScreenPhase.Live) typing = false
     LaunchedEffect(screen) { screen.open() }
     DisposableEffect(screen) { onDispose { screen.close() } }
 
@@ -351,9 +557,13 @@ fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClo
             }
             ScreenPhase.Live -> {
                 item(key = "live") { LivePicture(screen) }
-                group("about", footer = if (screen.status?.isMac == true) "This is the Mac’s own screen, shared by all bots on this Mac." else "View only. Pinch to zoom.") {
+                item(key = "control") { ControlBar(screen, typing) { typing = it } }
+                val notes = listOfNotNull(
+                    ControlWords.OTHER_NOTE.takeIf { screen.status?.lease?.holder == ScreenHolder.HUMAN && !screen.mine },
+                    "This is the Mac’s own screen, shared by all bots on this Mac.".takeIf { screen.status?.isMac == true },
+                )
+                group("about", footer = notes.joinToString(" ").ifEmpty { null }) {
                     ScreenWire.screenLabel(screen.status).takeIf { it.isNotEmpty() }?.let { InfoRow("Screen", it) }
-                    InfoRow("Status", if (screen.status?.lease?.holder == ScreenHolder.HUMAN) "Someone has control" else "$name has control")
                 }
             }
             is ScreenPhase.Fallback -> {
@@ -378,29 +588,201 @@ private fun Waiting(text: String) {
     }
 }
 
-/** The live desktop, fitted to the width; pinch to zoom and drag to pan. */
+/**
+ * The live desktop, fitted to the width. Watching: pinch to zoom and drag to pan. In control (spec §5.5) the picture is
+ * a relative trackpad: one finger moves the pointer, a tap clicks, a hold right-clicks, a hold then move drags, two
+ * fingers scroll (pinch still zooms). A small ring marks the pointer.
+ */
 @Composable
 private fun LivePicture(screen: ScreenController) {
     val image = screen.picture
     val size = screen.pictureSize
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    val zoom = rememberTransformableState { change, pan, _ ->
-        scale = (scale * change).coerceIn(1f, 6f)
-        offset = if (scale == 1f) Offset.Zero else offset + pan
-    }
+    val control = screen.mine
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val zoom = rememberTransformableState { change, pan, _ -> screen.zoomBy(change, pan) }
     val ratio = if (size.width > 0 && size.height > 0) size.width.toFloat() / size.height else 16f / 10f
+    val described = "${screen.name}’s screen" + if (control) ". ${ControlWords.SCREEN_GESTURES}" else ""
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black)
-            .aspectRatio(ratio).transformable(zoom).semantics { contentDescription = "${screen.name}’s screen" },
+            .aspectRatio(ratio).onSizeChanged { box = it }.semantics { contentDescription = described }
+            .then(
+                if (control) Modifier.pointerInput(Unit) {
+                    trackpad(screen, slop = with(density) { ScreenGesture.TAP_SLOP_DP.dp.toPx() }, wheelStep = with(density) { ScreenGesture.WHEEL_TRAVEL_DP.dp.toPx() },
+                        drawn = { box.width * screen.zoom to box.height * screen.zoom }) { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                } else Modifier.transformable(zoom)
+            ),
         Alignment.Center,
     ) {
         if (image == null) CircularProgressIndicator()
-        else Canvas(Modifier.matchParentSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)) {
+        else Canvas(Modifier.matchParentSize().graphicsLayer(scaleX = screen.zoom, scaleY = screen.zoom, translationX = screen.pan.x, translationY = screen.pan.y)) {
             screen.frames // redraw on every finished frame
+            screen.pointerMoves
             drawImage(image, dstSize = androidx.compose.ui.unit.IntSize(this.size.width.toInt(), this.size.height.toInt()), dstOffset = IntOffset.Zero)
+            if (control) {
+                val at = Offset((screen.pointer.fx * this.size.width).toFloat(), (screen.pointer.fy * this.size.height).toFloat())
+                val r = 7.dp.toPx() / screen.zoom
+                drawCircle(Color.Black.copy(alpha = 0.6f), r + 1.dp.toPx() / screen.zoom, at, style = Stroke(1.dp.toPx() / screen.zoom))
+                drawCircle(Color.White, r, at, style = Stroke(2.dp.toPx() / screen.zoom))
+            }
         }
     }
+}
+
+/** The controlled picture's touches (see [LivePicture]), a port of the web's handlers with the spec's constants. */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.trackpad(
+    screen: ScreenController, slop: Float, wheelStep: Float, drawn: () -> Pair<Float, Float>, haptic: () -> Unit,
+) = awaitEachGesture {
+    val first = awaitFirstDown(requireUnconsumed = false)
+    first.consume()
+    val gesture = ScreenGesture()
+    val started = android.os.SystemClock.uptimeMillis()
+    var travel = Offset.Zero
+    var two = false
+    var pinch = false
+    var zoomed = 1f
+    var wheel = 0f
+    while (true) {
+        val wait = if (!gesture.moved && !gesture.armed && !two) ScreenGesture.LONG_PRESS_MS - (android.os.SystemClock.uptimeMillis() - started) else Long.MAX_VALUE
+        val event = if (wait == Long.MAX_VALUE) awaitPointerEvent() else if (wait > 0) withTimeoutOrNull(wait) { awaitPointerEvent() } else null
+        if (event == null) { if (ScreenGesture.Out.HAPTIC in gesture.held()) haptic(); continue }
+        val pressed = event.changes.filter { it.pressed }
+        event.changes.forEach { it.consume() }
+        if (pressed.isEmpty()) { if (!two) screen.gesture(gesture.lifted()); break }
+        if (pressed.size >= 2) {
+            if (!two) { two = true; screen.gesture(gesture.cancelled()) }
+            val z = event.calculateZoom()
+            val pan = event.calculatePan()
+            zoomed *= z
+            when {
+                pinch || ScreenGesture.isPinch(zoomed) -> { pinch = true; screen.zoomBy(z, pan) }
+                screen.zoom > 1f -> screen.zoomBy(1f, pan)
+                else -> {
+                    wheel += pan.y
+                    val steps = ScreenGesture.wheelSteps(wheel, wheelStep)
+                    if (steps != 0) { repeat(kotlin.math.abs(steps)) { screen.wheel(steps > 0) }; wheel += steps * wheelStep }
+                }
+            }
+            continue
+        }
+        if (two) continue
+        val change = pressed.first()
+        val delta = change.position - change.previousPosition
+        travel += delta
+        val (w, h) = drawn()
+        if (!gesture.moved) {
+            if (travel.getDistance() > slop) {
+                screen.gesture(gesture.travelled())
+                screen.moveBy(travel.x, travel.y, w, h)
+            }
+        } else screen.moveBy(delta.x, delta.y, w, h)
+    }
+}
+
+/**
+ * Who is in control and the buttons for it (spec §5.5 control row), then the tools: Fit while zoomed, the keyboard while
+ * in control, and with it Esc, Tab, the arrows, Ctrl (⌥ and ⌘ on a Mac) and Paste (§5.6).
+ */
+@Composable
+private fun ControlBar(screen: ScreenController, typing: Boolean, onTyping: (Boolean) -> Unit) {
+    val lease = screen.status?.lease
+    val mine = screen.mine
+    val other = lease?.holder == ScreenHolder.HUMAN && !mine
+    val clip = LocalClipboardManager.current
+    var mods by remember { mutableStateOf(emptySet<ScreenKeys.Mod>()) }
+    fun key(keysym: Int) { screen.key(keysym, mods); mods = emptySet() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        screen.notice?.let { Text(it, style = HQType.footnote, color = HQColors.label, modifier = Modifier.clip(RoundedCornerShape(50)).background(SettingsColors.card).padding(horizontal = 14.dp, vertical = 8.dp)) }
+        screen.error?.let { why ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(why, style = HQType.footnote, color = HQColors.red, modifier = Modifier.weight(1f))
+                ControlButton("Dismiss") { screen.error = null }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(ControlWords.screenCaption(lease, mine, screen.name), style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.weight(1f))
+            if (screen.leaseBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            if (mine) ControlButton(ControlWords.GIVE, enabled = !screen.leaseBusy) { onTyping(false); screen.give() }
+            else {
+                ControlButton(ControlWords.TAKE, prominent = true, enabled = !screen.leaseBusy) { screen.take() }
+                if (other) ControlButton(ControlWords.END_OTHER, enabled = !screen.leaseBusy) { screen.endTheirs() }
+            }
+        }
+        if (screen.zoom > 1f || mine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (screen.zoom > 1f) ControlButton("Fit", description = "Fit screen") { screen.fit() }
+            if (mine) ControlButton(if (typing) ControlWords.HIDE_KEYBOARD else ControlWords.SHOW_KEYBOARD, on = typing) { onTyping(!typing) }
+        }
+        if (mine && typing) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ControlKey("Esc", "Escape") { key(ScreenKeys.ESCAPE) }
+                ControlKey("Tab", "Tab") { key(ScreenKeys.TAB) }
+                ControlKey("←", "Left arrow") { key(ScreenKeys.LEFT) }
+                ControlKey("↑", "Up arrow") { key(ScreenKeys.UP) }
+                ControlKey("↓", "Down arrow") { key(ScreenKeys.DOWN) }
+                ControlKey("→", "Right arrow") { key(ScreenKeys.RIGHT) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                fun toggle(m: ScreenKeys.Mod) { mods = if (m in mods) mods - m else mods + m }
+                ControlKey("Ctrl", "Control", on = ScreenKeys.Mod.CTRL in mods) { toggle(ScreenKeys.Mod.CTRL) }
+                if (screen.status?.isMac == true) {
+                    ControlKey("⌥", "Option", on = ScreenKeys.Mod.ALT in mods) { toggle(ScreenKeys.Mod.ALT) }
+                    ControlKey("⌘", "Command", on = ScreenKeys.Mod.META in mods) { toggle(ScreenKeys.Mod.META) }
+                }
+                ControlKey("Paste", "Paste") { screen.paste(clip.getText()?.text); mods = emptySet() }
+            }
+            ScreenKeyField(
+                onText = { screen.type(it, mods); mods = emptySet() },
+                onKey = { key(it) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControlButton(title: String, prominent: Boolean = false, enabled: Boolean = true, on: Boolean = false, description: String? = null, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(50)).background(if (prominent || on) HQColors.tint else SettingsColors.card)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).alpha(if (enabled) 1f else 0.5f)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        Alignment.Center,
+    ) { Text(title, style = HQType.subheadline, color = if (prominent || on) Color.White else HQColors.label) }
+}
+
+@Composable
+private fun ControlKey(face: String, spoken: String, on: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier.size(width = 46.dp, height = 40.dp).clip(RoundedCornerShape(8.dp)).background(if (on) HQColors.tint else SettingsColors.card)
+            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = spoken; if (on) selected = true },
+        Alignment.Center,
+    ) { Text(face, style = HQType.subheadline, color = if (on) Color.White else HQColors.label) }
+}
+
+/**
+ * "Type on the bot’s screen": a one-space field that brings up the keyboard. What is added is sent as key presses, a
+ * delete of the space is BackSpace (held deletes keep repeating), the keyboard's action key is Return.
+ */
+@Composable
+private fun ScreenKeyField(onText: (String) -> Unit, onKey: (Int) -> Unit) {
+    val focus = remember { FocusRequester() }
+    var field by remember { mutableStateOf(TextFieldValue(" ", TextRange(1))) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    BasicTextField(
+        field, { v ->
+            if (v.composition != null) { field = v; return@BasicTextField }
+            val now = v.text
+            when {
+                now.length > 1 -> onText(now.substring(1))
+                now.isEmpty() -> onKey(ScreenKeys.BACKSPACE)
+            }
+            field = TextFieldValue(" ", TextRange(1))
+        },
+        textStyle = TextStyle(color = Color.Transparent, fontSize = 1.sp),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { onKey(ScreenKeys.ENTER) }),
+        modifier = Modifier.height(1.dp).fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Type on the bot’s screen" },
+    )
 }
 
 /** The newest screenshot and its caption, or the line that says why there is none. */

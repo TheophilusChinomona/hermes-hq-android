@@ -26,6 +26,9 @@ import java.security.MessageDigest
 enum class ScreenHolder { AGENT, HUMAN }
 
 data class ScreenLease(val holder: ScreenHolder = ScreenHolder.AGENT, val viewerHash: String? = null, val epoch: Int = 0) {
+    /** A lease whose epoch is lower than the one held is stale (`isOlderLease`). */
+    fun isOlder(than: ScreenLease?): Boolean = than != null && epoch < than.epoch
+
     companion object {
         /** Null unless it is an object with a known holder (a wrong shape is "no lease known"). */
         fun parse(value: JsonElement?): ScreenLease? {
@@ -46,6 +49,8 @@ data class ScreenStatus(
     val blocker: String? = null,
     val placement: String? = null,
     val lease: ScreenLease? = null,
+    /** How Hermes names this screen in its `display.*` events. */
+    val profileKey: String? = null,
 ) {
     /** The Mac's own console, shared by every bot on it. */
     val isMac: Boolean get() = display == "This Mac"
@@ -59,6 +64,7 @@ data class ScreenStatus(
                 supported = o.bool("supported") == true, installed = o.bool("installed") == true, running = o.bool("running") == true,
                 display = o.str("display"), geometry = o.str("geometry"), installCommand = o.str("install_command")?.takeIf { it.isNotBlank() },
                 blocker = text("blocker"), placement = o.str("placement"), lease = ScreenLease.parse(o["lease"]),
+                profileKey = o.str("profile_key")?.takeIf { it.isNotEmpty() },
             )
         }
     }
@@ -105,6 +111,7 @@ object ScreenWire {
     const val STATUS_TIMEOUT_MS = 20_000L
     const val START_TIMEOUT_MS = 30_000L
     const val OBSERVE_TIMEOUT_MS = 15_000L
+    const val LEASE_TIMEOUT_MS = 10_000L
 
     /** The gateway's display socket close codes. */
     object Close {
@@ -121,6 +128,30 @@ object ScreenWire {
     fun observeParams(profile: String, viewerId: String?): JsonObject = buildJsonObject {
         put("profile", profile)
         if (!viewerId.isNullOrEmpty()) put("viewer_id", viewerId)
+    }
+
+    /** `display.lease.acquire {profile, viewer_id}` (Take Control). */
+    fun acquireParams(profile: String, viewerId: String): JsonObject = buildJsonObject { put("profile", profile); put("viewer_id", viewerId) }
+
+    /**
+     * `display.lease.release`: `{profile, viewer_id}` (Give Back), `{profile, viewer_id, force: true}` (a hold whose
+     * stream is down), `{profile, force: true}` (End Their Control).
+     */
+    fun releaseParams(profile: String, viewerId: String?, force: Boolean): JsonObject = buildJsonObject {
+        put("profile", profile)
+        if (!viewerId.isNullOrEmpty()) put("viewer_id", viewerId)
+        if (force) put("force", true)
+    }
+
+    /** A lease call's answer `{lease}`. */
+    fun leaseAnswer(value: JsonElement?): ScreenLease? = ScreenLease.parse(value.asObj()?.get("lease"))
+
+    /** A `display.status` / `display.lease` event about this screen (by `profile_key` once known): its lease, else null. */
+    fun eventLease(type: String, payload: JsonObject, profileKey: String?): ScreenLease? {
+        if (type != "display.status" && type != "display.lease") return null
+        val key = payload.str("profile_key")
+        if (profileKey == null || key != profileKey) return null
+        return ScreenLease.parse(payload["lease"])
     }
 
     // ---- Rules ------------------------------------------------------------------------------------------------
