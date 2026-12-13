@@ -267,7 +267,7 @@ class GrokLiveVoice(
         /** No cookies and no redirects: the secret in the subprotocol header goes to api.x.ai and nowhere else. */
         private val client: OkHttpClient by lazy {
             HttpBase.client.newBuilder().cookieJar(CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false)
-                .pingInterval(20, TimeUnit.SECONDS).build()
+                .readTimeout(0, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
         }
     }
 }
