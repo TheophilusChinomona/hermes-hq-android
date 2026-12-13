@@ -31,6 +31,8 @@ import net.sitekings.hermeshq.settings.ThemeMode
 import net.sitekings.hermeshq.ui.HermesTheme
 import net.sitekings.hermeshq.ui.notices.NoticeCapsule
 import net.sitekings.hermeshq.ui.notices.PeekCard
+import net.sitekings.hermeshq.ui.notices.PresenceCard
+import net.sitekings.hermeshq.notify.PresenceState
 import net.sitekings.hermeshq.ui.notices.ShareOrder
 import net.sitekings.hermeshq.ui.notices.SharePicker
 import org.junit.Rule
@@ -58,6 +60,7 @@ class SystemNoticesShotsTest {
                         PeekCard(PeekAlert("Ivy", "The venue confirmed Friday at noon.", "", target), 0, null, {}, {}, {})
                         PeekCard(PeekAlert("Otto", "I’ve made this the standard for everything I send you from now on: the headline first, then the three numbers that moved, then what I need from you.",
                             "Landing page audit", target), 2, null, {}, {}, {})
+                        PresenceCard(PresenceState.Alert("scout", "Scout", screen = false, serial = 1), null, {}, {})
                         NoticeCapsule(ReconnectNotice.RECONNECTING, Icons.Rounded.Sync) {}
                         NoticeCapsule(ReconnectNotice.NETWORK_DOWN, Icons.Rounded.WifiOff) {}
                     }

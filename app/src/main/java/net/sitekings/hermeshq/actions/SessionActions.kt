@@ -148,6 +148,14 @@ suspend fun AppModel.setBotHidden(bot: Bot, hidden: Boolean) = writeBotMeta(bot,
     if (PinnedSection.truthy(meta["hidden"]) == hidden) null else mapOf("hidden" to JsonPrimitive(hidden))
 }
 
+/**
+ * [presence] "Alert When It Uses Its Computer" (upstream `setScreenNotice`): written only when it changes; a refused
+ * write puts back exactly what was stored, so a failed flip never turns the Mac's opt-in on.
+ */
+suspend fun AppModel.setScreenNotice(bot: Bot, on: Boolean) = writeBotMeta(bot, bot.meta.copy(screenNotice = on)) { meta ->
+    if (((meta["screenAutoOpen"] as? JsonPrimitive)?.content != "false") == on) null else mapOf("screenAutoOpen" to JsonPrimitive(on))
+}
+
 /** A section the roster still has, by id (Android keeps no section records of its own: the bots' metas name them). */
 private fun AppModel.sectionNameFor(id: String): String? =
     roster.value.bots.firstOrNull { it.meta.sectionId == id && !it.meta.sectionName.isNullOrBlank() }?.meta?.sectionName

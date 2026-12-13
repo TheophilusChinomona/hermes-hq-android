@@ -97,6 +97,8 @@ data class BotMeta(
     val sectionId: String? = null,
     val sectionName: String? = null,
     val created: Double? = null,
+    /** [presence] "Alert When It Uses Its Computer": on unless the stored `screenAutoOpen` is exactly false. */
+    val screenNotice: Boolean = true,
 ) {
     companion object {
         fun from(o: JsonObject?): BotMeta {
@@ -109,6 +111,7 @@ data class BotMeta(
                 sectionId = o.text("sectionId"),
                 sectionName = o.text("sectionName"),
                 created = o.double("created"),
+                screenNotice = o.bool("screenAutoOpen") != false,
             )
         }
     }

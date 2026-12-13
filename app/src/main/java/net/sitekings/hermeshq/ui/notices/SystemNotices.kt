@@ -12,13 +12,14 @@ import net.sitekings.hermeshq.ui.kit.HQAlertDialog
 
 /**
  * What the system hands HQ while signed in, over the tabs and chats: the reply peek, the reconnect notice, a link's
- * notice, "Add a Gateway?" for a connect link, and the "Send to" sheet for a share.
+ * notice, the "<bot> is using its browser / screen" notice, "Add a Gateway?" for a connect link, and the "Send to" sheet for a share.
  */
 @Composable
 fun BoxScope.SystemNotices(model: AppModel) {
     SharePickerHost(model)
     ConnectionNoticeHost(model)
     LinkNoticeHost(model)
+    PresenceNoticeHost(model)
     ReplyPeekHost(model)
     val ask by model.connectAsk.collectAsState()
     ask?.let { address ->
