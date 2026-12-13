@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Tiles v2 and goal offers, as on iPhone. New Tile asks a bot to make a tile in its own hidden chat; Change, Duplicate
+  and Keep Updated work from a tile's menu, every change keeps a version beside the tile with Versions to look back
+  and Roll Back, and a live tile can refresh itself and ask before sending a bot a message. A bot's goal, plan,
+  check-in or tasks now show as a card at the top of Today and on the goal's page, with Undo once answered. The demo
+  has versioned tiles, a live tile and a waiting plan.
+
 ## [0.4.7] - 2026-12-13
 
 ### Added
