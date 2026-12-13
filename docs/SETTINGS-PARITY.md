@@ -1,0 +1,186 @@
+# Settings parity: iOS HQ → Android
+
+This compares the Android port with the upstream iOS HQ app's Settings. The iOS sources checked are:
+
+- `App/Settings/` (SettingsDirectory, SettingsRootView, SettingsScreens and every page under it)
+- `App/BotInfo/BotInfoSheet.swift`
+- `HermesKit/Settings/ConfigCatalog`
+
+The Android code is in `app/src/main/java/net/sitekings/hermeshq/settings/` unless the table names another path.
+
+Status values:
+
+- **Done**: the same row, control and wire.
+- **Partial**: the row exists but something is missing (the note says what).
+- **Missing**: not built yet (the note says why).
+- **N/A**: has no Android meaning (the note says why).
+
+The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only rows include Window Transparency, the Sidebar, the ⌘N rows and Sync with Hermes Desktop. OpenClaw-only rows include Agent Settings, Profile & Data and Gateway Status. All of these are N/A.
+
+## Root (SettingsRootView, SettingsDirectory)
+
+| Page › Row | Control | Wire / storage | Android |
+|---|---|---|---|
+| Gateway card | button → Gateway | `/api/status` version, link state | Done (`SettingsScreen.kt` GatewayCard) |
+| Add-on reminder ("Add-on Needed" / "Add-on Update Available") + red 1 badge + footer naming bots ("A, B and N more don’t have…") | nav | `plugins.manage` list | Done (`PluginUpdates.kt`) |
+| Plugin reminder ("Plugin Update Available" / "N Plugin Updates Available") + count badge + footer ("A and B have newer versions.") | nav | `plugins.manage` list | Done |
+| App › Appearance / Chat / Notifications / Sounds & Haptics / Device Access | nav | local | Done |
+| Models & Providers › Models / Providers / Keys / Billing | nav | config, env, `billing.state` | Done (regrouped to upstream) |
+| Bot Behavior › Replies & Attachments / Voice / Memory / Proactivity (Beta) | nav | `config:chat`, voice, `config:memory`, proactive plugin | Done (Voice is the voice agent's `VoiceSettingsScreen`) |
+| Tools & Workspace › Capabilities / Workspace & Tasks / Browser / Safety / Advanced | nav | config | Done |
+| Personal › Passwords / Shopping & Payments | nav | vault RPCs | Done as links to their own pages (owned elsewhere) |
+| Backup & About › Backup & Reset / About | nav | config | Done |
+| Plugin Updates › Check Automatically / Check for Plugin Updates | switch / button | local per account | Done (Android keeps the iPhone screenshot's group) |
+| Search | field | local index | Done (group names follow the new directory) |
+
+**Grouping:** the owner's newer screenshots still show "Hermes" and "Accounts, Keys & Passwords". The current upstream source groups rows as Models & Providers, Bot Behavior, Tools & Workspace and Personal. Android follows the source, as the coordinator directed, and keeps every row.
+
+## Appearance (AppearancePage)
+
+| Row | Control | Storage | Android |
+|---|---|---|---|
+| Look cards (Native / Hermes look) | cards | `hqn.theme.desktopLook` | Missing (no Hermes desktop look on Android) |
+| Light or Dark | menu | `hqn.appearance` | Done (radio rows) |
+| Theme (skins) | nav | `hqn.theme.skin` | Missing (Android has one skin) |
+| High Contrast / Corners | toggle / slider | `hqn.theme.*` | N/A (Hermes look only) |
+| Text Size › UI Scale | seg | `hqn.theme.uiScale` | Partial (Android has Chat Text Size) |
+| Chats › Chat Bubbles / Backgrounds / Thinking Bar | nav / menu | `hqn.theme.bubble*`, `hqn.appBackground.*`, `hqn.thinkingDrive` | Missing |
+| Bots & Sessions › Density / Chats Under Bots / Working Ring | seg / nav / toggle | local | Missing |
+| Keyboard › Send with Enter | toggle | local | Done (Android-only row) |
+| App › Tabs | nav → Tab Order | `hqn.tabOrder.<account>` | Done (`TabOrder.kt`: the four main tabs, arrows to reorder, hide/add, Use Default; hidden tabs move to More) |
+| App › Top Edge | seg | `hqn.theme.topEdge` | N/A (no scroll-edge effect on Android) |
+| App › App Icon | nav | alternate icons | Done (`AppIcons.kt`: all 14 icons as activity-aliases). Partial: the iOS Look (System/Light/Dark) is N/A, because launchers draw the icon they are given |
+| Reset Appearance… | button | local | Missing (Backup & Reset › Reset App Settings covers it) |
+
+## Chat (ChatSettingsPage)
+
+| Row | Control | Storage / wire | Android |
+|---|---|---|---|
+| Tool Calls (nav → Tool Call Style, After Reply) | nav | `hq.chat.toolCallStyle`, `…AfterReply` | Done |
+| File Changes | menu | `hq.chat.fileChanges` | Done |
+| Message Reactions | toggle | `hqn.reactions` (+ `display.message_reactions` per bot) | Partial (local only; the per-bot config write is not sent) |
+| Greeting on Empty Chats | toggle | `hqn.introSplash` | Done |
+| Message Bar | menu | `hqn.composerStyle` | Missing (the composer belongs to the chat agent) |
+| Files Button in Chats | toggle | `hqn.fileBrowser` | Done |
+| Other Chats at the Top | toggle | `hqn.sessionStrip` | Done |
+| Open Links In | menu | `hqn.links.browser` | Missing |
+| Swipe Left in a Bot’s Chat | checkmarks | `hqn.chatSwipeLeft` | Missing (chat gestures belong to the chat agent) |
+| Camera › Remember Flash Setting | toggle | `hqn.camera.rememberFlash` | Missing |
+| Send While Replying (Auto / Steer / Queue) | choice | `hqn.sendWhileBusy` | Missing (the behaviour is in `chat/ChatActions.kt`; no settings row yet) |
+| New Chat Asks for a Project | toggle | `hqn.newChatAsksProject` | Done |
+| Largest Attachment | stepper page | `hqn.attachmentLimitMb` | Done |
+| Side Button Bot | picker | `hqn.shortcutDefaultBot` | N/A (no side button / Shortcuts) |
+| Keyboard Shortcuts › Dictate with Hermes | key recorder | `hqn.dictationShortcut` | N/A (a hardware-keyboard `UIKeyCommand`. Android phones rarely have one, and the composer is owned elsewhere) |
+| Startup & Models › Reopen Last Chat on Launch | toggle | `display.resume_last_session` via `PUT /api/config`; cache `launchChat.resume.<account>`; chat `launchChat.chat.<account>` | Done. Partial: no crash marker, and the chat reopens over the list it came from only for chats on the stack |
+| Startup & Models › In-App Tips | toggle | `hqn.inAppTips` | Done |
+| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Missing (no model favorites on Android) |
+| Inline Embeds, Text Direction, Chat Font, Vibe Hearts | menu / toggle | local, `desktop.font_family` | Done (upstream rows from its desktop parity) |
+
+## Sounds & Haptics, Notifications, Device Access
+
+| Row | Control | Storage | Android |
+|---|---|---|---|
+| Completion Sound / Sound (14 presets) / Haptics | toggle / nav / toggle | `hqn.completionSound*`, `hqn.haptics` | Done |
+| Power Saver | menu | local | Done |
+| Notifications page | toggles | push add-on | Done (Android's own Stay Connected) |
+| Device Access | rows | system permissions | Done |
+
+## Gateway pages (ConfigCatalog)
+
+The rows read and write through `/api/config`, `/schema` and `/defaults` with a debounced sparse `PUT /api/config {config}`. Models and Advanced are per bot (`?profile=`), as iOS `SettingsBotScope`, using `ProfileScopePicker`.
+
+| Page › Row | Control | Wire key | Android |
+|---|---|---|---|
+| Models › Main Model (Model, Reasoning Effort, Fast Mode) | chooser / choice / switch | `/api/model/info`, `/api/model/set`, `agent.reasoning_effort`, `agent.service_tier` | Done, per bot |
+| Models › Context Window | page | `model_context_length` | Done, per bot |
+| Models › Fallback Models | list | `fallback_providers` | Done, per bot |
+| Models › Auxiliary Models | rows | `/api/model/auxiliary` | Done, per bot |
+| Models › Mixture of Agents | editor | `GET/PUT /api/model/moa`, `/api/model/options?explicit_only=1` | Done (`MixtureOfAgents.kt`, per bot) |
+| Models › Tile Model | page | app-side + cron | Missing |
+| Replies & Attachments › Personality, Time Zone, Reasoning Blocks, Question Timeout, Image Attachments | choice / switch / number | `display.personality`, `timezone`, `display.show_reasoning`, `agent.clarify_timeout`, `agent.image_input_mode` | Done |
+| Memory › Persistent Memory (5 rows), Context & Compression (7 rows) | switch / number / choice / percent | `memory.*`, `context.engine`, `compression.*`, `auxiliary.compression.timeout` | Done |
+| Workspace › Projects, Shell, Files | text / switch / list / choice / number | `terminal.cwd`, `desktop.repo_scan_*`, `terminal.persistent_shell`, `terminal.env_passthrough`, `code_execution.mode`, `file_read_max_chars` | Done |
+| Workspace › Sessions (Auto-Archive, Archive After, Default Project Folder) | switch / number / text | `sessions.auto_archive*`, local folder | Done |
+| Workspace › Tasks | switch | hermes-hq-push TasksHub | Missing (Tasks is not on Android) |
+| Safety › Approvals, Privacy & Network, Checkpoints | choice / number / switch / list | `approvals.*`, `command_allowlist`, `security.*`, `checkpoints.*` | Done |
+| Browser › Browser Profile, Local & Private URLs | switch | `browser.*` | Done |
+| Browser › Browser Use Cloud | page | browser add-on API | Missing |
+| Advanced › Agent Limits, Tool Access, Output Limits, Updates | number / list / choice | `agent.*`, `toolsets`, `tool_output.*`, `updates.*` | Done, per bot |
+| Advanced › Terminal Backend | choice / number / text | `terminal.backend`, `terminal.timeout`, `terminal.*_image` | Done, per bot |
+| Advanced › Subagents | page | `delegation.*` | Done, per bot |
+
+## Providers, Keys, Billing
+
+| Page › Row | Control | Wire | Android |
+|---|---|---|---|
+| Providers list (merged, On switch, Ready/Signed In) | list | `/api/env`, `/api/providers/oauth`, `/api/credentials/pool`, `/api/model/options` | Done (`Providers.kt`) |
+| Provider › Accounts (pool), strategy, Add API Key | section | `/api/credentials/pool` | Done |
+| Provider › Sign In (PKCE: start, poll, paste code, cancel) | sheet | `/api/providers/oauth/<id>/start`, `/poll/<session>`, `/submit`, `DELETE …/sessions/<id>` | Done |
+| Provider › Sign In (Nous device code) | sheet | the same routes, device-code flow | Done |
+| Provider › Sign Out / Disconnect | button | `DELETE /api/providers/oauth/<id>` | Done |
+| Provider › Show in Model Menus, rename | switch / text | app-local | Missing |
+| Providers › Add Provider (presets, custom endpoint editor), Select mode | chooser / form | `/api/providers/custom-endpoints` | Missing |
+| Provider › Sign In in Terminal | button | terminal | Missing (no terminal on Android; the "Add Account" command shows to copy instead) |
+| Keys (Tools, Providers; add, edit, delete, reveal) | rows | `/api/env`, `/api/env/reveal` | Done (masked; values never logged) |
+| Billing | read-only | `billing.state` | Done |
+
+## Proactivity (Beta) (ProactivityBetaPage + ProactivitySubpages)
+
+| Page › Row | Control | Wire | Android |
+|---|---|---|---|
+| Bot picker, install/upgrade states, On/Paused, Pace presets | picker / switch / choice | `/api/plugins/hermes-hq-proactive` | Done (`Proactivity.kt`) |
+| Morning, Quiet Hours, What It May Read, Where It Tells You, Watch For & Leave Alone, Advanced | sub-pages | the same route (PATCH, serial queue) | Done |
+| Check In Now (+ poll) | button | the same route | Done. Partial: no "Open Chat" afterwards |
+| Open Items & History | link | `<gateway>/proactive` | Done (opens the browser) |
+| "Ask <main> to Restart Hermes", bot-in-chat install | button | sends a chat message | Missing (no send-to-chat helper outside the chat) |
+
+## Add-on install (AddOnReminder)
+
+| Row | Control | Wire | Android |
+|---|---|---|---|
+| Install / Update the add-on (steps, endings) | page | `plugins.manage` install/update from the HQ plugins repository (`hermes-hq-push`) | Done (`PluginUpdates.kt` AddOnPage) |
+| Owner-restart watch (3 s for 4 min, then 20 s up to 15 min) | status | `plugins.manage` list | Done |
+
+## Backup & Reset, About, Diagnostics
+
+| Row | Control | Wire | Android |
+|---|---|---|---|
+| Export / Import Settings… | button | `GET`/`PUT /api/config` | Done |
+| Reset to Defaults… | button | `/api/config/defaults` → `PUT` | Done |
+| Reset App Settings | button | local | Done (Android-only) |
+| About › Version, Hermes on Your Gateway, Support, Privacy Policy | info / link | `/api/status` | Done |
+| About › What’s New, Rate HQ, Open-Source Licenses | nav | bundled | Missing |
+| Troubleshooting › Diagnostics | nav | local only | Partial (`Diagnostics.kt`: App, Gateway and Recent errors sections, Copy Diagnostics with the address hashed and the text redacted. Android records no startup, stability, smoothness or field metrics, and there is no Share Logs) |
+| Troubleshooting › Send Performance Logs, Detailed Logging, Mark a Slow Moment | toggle / button | `/api/plugins/hermes-hq-push/logs` | Missing (Android has no log uploader) |
+
+## Bot Info (App/BotInfo/BotInfoSheet.swift) → `settings/bots/BotInfoFlow.kt`
+
+| Section › Row | Control | Wire | Android |
+|---|---|---|---|
+| Header: face (opens Edit Head), name, role (only when it adds something), status line | header | roster | Done. Partial: the status line is Online/Offline, not the live working text |
+| Header tiles (Chat, Talk, Screen …) | tiles | — | Missing |
+| Tabs: About / Brain / Chats / Artifacts / Settings | seg | — | Done (Artifacts: Missing, as it has its own tab) |
+| About › About text, Handle | text | roster | Done |
+| About › Skills, Connectors | nav | capabilities | Done |
+| Brain › Default Model | nav | `/api/model/info?profile=`, falling back to the roster row, then to the gateway default `/api/model/info` | Done: shows the real model and says when it is inherited |
+| Brain › Provider | info | same | Done |
+| Brain › Context Window, Fallback Models, Auxiliary Models, Subagents | nav | per-bot config | Done |
+| Brain › Skills, Instructions (SOUL) | nav | capabilities, SOUL | Done |
+| Chats › Bot Chat, 3 recent, New Chat, Mark Bot Chat as Read | rows | `session.*` | Done. Partial: no "All Chats with <bot>" row and no "Mark as Unread" |
+| Settings › Notifications › Mute Notifications | menu | per-bot mutes | Missing (Android has no per-bot mute store) |
+| Settings › Talk › Voice | nav | per-bot voice | Missing (not in the voice agent's API yet) |
+| Settings › Bot colour | picker | `hqn.botMessageColour.*` | Missing |
+| Settings › Organize › Pinned, Show in Bots, Section (+ New Section…) | toggle / menu | `profiles.configure` ui_meta | Done |
+| Settings › Organize › Duplicate Bot | button | Bot Profiles New (clone) | Done (`NewProfileSheet`, cloning this profile) |
+| Settings › Rename Bot… | button | `ProfilesController.rename` | Done (Android extra, through `RenameProfileDialog`) |
+| Settings › Delete Bot | destructive | `ProfilesController.delete` | Done (`DeleteProfileDialog`; not for the default bot) |
+| Footer "Bot ID <id> · <gateway>" | text | — | Done |
+| Edit Bot (title, description), Edit Head | sheet | `profiles.configure` | Done. Edit Head's other themes are Missing (blocked: `model/Head.kt` and `ui/HeadView.kt` are another agent's this round) |
+
+## Look and feel
+
+- Rows are at least 44 dp with 17 sp body text.
+- Grouped cards have a 26 dp corner radius (`CARD_CORNER`).
+- Choices, alerts and confirmations in `settings/` use `HQAlert`, a rounded glass card, with the `ui/chat/GlassMenu.kt` rows. They no longer use Material `AlertDialog` or `DropdownMenu`.
+- Settings still uses Material `TextButton`s and `OutlinedTextField`s inside those cards.
+- `ProfileScopePicker` (in `ui/profiles`) still uses a Material `DropdownMenu`.

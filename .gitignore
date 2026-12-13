@@ -1,0 +1,17 @@
+*.iml
+.gradle/
+.kotlin/
+build/
+/app/build/
+/local.properties
+.idea/
+.DS_Store
+/captures
+.externalNativeBuild
+.cxx
+# Signing material never lives in the repo.
+*.jks
+*.keystore
+*.p12
+*.env
+signing.properties

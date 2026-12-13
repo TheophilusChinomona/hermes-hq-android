@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to HQ for Android. Versions follow [Semantic Versioning](https://semver.org);
+the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+Release flow: bump `hqVersionName` in `gradle.properties`, move the `Unreleased` notes into a new
+version section, then run `tools/publish-update.sh`.
+
+## [Unreleased]
+
+### Added
+- Release signing with a dedicated HQ key, so updates install over the previous version.
+
+### Changed
+- More › GitHub opens this app's repository (dmkjr/hermes-hq-android) instead of the iOS app's.
+
+### Fixed
+- A temporary 502/503/504 while renewing the sign-in no longer shows a dead-end error. HQ retries,
+  keeps you signed in, and the Sessions list asks again on its own.
+- Error text on empty screens is readable in dark mode.
+
+## [0.2.0] - 2026-12-13
+
+Parity round 3 with the iOS app.
+
+### Added
+- Bot heads move while their bot works (turn, tilt, hop, blink), ported from iOS FaceMotion.
+- iOS-style menus everywhere: rounded glass menus with icons, checkmarks, submenus, alerts and sheets.
+- Full bot long-press menu: Talk, Memo, Pin, Bot Info, Change Face, New Chat, View Sessions, Mute,
+  Mark as Read/Unread, Chats Under.
+- Bots header with Filter, Search and New Bot; pinned faces row, sections and chats under bots.
+- Sessions › Chats: iOS unread rules, chats with background tasks counted as Working
+  ("2 background tasks…"), the latest reply as each row's second line, iOS refresh timing.
+- Photo heads for bots that have a photo avatar.
+- Settings: full Bot Info (Brain with the real or inherited model, Chats, Organize), Tab Order,
+  Reopen Last Chat on Launch, App Icon, Diagnostics, Mixture of Agents, Providers sign-in,
+  per-bot settings pickers, and `docs/SETTINGS-PARITY.md`.
+- More tab in the iOS order, with Tasks, Files, Changes, Terminal, Tiles, Marketplace, Composio,
+  Messaging and Webhooks.
+
+### Changed
+- Smaller rows and text, rounder cards and sheets to match iOS sizes.
+- Project page shows only the project name; the folder path moved to its own row.
+
+### Fixed
+- Read state sticks: a chat is marked read on leaving it, and reads now reach the gateway (the old
+  write was rejected).
+- The Bots tab's unread dot no longer comes back after a refresh.
+
+## [0.1.0] - 2026-12-12
+
+First Android build of HQ.
+
+### Added
+- Sign in to a Hermes gateway; Bots, Sessions, Jobs, Kanban/Artifacts and More tabs.
+- Chats with streaming replies, approvals, attachments, slash commands and the chat menus.
+- Sessions › Projects view matching iOS (colors, order, favorites, Edit).
+- Profiles (one profile per bot): create, clone, rename, delete, import and export.
+- Voice: Talk mode and voice memos.
+- iOS look kit: Inter font, glass controls, floating tab bar, large titles.
+- Settings first round and the More hub with Favorites, Usage, Spawn Tree, Star Map, Plugin Pages,
+  Passwords, Shopping and Import Sessions.

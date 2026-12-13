@@ -1,0 +1,502 @@
+package net.sitekings.hermeshq.ui
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.VerifiedUser
+import net.sitekings.hermeshq.ui.kit.HQAlertButton
+import net.sitekings.hermeshq.ui.kit.HQAlertDialog
+
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import net.sitekings.hermeshq.ui.menus.MessageHoldMenu
+import net.sitekings.hermeshq.chat.Ask
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import net.sitekings.hermeshq.ui.kit.BubbleShape
+import net.sitekings.hermeshq.ui.kit.HQColors
+import net.sitekings.hermeshq.ui.kit.HQType
+import net.sitekings.hermeshq.ui.kit.glass
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandMore
+import net.sitekings.hermeshq.chat.ChatSession
+import net.sitekings.hermeshq.chat.RequestCenter
+import net.sitekings.hermeshq.chat.ToolWords
+import net.sitekings.hermeshq.chat.attachments.AttachmentHydration
+import net.sitekings.hermeshq.ui.attachments.AttachButton
+import net.sitekings.hermeshq.ui.attachments.AttachmentTray
+import net.sitekings.hermeshq.ui.attachments.ChatMediaContext
+import net.sitekings.hermeshq.ui.attachments.LocalChatMedia
+import net.sitekings.hermeshq.ui.attachments.MessageAttachments
+import net.sitekings.hermeshq.ui.attachments.rememberTray
+import net.sitekings.hermeshq.model.ChatMessage
+import net.sitekings.hermeshq.model.Part
+import net.sitekings.hermeshq.AppModel
+import net.sitekings.hermeshq.chat.ChatDrafts
+import net.sitekings.hermeshq.chat.ChatTime
+import net.sitekings.hermeshq.chat.LinkText
+import net.sitekings.hermeshq.chat.SendMode
+import net.sitekings.hermeshq.chat.SlashCatalog
+import net.sitekings.hermeshq.model.Head
+import net.sitekings.hermeshq.settings.AppPrefs
+import net.sitekings.hermeshq.ui.chat.*
+
+/**
+ * A chat (spec 03, 04, 06, 1x-menus, 3x-composer): newest at the bottom with day and time lines, bubble runs and
+ * activity rows; the agent's open questions docked above the composer; the queue; and the composer pill. `sheets` is
+ * shared with the top bar (title menu, ⋯).
+ */
+@Composable
+fun ChatScreen(
+    chat: ChatSession, requests: RequestCenter?,
+    sheets: ChatSheets = remember(chat) { ChatSheets() },
+    head: Head = Head.default(chat.profile),
+    model: AppModel? = null,
+    botChat: Boolean = false,
+    onOpenChat: (storedId: String, title: String) -> Unit = { _, _ -> },
+) {
+    val state by chat.state.collectAsState()
+    val openAsks by (requests?.open ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<Ask>()) }).collectAsState()
+    val reqNotice by (requests?.notices ?: remember { kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String>?>(null) }).collectAsState()
+    val asks = openAsks.filter { it.sessionId == chat.runtimeId }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { AppPrefs.get(ctx) }
+    val sendOnEnter by prefs.sendOnEnter.collectAsState()
+    val textSize by prefs.chatTextSize.collectAsState()
+    val drafts = remember { ChatDrafts.get(ctx) }
+    val composer = remember(chat) { ComposerState(drafts.read(chat.draftKey)) }
+    val voice = net.sitekings.hermeshq.ui.voice.rememberChatVoice(chat, requests, composer) // [voice]
+    val botName = net.sitekings.hermeshq.ui.menus.LocalBotName.current
+    var toolSheet by remember { mutableStateOf<Part.Tool?>(null) }
+    var activity by remember { mutableStateOf<List<Part.Tool>?>(null) }
+    var confirm by remember { mutableStateOf<Pair<String, SlashCatalog.Confirmation>?>(null) }
+    var confirmEdit by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var findQuery by remember(chat) { mutableStateOf("") }
+    var findIndex by remember(chat) { mutableStateOf(0) }
+
+    fun toast(text: String) = Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
+    LaunchedEffect(state.notice) { state.notice?.let { toast(it); chat.consumeNotice() } }
+    LaunchedEffect(state.switchNotice) {
+        val n = state.switchNotice ?: return@LaunchedEffect
+        if (!n.endsWith("…")) { toast(n); chat.consumeSwitchNotice() }
+    }
+    LaunchedEffect(reqNotice) {
+        val n = reqNotice ?: return@LaunchedEffect
+        if (n.first == chat.runtimeId) toast(n.second)
+        requests?.consumeNotice()
+    }
+    LaunchedEffect(state.draftReturn) { state.draftReturn?.let { if (composer.text.isBlank()) composer.set(it); chat.consumeDraftReturn() } }
+    // The draft is kept per chat as it is typed (a moment after the last key).
+    LaunchedEffect(composer.text, composer.editingMessage, composer.editingQueued) {
+        if (composer.editingMessage != null || composer.editingQueued != null) return@LaunchedEffect
+        kotlinx.coroutines.delay(400)
+        drafts.write(chat.draftKey, composer.text)
+    }
+    LaunchedEffect(state.screenAsk) {
+        when (val a = state.screenAsk ?: return@LaunchedEffect) {
+            is ChatSession.ScreenAsk.Models -> { sheets.modelsQuery = a.query; sheets.models = true }
+            ChatSession.ScreenAsk.Commands -> sheets.commands = true
+            is ChatSession.ScreenAsk.NewChat -> model?.botFor(chat.profile)?.let { bot ->
+                runCatching { model.newChat(bot) }.onSuccess { id ->
+                    if (a.words.isNotBlank()) drafts.write(chat.draftKey.substringBeforeLast('|') + "|" + id, a.words)
+                    onOpenChat(id, "New Chat")
+                }.onFailure { toast("Couldn’t start a new chat.") }
+            }
+        }
+        chat.consumeScreenAsk()
+    }
+    LaunchedEffect(sheets.insert) {
+        val words = sheets.insert ?: return@LaunchedEffect
+        if (words.startsWith("/") && !words.contains('\n')) composer.insertCommand(words.trim()) else composer.set(if (composer.text.isBlank()) words else composer.text.trimEnd() + "\n" + words)
+        sheets.insert = null
+    }
+    LaunchedEffect(sheets.editing) {
+        val m = sheets.editing ?: return@LaunchedEffect
+        drafts.write(chat.draftKey, composer.text)
+        composer.editingQueued = null
+        composer.editingMessage = m.id
+        composer.set(m.text)
+        sheets.editing = null
+    }
+
+    val list = remember(state.messages) { state.messages.filter { it.parts.isNotEmpty() || it.error != null || it.attachmentRefs.isNotEmpty() || it.localAttachments.isNotEmpty() } }
+    val now = remember(state.messages) { System.currentTimeMillis() / 1000.0 }
+    val layout = remember(list) { ChatTime.layout(list, now) }
+    val reversed = remember(list) { list.asReversed() }
+    val media = remember(chat) { chat.attachments?.let { ChatMediaContext(it, chat.profile, chat.storedId, chat.attachmentScope) } }
+    val tray = rememberTray(media)
+    val listState = rememberLazyListState()
+    val latestReplyId = list.lastOrNull { it.role == ChatMessage.Role.ASSISTANT && !it.systemNotice }?.id
+
+    // New Messages: where an unread chat's replies start, as it was when opened.
+    val unreadAtOpen = remember(chat) { model?.sessions?.value?.rows?.firstOrNull { it.id == chat.storedId && it.profile == chat.profile }?.unread == true }
+    var unreadFrom by remember(chat) { mutableStateOf<String?>(null) }
+    LaunchedEffect(unreadAtOpen, list.isNotEmpty()) {
+        if (unreadAtOpen && unreadFrom == null && list.isNotEmpty()) {
+            val lastUser = list.indexOfLast { it.role == ChatMessage.Role.USER }
+            unreadFrom = list.drop(lastUser + 1).firstOrNull { it.role == ChatMessage.Role.ASSISTANT }?.id
+        }
+    }
+    // Follows the newest reply while at the bottom; otherwise counts what arrived below for ↓.
+    var seenCount by remember(chat) { mutableStateOf(list.size) }
+    val atBottom = listState.firstVisibleItemIndex <= 1
+    LaunchedEffect(list.lastOrNull()?.id, list.lastOrNull()?.parts?.size) {
+        if (atBottom) { listState.animateScrollToItem(0); seenCount = list.size }
+    }
+    LaunchedEffect(atBottom) { if (atBottom) seenCount = list.size }
+
+    // Find in chat: the messages holding the words, newest first.
+    val matches = remember(list, findQuery) {
+        val q = findQuery.trim()
+        if (q.isEmpty()) emptyList() else net.sitekings.hermeshq.chat.ChatFind.matches(q, list, skip = state.slashCommands.keys).asReversed()
+    }
+    LaunchedEffect(matches, findIndex) {
+        val id = matches.getOrNull(findIndex) ?: return@LaunchedEffect
+        val i = reversed.indexOfFirst { it.id == id }
+        if (i >= 0) listState.animateScrollToItem(i + if (unreadFrom != null && reversed.indexOfFirst { it.id == unreadFrom } < i) 1 else 0)
+    }
+
+    fun sendNow(mode: SendMode) {
+        val items = if (tray.isEmpty || !tray.ready) emptyList() else media?.center?.takeForSend(media.chatKey).orEmpty()
+        val text = LinkText.withLinks(composer.text.trim(), composer.links)
+        if (text.isBlank() && items.isEmpty()) return
+        chat.send(text, items, mode)
+        composer.set(""); composer.links = emptyList()
+        drafts.write(chat.draftKey, "")
+    }
+    fun saveEdit() {
+        val text = composer.text.trim()
+        composer.editingQueued?.let { i -> chat.editQueued(i, text); composer.editingQueued = null; composer.set(drafts.read(chat.draftKey)); return }
+        val id = composer.editingMessage ?: return
+        val index = state.messages.indexOfFirst { it.id == id }
+        val later = index >= 0 && state.messages.drop(index + 1).any { it.role == ChatMessage.Role.USER }
+        if (later) { confirmEdit = id to text; return }
+        if (!chat.edit(id, text)) toast("This message can’t be edited.")
+        composer.editingMessage = null; composer.set(drafts.read(chat.draftKey))
+    }
+    fun pickCommand(row: SlashCatalog.Row, catalog: net.sitekings.hermeshq.chat.CommandsCatalog?) {
+        when (SlashCatalog.pickAction(row, catalog)) {
+            SlashCatalog.PickAction.SEND -> {
+                if (SlashCatalog.drawerQuery(composer.text) != null) composer.set("")
+                val c = SlashCatalog.confirmation(row.command, state.model.yolo)
+                if (c != null) confirm = row.command to c else chat.runSlash(row.command)
+            }
+            SlashCatalog.PickAction.MODELS -> { if (SlashCatalog.drawerQuery(composer.text) != null) composer.set(""); sheets.models = true }
+            SlashCatalog.PickAction.INSERT -> composer.insertCommand(row.command)
+        }
+    }
+    val rowActions = remember(chat) {
+        RowActions(
+            onTool = { toolSheet = it }, onActivity = { activity = it },
+            onRetry = { chat.sendAgain(it.id) }, onRegenerate = { if (!chat.regenerate()) toast("This reply can’t be regenerated.") },
+        )
+    }
+
+    CompositionLocalProvider(LocalChatMedia provides media, LocalChatSheets provides sheets, LocalChatTextScale provides textSize.scale,
+        net.sitekings.hermeshq.ui.menus.LocalOpenChat provides { id -> onOpenChat(id, "New Chat") },
+        net.sitekings.hermeshq.ui.voice.LocalChatVoice provides voice) { // [voice] LocalChatVoice
+    Column(Modifier.fillMaxSize().imePadding()) {
+        if (sheets.finding) FindBar(findQuery, { findQuery = it; findIndex = 0 }, net.sitekings.hermeshq.chat.ChatFind.countText(findIndex.takeIf { matches.isNotEmpty() }, matches.size, findQuery, state.olderAvailable), matches.size,
+            onPrev = { if (matches.isNotEmpty()) findIndex = (findIndex + 1) % matches.size },
+            onNext = { if (matches.isNotEmpty()) findIndex = (findIndex - 1 + matches.size) % matches.size },
+            onClose = { sheets.finding = false; findQuery = "" })
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                state.loading && state.messages.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.loadError != null && state.messages.isEmpty() -> ErrorState(state.loadError!!) { chat.retryOpen() }
+                state.messages.isEmpty() -> EmptyState("No messages yet", "Say hello.")
+                else -> LazyColumn(Modifier.fillMaxSize(), state = listState, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
+                    items(reversed, key = { it.id }) { m ->
+                        Column {
+                            if (m.id == unreadFrom) UnreadMarker()
+                            MessageHoldMenu(chat, m) { onHold ->
+                                MessageRow(
+                                    m, layout[m.id], state.slashCommands[m.id], highlight = m.id in matches, current = matches.getOrNull(findIndex) == m.id,
+                                    latestReply = m.id == latestReplyId && !state.busy, actions = rowActions, onHold = onHold,
+                                )
+                            }
+                        }
+                    }
+                    if (state.olderAvailable) item(key = "older") {
+                        Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) {
+                            if (state.loadingOlder) CircularProgressIndicator(Modifier.size(22.dp))
+                            else TextButton(onClick = { chat.loadOlder() }) { Text("Load Earlier Messages") }
+                        }
+                    }
+                }
+            }
+            if (!atBottom && list.isNotEmpty()) JumpButton(
+                (list.size - seenCount).coerceAtLeast(0), Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 8.dp),
+            ) { scope.launch { listState.animateScrollToItem(0) } }
+        }
+        QueueCard(
+            state.queuedText, state.queued, state.queuePaused,
+            onSendNow = { chat.sendQueuedNow(it) },
+            onEdit = { i -> drafts.write(chat.draftKey, composer.text); composer.editingMessage = null; composer.editingQueued = i; composer.set(state.queuedText.getOrElse(i) { "" }) },
+            onDelete = { chat.removeQueued(it) }, onResume = { chat.resumeQueue() },
+        )
+        asks.firstOrNull()?.let { ask ->
+            when (ask) {
+                is Ask.Approval -> ApprovalCard(ask) { choice -> requests?.answerApproval(ask, choice) }
+                is Ask.Clarify -> ClarifyDock(ask, requests!!)
+                is Ask.Value -> ValueSheet(ask) { v -> requests?.answerValue(ask, v) }
+            }
+        }
+        media?.let { AttachmentTray(it, tray) }
+        net.sitekings.hermeshq.ui.voice.VoiceAboveComposer(voice) // [voice] notices, Read Aloud strip, memo drafts
+        net.sitekings.hermeshq.ui.voice.VoiceComposerFrame(voice) { // [voice] Talk bar, memo/dictation rows, held memo
+        ChatComposer(
+            chat, composer, botName, busy = state.busy, sendOnEnter = sendOnEnter,
+            hasAttachments = !tray.isEmpty, attachmentsReady = tray.ready,
+            onPlus = { sheets.add = true }, onSend = ::sendNow, onStop = { chat.stop() }, onSaveEdit = ::saveEdit,
+            onCancelEdit = { composer.editingQueued = null; composer.editingMessage = null; composer.set(drafts.read(chat.draftKey)) },
+            onPickCommand = ::pickCommand,
+        )
+        } // [/voice]
+    }
+
+    if (sheets.add) AddSheet(chat, media, head, sheets) { sheets.add = false }
+    if (sheets.commands) CommandsSheet(chat, botChat, ::pickCommand) { sheets.commands = false }
+    if (sheets.models) ModelsSheet(chat, botName, sheets.modelsQuery) { sheets.models = false; sheets.modelsQuery = null }
+    if (sheets.thinking) ThinkingSheet(chat, head, sheets) { sheets.thinking = false }
+    if (sheets.link) LinkDialog(onAttach = { url -> sheets.link = false; if (url !in composer.links) composer.links = composer.links + url }) { sheets.link = false }
+    if (sheets.info) ChatInfoSheet(chat, botName) { sheets.info = false }
+    if (sheets.prompts) PromptsSheet(composer.text, onInsert = { sheets.insert = it }) { sheets.prompts = false }
+    if (sheets.botChats && model != null) BotChatsSheet(model, chat.profile, botName, chat.storedId, onOpen = onOpenChat) { sheets.botChats = false }
+    // The full Bot Info (model, instructions, skills, organize), the same page as Bots › Bot Info.
+    if (sheets.botInfo && model != null) net.sitekings.hermeshq.settings.bots.BotInfoSheet(model, chat.profile) { sheets.botInfo = false }
+    sheets.workspace?.let { kind -> WorkspaceSheet(chat, remember(chat) { chat.workspace() }, kind) { sheets.workspace = null } }
+    }
+    toolSheet?.let { t -> ActivitySheet(listOf(t)) { toolSheet = null } }
+    activity?.let { ActivitySheet(it) { activity = null } }
+    sheets.steps?.let { ActivitySheet(it) { sheets.steps = null } }
+    confirm?.let { (command, c) ->
+        HQAlertDialog(
+            onDismissRequest = { confirm = null }, title = { Text(c.title) }, text = { Text(c.message) },
+            confirmButton = { HQAlertButton(onClick = { confirm = null; chat.runSlash(command) }) { Text(c.button, color = LocalChatColors.current.danger) } },
+            dismissButton = { HQAlertButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
+    confirmEdit?.let { (id, text) ->
+        HQAlertDialog(
+            onDismissRequest = { confirmEdit = null }, title = { Text("Send Edit?") },
+            text = { Text("Everything after this message is removed from the chat, and it runs again from your edit.") },
+            confirmButton = { HQAlertButton(onClick = {
+                confirmEdit = null
+                if (!chat.edit(id, text)) toast("This message can’t be edited.")
+                composer.editingMessage = null; composer.set(drafts.read(chat.draftKey))
+            }) { Text("Send and Rerun", color = LocalChatColors.current.danger) } },
+            dismissButton = { HQAlertButton(onClick = { confirmEdit = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+// ---- Open questions ------------------------------------------------------------------------------------------
+
+@Composable
+private fun DockCard(content: @Composable () -> Unit) {
+    Surface(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), shape = RoundedCornerShape(18.dp),
+        color = LocalChatColors.current.botBubble,
+    ) { Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp)) { content() } }
+}
+
+/** Run / Reject, with Allow for This Chat and Always Allow behind More… (spec 1x-questions §approval). */
+@Composable
+private fun ApprovalCard(a: Ask.Approval, answer: (String) -> Unit) {
+    var more by remember(a.id) { mutableStateOf(false) }
+    var confirmAlways by remember(a.id) { mutableStateOf(false) }
+    val colors = LocalChatColors.current
+    DockCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(26.dp).clip(CircleShape).background(HQColors.tint), Alignment.Center) {
+                Icon(Icons.Outlined.Terminal, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text("Approval needed", style = HQType.headline, color = HQColors.label)
+        }
+        Text("Command", style = HQType.footnote, color = colors.secondaryText, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+        Box(
+            Modifier.fillMaxWidth().heightIn(max = 160.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(a.command, fontFamily = FontFamily.Monospace, fontSize = 15.sp, color = HQColors.label)
+        }
+        if (a.description.isNotBlank()) Text(a.description, style = HQType.footnote, color = colors.secondaryText, modifier = Modifier.padding(top = 8.dp))
+        // "Expires within 5 min", ticking (upstream `ApprovalExpiry`).
+        var nowS by remember(a.id) { mutableStateOf(System.currentTimeMillis() / 1000.0) }
+        LaunchedEffect(a.id) { while (true) { kotlinx.coroutines.delay(1_000); nowS = System.currentTimeMillis() / 1000.0 } }
+        val expiry = net.sitekings.hermeshq.chat.ApprovalExpiry.label(a.firstSeenMs / 1000.0, a.timeoutS.toDouble(), nowS)
+        if (expiry.isNotEmpty()) Text(expiry, style = HQType.footnote, color = if (expiry == net.sitekings.hermeshq.chat.ApprovalExpiry.EXPIRED) colors.danger else colors.secondaryText, modifier = Modifier.padding(top = 6.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Reject", style = HQType.body, color = HQColors.label2,
+                modifier = Modifier.clip(CircleShape).clickable { answer("deny") }.padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+            if (a.allowSession || a.allowAlways) Box {
+                Row(
+                    Modifier.height(44.dp).clip(CircleShape).background(HQColors.fill).clickable { more = true }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("More…", style = HQType.body, color = HQColors.label)
+                    Icon(Icons.Rounded.ExpandMore, null, tint = HQColors.label, modifier = Modifier.size(20.dp))
+                }
+                net.sitekings.hermeshq.ui.kit.HQMenu(expanded = more, onDismissRequest = { more = false }) {
+                    if (a.allowSession) net.sitekings.hermeshq.ui.kit.HQMenuItem("Allow for This Chat", Icons.Outlined.CheckCircle) { more = false; answer("session") }
+                    if (a.allowAlways) net.sitekings.hermeshq.ui.kit.HQMenuItem("Always Allow", Icons.Outlined.VerifiedUser, destructive = true) { more = false; confirmAlways = true }
+                }
+            }
+            Box(
+                Modifier.height(44.dp).clip(CircleShape).background(HQColors.tint).clickable { answer("once") }.padding(horizontal = 22.dp),
+                Alignment.Center,
+            ) { Text("Run", style = HQType.headline, color = Color.White) }
+        }
+    }
+    if (confirmAlways) HQAlertDialog(
+        onDismissRequest = { confirmAlways = false },
+        title = { Text("Always allow this?") },
+        text = { Text("Hermes will run commands like this without asking again, in every chat.") },
+        confirmButton = { HQAlertButton(onClick = { confirmAlways = false; answer("always") }) { Text("Always Allow", color = colors.danger) } },
+        dismissButton = { HQAlertButton(onClick = { confirmAlways = false }) { Text("Cancel") } },
+    )
+}
+
+/** One page per question; answers are locked together at the end. */
+@Composable
+private fun ClarifyDock(c: Ask.Clarify, rc: RequestCenter) {
+    val scope = rememberCoroutineScope()
+    var page by remember(c.id) { mutableStateOf(0) }
+    val answers = remember(c.id) { mutableStateListOf<String?>().apply { repeat(c.questions.size) { add(null) } } }
+    var picks by remember(c.id, page) { mutableStateOf(setOf<String>()) }
+    var typed by remember(c.id, page) { mutableStateOf("") }
+    var sending by remember(c.id) { mutableStateOf(false) }
+    val q = c.questions.getOrNull(page) ?: return
+    DockCard {
+        if (c.questions.size > 1) Text("Question ${page + 1} of ${c.questions.size}", fontSize = 12.sp, color = LocalChatColors.current.secondaryText)
+        Text(q.text, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+            q.choices.forEach { choice ->
+                val on = choice in picks
+                Row(Modifier.fillMaxWidth().clickable { picks = if (q.multi) (if (on) picks - choice else picks + choice) else setOf(choice); if (!q.multi) typed = "" }, verticalAlignment = Alignment.CenterVertically) {
+                    if (q.multi) Checkbox(on, null) else RadioButton(on, null)
+                    Text(choice, Modifier.padding(start = 4.dp))
+                }
+            }
+        }
+        OutlinedTextField(
+            typed, { typed = it; if (!q.multi && it.isNotBlank()) picks = emptySet() }, Modifier.fillMaxWidth(),
+            placeholder = { Text(if (q.choices.isEmpty()) "Your answer" else "Something else") },
+        )
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val staged = rc.stagedAnswer(q, picks, typed)
+            Button(enabled = staged != null && !sending, onClick = {
+                answers[page] = staged
+                if (page < c.questions.size - 1) page++ else {
+                    sending = true
+                    scope.launch { if (!rc.answerClarify(c, answers.toList())) sending = false }
+                }
+            }) { Text(if (page < c.questions.size - 1) "Next" else "Send") }
+            TextButton(enabled = !sending, onClick = { rc.skipClarify(c) }) { Text("Skip") }
+        }
+    }
+}
+
+/** sudo / secret / vault prompts: a masked field; Decline sends an empty value. A login is sent as a JSON string. */
+@Composable
+private fun ValueSheet(v: Ask.Value, answer: (String) -> Unit) {
+    var value by remember(v.id) { mutableStateOf("") }
+    var identifier by remember(v.id) { mutableStateOf("") }
+    DockCard {
+        Text(v.title, fontWeight = FontWeight.SemiBold)
+        if (v.prompt.isNotBlank()) Text(v.prompt, fontSize = 14.sp, color = LocalChatColors.current.secondaryText)
+        if (v.isLogin) OutlinedTextField(
+            identifier, { identifier = it }, Modifier.fillMaxWidth().padding(top = 6.dp), singleLine = true,
+            label = { Text("Email or username") }, placeholder = { Text("you@example.com") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+        )
+        OutlinedTextField(
+            value, { value = it }, Modifier.fillMaxWidth().padding(top = 6.dp), singleLine = true,
+            label = if (v.isLogin) ({ Text("Password") }) else null,
+            visualTransformation = if (v.isCode) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = if (v.isCode) KeyboardType.NumberPassword else KeyboardType.Password),
+        )
+        val ready = value.isNotEmpty() && (!v.isLogin || identifier.isNotBlank())
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = ready, onClick = {
+                val out = if (v.isLogin) kotlinx.serialization.json.buildJsonObject {
+                    put("identifier", kotlinx.serialization.json.JsonPrimitive(identifier.trim()))
+                    put("password", kotlinx.serialization.json.JsonPrimitive(value))
+                }.toString() else value
+                answer(out); value = ""; identifier = ""
+            }) { Text(v.primary) }
+            TextButton(onClick = { answer(""); value = ""; identifier = "" }) { Text(v.decline) }
+        }
+    }
+}

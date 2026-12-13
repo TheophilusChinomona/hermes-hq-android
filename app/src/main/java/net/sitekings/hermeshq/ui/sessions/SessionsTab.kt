@@ -1,0 +1,856 @@
+package net.sitekings.hermeshq.ui.sessions
+
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import net.sitekings.hermeshq.ui.kit.HQAlertButton
+import net.sitekings.hermeshq.ui.kit.HQMenu
+import net.sitekings.hermeshq.ui.kit.HQMenuDivider
+import net.sitekings.hermeshq.ui.kit.HQMenuItem
+import net.sitekings.hermeshq.ui.kit.HQAlertDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import net.sitekings.hermeshq.AppModel
+import net.sitekings.hermeshq.actions.ref
+import net.sitekings.hermeshq.actions.setSessionUnread
+import net.sitekings.hermeshq.model.BOT_CHAT_TITLE
+import net.sitekings.hermeshq.model.Head
+import net.sitekings.hermeshq.model.RosterRules
+import net.sitekings.hermeshq.model.SessionRow
+import net.sitekings.hermeshq.sessions.ChatSource
+import net.sitekings.hermeshq.sessions.SessionFilterAction
+import net.sitekings.hermeshq.sessions.SessionFilterApply
+import net.sitekings.hermeshq.sessions.SessionFilterMenuModel
+import net.sitekings.hermeshq.sessions.SessionFilterState
+import net.sitekings.hermeshq.sessions.SessionFilterWords
+import net.sitekings.hermeshq.sessions.SessionGroup
+import net.sitekings.hermeshq.sessions.SessionGroupBy
+import net.sitekings.hermeshq.sessions.SessionInfoRows
+import net.sitekings.hermeshq.sessions.SessionInfoSource
+import net.sitekings.hermeshq.sessions.SessionItem
+import net.sitekings.hermeshq.sessions.SessionListInput
+import net.sitekings.hermeshq.sessions.SessionListPipeline
+import net.sitekings.hermeshq.sessions.SessionPills
+import net.sitekings.hermeshq.sessions.SessionProjectState
+import net.sitekings.hermeshq.sessions.SessionProjects
+import net.sitekings.hermeshq.sessions.SessionRowDetail
+import net.sitekings.hermeshq.sessions.SessionRowWords
+import net.sitekings.hermeshq.sessions.SessionSearch
+import net.sitekings.hermeshq.sessions.SessionStatusChip
+import net.sitekings.hermeshq.sessions.SessionUsage
+import net.sitekings.hermeshq.sessions.SessionsCenter
+import net.sitekings.hermeshq.sessions.sessionsCenter
+import net.sitekings.hermeshq.ui.EmptyState
+import net.sitekings.hermeshq.ui.ErrorState
+import net.sitekings.hermeshq.ui.HeadView
+import net.sitekings.hermeshq.ui.SearchField
+import net.sitekings.hermeshq.ui.TabBarClearance
+import net.sitekings.hermeshq.ui.kit.GlassCircleButton
+import net.sitekings.hermeshq.ui.kit.HQColors
+import net.sitekings.hermeshq.ui.kit.HQType
+import net.sitekings.hermeshq.ui.kit.LargeTitleHeader
+import net.sitekings.hermeshq.ui.kit.glass
+import net.sitekings.hermeshq.ui.kit.tap
+import net.sitekings.hermeshq.ui.menus.LocalActionUi
+import net.sitekings.hermeshq.ui.menus.SessionRowMenu
+import net.sitekings.hermeshq.ui.menus.archive
+
+/** Where the Sessions tab is: its list, a project's page, the Other Apps page. */
+sealed class SessionsPlace {
+    data object List : SessionsPlace()
+    data class Project(val key: String) : SessionsPlace()
+    data object OtherApps : SessionsPlace()
+}
+
+/**
+ * The Sessions tab (upstream `App/Sessions/SessionsView.swift`, docs/spec/3x-sessions.md): Filter & Sort, search and
+ * compose in the header's glass capsule; Chats | Projects, the bot picker and the New / Work / Needs You capsules; the
+ * active-filter strip; then the groups [SessionListPipeline] lays out. `onOpen` opens a chat.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SessionsTab(
+    model: AppModel,
+    onOpen: (SessionRow) -> Unit,
+    initialPlace: SessionsPlace = SessionsPlace.List,
+    initialSearch: String? = null,
+    initialInfo: String? = null,
+    initialMenu: Boolean = false,
+    initialReorder: Boolean = false,
+) {
+    val context = LocalContext.current
+    val center = remember(model) { model.sessionsCenter(context) }
+    val ui = LocalActionUi.current
+    val scope = rememberCoroutineScope()
+    val state by model.sessions.collectAsState()
+    val roster by model.roster.collectAsState()
+    val prefs by center.prefs.collectAsState()
+    val botFilter by center.botFilter.collectAsState()
+    val projects by center.projects.collectAsState()
+    val live by center.live.collectAsState()
+    val archived by center.archived.collectAsState()
+    val search by center.search.collectAsState()
+    val noProjects by center.noProjects.collectAsState()
+    val order by center.projectOrder.collectAsState()
+    val steps by center.steps.collectAsState()
+    val ledgerSteps by center.ledgerSteps.collectAsState()
+    val running by center.running.collectAsState()
+
+    var place by remember { mutableStateOf(initialPlace) }
+    var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
+    var query by rememberSaveable { mutableStateOf(initialSearch ?: "") }
+    var chip by remember { mutableStateOf<SessionStatusChip?>(null) }
+    var menuOpen by remember { mutableStateOf(initialMenu) }
+    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    var opened by remember { mutableStateOf(setOf<String>()) }
+    var expanded by remember { mutableStateOf(setOf<String>()) }
+    var keepNew by remember { mutableStateOf(setOf<String>()) }
+    var infoFor by remember { mutableStateOf<SessionRow?>(null) }
+    var moveFor by remember { mutableStateOf<SessionRow?>(null) }
+    var newProjectFor by remember { mutableStateOf<String?>(null) }
+    var composeOpen by remember { mutableStateOf(false) }
+    var reorderOpen by remember { mutableStateOf(initialReorder) }
+
+    val bots = remember(roster.bots) { RosterRules.sorted(roster.bots).filter { !it.meta.hidden } }
+    val profiles = remember(bots) { bots.map { it.profile }.ifEmpty { listOf("default") } }
+    val botNames = remember(roster.bots) { roster.bots.associate { it.profile to it.name } }
+
+    LaunchedEffect(model.connection) { center.attach() }
+    // [refresh] The list on screen: it reads again if it is stale, and the working ledger and newest messages are read.
+    androidx.compose.runtime.DisposableEffect(center) {
+        center.setListVisible(true)
+        onDispose { center.setListVisible(false) }
+    }
+    val syncNote by center.syncNote.collectAsState()
+    LaunchedEffect(syncNote) { syncNote?.let { center.consumeSyncNote(); ui.snackbar.showSnackbar(it) } }
+    LaunchedEffect(model.connection, profiles) { if (!noProjects) center.refreshProjects(profiles) }
+    LaunchedEffect(prefs.showArchived, model.connection) { if (prefs.showArchived) center.refreshArchived() }
+    // Search runs from the field's own changes (the center debounces), so no effect can replay an older query.
+    fun searchFor(text: String) { query = text; center.search(text, botFilter?.let { listOf(it) } ?: profiles) }
+    fun endSearch() { searching = false; query = ""; center.clearSearch() }
+    LaunchedEffect(Unit) { if (searching && query.isNotEmpty()) center.search(query, botFilter?.let { listOf(it) } ?: profiles) }
+    LaunchedEffect(initialInfo, state.rows) { if (initialInfo != null && infoFor == null) infoFor = state.rows.firstOrNull { it.id == initialInfo } }
+    BackHandler(enabled = searching && place == SessionsPlace.List) { endSearch() }
+    BackHandler(enabled = place != SessionsPlace.List) {
+        if (place is SessionsPlace.Project) keepNew = emptySet()
+        place = SessionsPlace.List
+    }
+
+    // ---- What the pipeline is given ------------------------------------------------------------------------------
+    fun outsideRow(r: SessionRow) = r.slice != "recents" || r.isBackgroundRun
+    fun item(r: SessionRow, outside: Boolean = false): SessionItem {
+        // [working-ledger] A chat runs when the gateway, its background work or this app says so (any lineage segment);
+        // one whose turn ended while a background command or helper runs on names it ("2 background tasks…").
+        val step = steps[r.profile + "/" + r.id] ?: r.liveId { it in ledgerSteps }?.let { ledgerSteps[it] }
+        val waiting = r.liveId { it in live.waiting } != null
+        val working = r.liveId { it in running } != null || step != null
+        return SessionItem.of(r, waiting = waiting, working = working, outside = outside, step = step)
+    }
+    val liveItems = state.rows.filter { !outsideRow(it) && !it.archived && it.title != BOT_CHAT_TITLE }.map { item(it) }
+    val outsideItems = state.rows.filter { r ->
+        outsideRow(r) && !r.archived && ((r.isBackgroundRun || r.slice == "cron") && prefs.showRuns || (!r.isBackgroundRun && r.slice == "messaging") && prefs.showOutside)
+    }.map { item(it, outside = true) }
+    val archivedItems = if (prefs.showArchived) archived.rows.map { item(it) } else emptyList()
+    val entries = remember(projects, profiles) { SessionProjects.menuEntries(projects, profiles) }
+    // Menus and the page tell two projects with one name apart by their folders; rows name the project alone.
+    val labels = entries.associate { it.key to it.displayName }
+    val names = entries.associate { it.key to it.label }
+    val input = SessionListInput(
+        live = liveItems, archived = archivedItems, prefs = prefs, botFilter = botFilter, projectsByProfile = projects,
+        projects = entries, outside = outsideItems, collapsedGroups = collapsed, openGroups = opened, keepNew = keepNew,
+        expandedGroups = expanded, botNames = botNames, statusChip = chip, liveUnderProjects = false, projectRowsOpenPages = true,
+        favoriteProjects = order.favorites.toSet(), projectOrder = order.order, favoriteOrder = order.favorites,
+    )
+    val filterState = SessionFilterState(
+        prefs = prefs, botFilter = botFilter, projects = entries, botCount = bots.size,
+        anySpend = state.rows.any { (it.actualCostUsd ?: it.estimatedCostUsd ?: 0.0) >= 0.01 },
+        hasUnread = liveItems.any { it.unread }, statusCounts = SessionListPipeline.statusCounts(input),
+    )
+    val counts = SessionListPipeline.chipCounts(input)
+    val homeBot = bots.firstOrNull { it.isDefault }?.profile ?: profiles.first()
+
+    fun pick(action: SessionFilterAction) {
+        when (action) {
+            SessionFilterAction.NewProject -> newProjectFor = botFilter ?: homeBot
+            SessionFilterAction.ReadAll -> ui.run("Couldn’t Mark All as Read") {
+                val failed = center.markAllRead(state.rows.filter { it.unread && !outsideRow(it) && (botFilter == null || it.profile == botFilter) })
+                if (failed > 0) throw IllegalStateException("$failed chats couldn’t be marked as read.")
+            }
+            else -> {
+                val (next, _) = SessionFilterApply.apply(action, filterState, homeBot)
+                center.setPrefs(next.prefs)
+                if (next.botFilter != botFilter) center.setBotFilter(next.botFilter)
+                if (action == SessionFilterAction.Clear) chip = null
+            }
+        }
+    }
+
+    fun open(it: SessionItem) {
+        val row = it.row ?: return
+        if (place is SessionsPlace.Project && row.unread) keepNew = keepNew + SessionListPipeline.key(it)
+        onOpen(row)
+    }
+
+    fun toggle(g: SessionGroup) {
+        val startsClosed = SessionListPipeline.isProject(g.id) || g.id == SessionListPipeline.recentOlderId || g.id in SessionListPipeline.pageStartsClosed
+        if (g.collapsed) { collapsed = collapsed - g.id; if (startsClosed) opened = opened + g.id }
+        else { collapsed = collapsed + g.id; opened = opened - g.id }
+    }
+
+    Column(Modifier.fillMaxSize().testTag("sessions.screen")) {
+        when (val p = place) {
+            is SessionsPlace.Project -> PageBar(projectLabel(p.key, names)) { keepNew = emptySet(); place = SessionsPlace.List }
+            SessionsPlace.OtherApps -> PageBar("Other Apps") { place = SessionsPlace.List }
+            SessionsPlace.List -> if (searching) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        SearchField(query, ::searchFor, botFilter?.let { "Search ${botNames[it] ?: it}’s chats" } ?: "Search all chats", autoFocus = initialSearch == null)
+                    }
+                    Text("Cancel", style = HQType.body, color = HQColors.tintText,
+                        modifier = Modifier.padding(end = 16.dp).tap { endSearch() })
+                }
+            } else {
+                LargeTitleHeader("Sessions") {
+                    Box {
+                        HeaderCapsule(
+                            filterLabel = SessionFilterWords.buttonLabel(filterState),
+                            filterOn = SessionFilterWords.filterCount(filterState) > 0,
+                            onFilter = { menuOpen = true }, onSearch = { searching = true },
+                            onCompose = { if (bots.size <= 1) composeIn(model, center, ui, homeBot, null, onOpen) else composeOpen = true },
+                        )
+                        FilterSortMenu(menuOpen, SessionFilterMenuModel.nodes(filterState), { menuOpen = false }) { n -> n.action?.let(::pick) }
+                        HQMenu(composeOpen, { composeOpen = false }, title = "New Chat With") {
+                            bots.forEach { bot ->
+                                HQMenuItem(bot.name, leading = { HeadView(Head.forBot(bot), 24.dp) }) {
+                                    composeOpen = false; composeIn(model, center, ui, bot.profile, null, onOpen)
+                                }
+                            }
+                        }
+                    }
+                }
+                ControlsRow(
+                    pills = prefs.pills, showPills = !noProjects, bots = bots, botFilter = botFilter, counts = counts, chip = chip,
+                    onPills = {
+                        center.setPrefs(prefs.withPills(it)); collapsed = emptySet(); opened = emptySet()
+                        if (it == SessionPills.PROJECTS && chip == SessionStatusChip.NEW) chip = null
+                    },
+                    onBot = { center.setBotFilter(it) }, onChip = { chip = if (chip == it) null else it },
+                )
+                SessionFilterWords.stripText(filterState)?.let { text ->
+                    FilterStrip(text) {
+                        val next = SessionFilterApply.clearStrip(filterState)
+                        center.setPrefs(next.prefs)
+                    }
+                }
+            }
+        }
+
+        val loading = state.loading && state.rows.isEmpty()
+        when {
+            loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            state.rows.isEmpty() && state.error != null -> ErrorState(state.error!!) { model.refreshSessions() }
+            searching && place == SessionsPlace.List -> SearchResults(
+                query = query, local = liveItems.filter { (botFilter == null || it.profile == botFilter) && SessionSearch.localMatch(it, query) },
+                search = search, botNames = botNames, bots = bots, onOpenItem = ::open,
+                onOpenHit = { hit ->
+                    val known = state.rows.firstOrNull { it.id == hit.sessionId && it.profile == hit.profile }
+                    onOpen(known ?: SessionRow(hit.sessionId, hit.title, null, hit.source, hit.profile, hit.started ?: 0.0, hit.lastActive ?: 0.0, 0, null, false, false, false, "search"))
+                },
+            )
+            else -> {
+                val groups = when (val p = place) {
+                    is SessionsPlace.Project -> SessionListPipeline.groups(input.copy(
+                        prefs = prefs.copy(groupBy = SessionGroupBy.PROJECT, projectFilter = setOf(p.key),
+                            sortBy = if (SessionListPipeline.isFlat(prefs)) net.sitekings.hermeshq.sessions.SessionSortBy.UPDATED else prefs.sortBy),
+                        statusChip = null, projects = if (entries.any { it.key == p.key }) entries else entries + net.sitekings.hermeshq.sessions.SessionProjectEntry(p.key, projectLabel(p.key, labels)),
+                    ))
+                    SessionsPlace.OtherApps -> SessionListPipeline.appSections(input)
+                    SessionsPlace.List -> SessionListPipeline.groups(input)
+                }
+                val empty = groups.all { it.sessions.isEmpty() && it.id != SessionListPipeline.otherAppsId && !SessionListPipeline.isProject(it.id) && it.id != SessionListPipeline.pageId && !it.collapsed }
+                if (empty && place == SessionsPlace.List) {
+                    if (SessionFilterWords.filtersActive(filterState) || chip != null) NoMatches {
+                        val next = SessionFilterApply.clear(filterState)
+                        center.setPrefs(next.prefs); center.setBotFilter(null); chip = null
+                    } else EmptyState("No Sessions Yet", "Chats you have with your bots show up here.")
+                } else {
+                    val detail = prefs.shownDetail
+                    val showBot = botFilter == null && bots.size > 1
+                    val byProject = prefs.groupBy == SessionGroupBy.PROJECT || place is SessionsPlace.Project
+                    LazyColumn(Modifier.fillMaxSize().testTag("sessions.list"), contentPadding = PaddingValues(bottom = TabBarClearance)) {
+                        // The list keeps its first visible row in place; this fixed top row keeps a list at the top at
+                        // the top when Needs You or Working appears above Pinned.
+                        item("top") { Spacer(Modifier.fillMaxWidth().height(1.dp)) }
+                        sessionGroups(
+                            groups = groups, place = place, labels = labels, names = names, colors = order.colors, botNames = botNames,
+                            directory = prefs.groupBy == SessionGroupBy.PROJECT, onEdit = { reorderOpen = true },
+                            onToggle = ::toggle,
+                            onMore = { g -> expanded = if (g.expanded) expanded - g.id else expanded + g.id },
+                            onProject = { key -> place = SessionsPlace.Project(key) },
+                            onOtherApps = { place = SessionsPlace.OtherApps },
+                            onSeeAll = { center.setPrefs(prefs.withPills(SessionPills.PROJECTS)) },
+                            onNewInProject = { key -> composeIn(model, center, ui, botFilter ?: projectOwner(projects, key) ?: homeBot, key, onOpen) },
+                        ) { it ->
+                            val row = it.row
+                            val head = model.botFor(it.profile)?.let { b -> Head.forBot(b) } ?: Head.default(it.profile)
+                            val projectKey = SessionProjects.key(it.cwd, it.profile, projects)
+                            val projectName = if (!byProject && projectKey != SessionProjects.homeKey) projectLabel(projectKey, names) else null
+                            val botName = if (showBot) botNames[it.profile] ?: RosterRules.readableProfile(it.profile) else null
+                            if (row == null) return@sessionGroups
+                            SessionRowMenu(
+                                model, row,
+                                onMove = if (noProjects) null else ({ moveFor = row }),
+                                onInfo = { infoFor = row },
+                            ) { openMenu ->
+                                SwipeRow(
+                                    it,
+                                    onToggleRead = { ui.run(if (row.unread) "Couldn’t Mark as Read" else "Couldn’t Mark as Unread") { model.setSessionUnread(row.ref, !row.unread) } },
+                                    onArchive = {
+                                        if (row.archived) ui.run("Couldn’t Unarchive Chat") { center.unarchive(row) } else archive(model, ui, row)
+                                    },
+                                ) {
+                                    SessionRowLine(it, head, botName, projectName, detail, prefs.botFaces || !prefs.recentRows, onClick = { open(it) }, onLongClick = openMenu)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    infoFor?.let { row ->
+        var usage by remember(row.id) { mutableStateOf<SessionUsage?>(null) }
+        var loadingUsage by remember(row.id) { mutableStateOf(true) }
+        LaunchedEffect(row.id) { usage = center.usage(row); loadingUsage = false }
+        val rows = SessionInfoRows.rows(
+            SessionInfoSource(
+                usage = usage, rowModel = row.model, cwd = row.cwd, gitBranch = row.gitBranch, actualCostUsd = row.actualCostUsd,
+                estimatedCostUsd = row.estimatedCostUsd, messageCount = row.messageCount, source = row.source, handoffPlatform = row.handoffPlatform,
+                profile = row.profile, sessionId = row.id, gateway = center.gatewayLabel(),
+                gatewayNote = if (model.connection != null) "Connected" else "Offline",
+            ),
+            botName = { botNames[it] ?: it },
+        )
+        ChatInfoSheet(row.displayTitle, rows, loadingUsage, onCopy = { ui.copy(it) }) { infoFor = null }
+    }
+
+    moveFor?.let { row ->
+        val own = projects[row.profile].orEmpty()
+        val current = SessionProjects.key(row.cwd, row.profile, projects)
+        MoveToProjectDialog(
+            chatTitle = row.displayTitle, from = projectLabel(current, labels),
+            projects = own.map { SessionProjects.key(it, row.profile) to it.label }, currentKey = current, colors = order.colors,
+            onNewProject = { moveFor = null; newProjectFor = row.profile + "\u0000" + row.id },
+            onDismiss = { moveFor = null },
+        ) { key ->
+            moveFor = null
+            val project = own.firstOrNull { SessionProjects.key(it, row.profile) == key } ?: return@MoveToProjectDialog
+            ui.run("Couldn’t Move Chat") {
+                center.moveToProject(row, project)
+                scope.launch { ui.snackbar.showSnackbar("Moved to ${project.label}") }
+            }
+        }
+    }
+
+    if (reorderOpen) {
+        val items = reorderItems(input, entries, names, order, center::canDelete)
+        ReorderProjectsSheet(
+            items = items, favorites = order.favorites.toSet(), custom = order.order.isNotEmpty(),
+            onOrder = { keys -> center.setProjectOrder(keys) },
+            onFavorite = { key, on -> center.setFavorite(key, on) },
+            onDefault = { center.setProjectOrder(emptyList()) },
+            onDelete = { item -> reorderOpen = false; ui.run("Couldn’t Remove Saved Project") {
+                center.deleteProject(item.key)
+                scope.launch { ui.snackbar.showSnackbar("Removed ${item.title}") }
+            } },
+        ) { reorderOpen = false }
+    }
+
+    newProjectFor?.let { target ->
+        val (profile, chatId) = target.split("\u0000").let { it[0] to it.getOrNull(1) }
+        NewProjectDialog(botNames[profile]?.takeIf { bots.size > 1 }, onDismiss = { newProjectFor = null }) { name, folder ->
+            newProjectFor = null
+            ui.run("Couldn’t Create Project") {
+                val made = center.createProject(name, folder, profile)
+                val row = chatId?.let { id -> state.rows.firstOrNull { it.id == id && it.profile == profile } }
+                if (row != null) {
+                    center.moveToProject(row, made)
+                    scope.launch { ui.snackbar.showSnackbar("Moved to ${made.label}") }
+                }
+                center.refreshProjects(profiles)
+            }
+        }
+    }
+}
+
+/**
+ * Edit's items (upstream `groupOrderItems`): the projects as the Projects side lists them, then every other saved
+ * project, laid out by the saved order.
+ */
+private fun reorderItems(
+    input: SessionListInput,
+    entries: List<net.sitekings.hermeshq.sessions.SessionProjectEntry>,
+    names: Map<String, String>,
+    order: SessionsCenter.ProjectOrder,
+    canDelete: (String) -> Boolean,
+): List<ReorderItem> {
+    val shown = SessionListPipeline.groups(input.copy(prefs = input.prefs.copy(groupBy = SessionGroupBy.PROJECT), statusChip = null))
+        .mapNotNull { SessionListPipeline.projectKey(it.id) }
+    val all = entries.map { it.key }
+    val keys = shown + all.filter { it !in shown }
+    return net.sitekings.hermeshq.sessions.SessionManualOrder.ordered(keys, { it }, order.order).map { k ->
+        val home = k == SessionProjects.homeKey
+        ReorderItem(k, projectLabel(k, names), home, !home && canDelete(k), order.colors[k])
+    }
+}
+
+/** Which bot owns a project key (the first whose projects hold it). */
+private fun projectOwner(projects: Map<String, List<net.sitekings.hermeshq.sessions.SessionProject>>, key: String): String? =
+    projects.entries.firstOrNull { (profile, list) -> list.any { SessionProjects.key(it, profile) == key } }?.key
+
+/** Compose: a new chat with the bot (in the project's folder when on a project), opened at once. */
+private fun composeIn(model: AppModel, center: SessionsCenter, ui: net.sitekings.hermeshq.ui.menus.ActionUi, profile: String, projectKey: String?, onOpen: (SessionRow) -> Unit) {
+    ui.run("Couldn’t Start a New Chat", once = "new:$profile") {
+        val project = projectKey?.let { k -> center.projects.value[profile]?.firstOrNull { SessionProjects.key(it, profile) == k } }
+        val id = center.newChatIn(profile, project)
+        onOpen(SessionRow(id, "New Chat", null, null, profile, 0.0, 0.0, 0, null, false, false, false, "new", cwd = project?.root))
+    }
+}
+
+/** The groups as rows: titled sections that fold, project rows, the Other Apps row, Show More. */
+private fun LazyListScope.sessionGroups(
+    groups: List<SessionGroup>,
+    place: SessionsPlace,
+    labels: Map<String, String>,
+    names: Map<String, String>,
+    colors: Map<String, Int>,
+    botNames: Map<String, String>,
+    directory: Boolean,
+    onEdit: () -> Unit,
+    onToggle: (SessionGroup) -> Unit,
+    onMore: (SessionGroup) -> Unit,
+    onProject: (String) -> Unit,
+    onOtherApps: () -> Unit,
+    onSeeAll: () -> Unit,
+    onNewInProject: (String) -> Unit,
+    row: @Composable (SessionItem) -> Unit,
+) {
+    var projectsHeader = false
+    for (g in groups) {
+        when {
+            g.id == SessionListPipeline.otherAppsId -> item("g-" + g.id) {
+                OtherAppsLine(g.total, g.platforms.joinToString(", ") { ChatSource.folderLabel(it) }, g.waiting, onOtherApps)
+            }
+            g.id == SessionListPipeline.pageId -> item("g-page") { ProjectPageHeader(g, names, colors) { onNewInProject(g.pageKey ?: SessionProjects.homeKey) } }
+            SessionListPipeline.isProject(g.id) && place == SessionsPlace.List -> {
+                val key = SessionListPipeline.projectKey(g.id) ?: continue
+                val home = key == SessionProjects.homeKey
+                if (!projectsHeader) {
+                    projectsHeader = true
+                    val count = if (directory) groups.count { SessionListPipeline.isProject(it.id) } else null
+                    if (directory || !home) item("h-projects") {
+                        ProjectsCaption(count, if (directory) "Edit" else "See All", if (directory) onEdit else onSeeAll)
+                    }
+                }
+                item("g-" + g.id) {
+                    val chats = g.whole ?: g.total
+                    val bot = g.digestProfile?.let { botNames[it] ?: RosterRules.readableProfile(it) }
+                    val live = g.digestState == SessionProjectState.WORKING || g.digestState == SessionProjectState.NEEDS_YOU
+                    val subtitle = when {
+                        live -> listOfNotNull(g.digestSubtitle ?: g.digestTitle, bot).joinToString(" · ")
+                        chats == 0 -> if (g.verifiedEmpty) "No chats yet" else "No recent chats"
+                        else -> listOfNotNull(if (chats == 1) "1 chat" else "$chats chats", g.latestTitle).joinToString(" · ")
+                    }
+                    ProjectDirectoryRow(
+                        key = key, title = if (home) SessionProjects.homeLabel else projectLabel(key, names),
+                        home = home, color = colors[key], working = g.busy, needs = g.needs,
+                        time = g.newest?.let { RosterRules.listTime((it * 1000).toLong()) }, subtitle = subtitle,
+                        favorite = g.favorite, onClick = { onProject(key) }, onNewChat = { onNewInProject(key) },
+                    )
+                }
+            }
+            g.title.isEmpty() -> items(g.sessions, key = { "r-" + g.id + "/" + SessionListPipeline.key(it) }) { row(it) }
+            else -> {
+                val folds = SessionListPipeline.folds(g) || g.source != null
+                item("g-" + g.id) {
+                    GroupHeader(g.title, g.total, if (folds) !g.collapsed else null, working = g.title == "Working" && g.sessions.isNotEmpty(),
+                        onClick = if (folds) ({ onToggle(g) }) else null)
+                }
+                items(g.sessions, key = { "r-" + g.id + "/" + SessionListPipeline.key(it) }) { row(it) }
+                if (g.more > 0 || g.expanded) item("m-" + g.id) {
+                    Text(
+                        SessionRowWords.showMoreLabel(g.more), style = HQType.subheadline, color = HQColors.tintText,
+                        modifier = Modifier.fillMaxWidth().tap { onMore(g) }.padding(start = 60.dp, top = 8.dp, bottom = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The header capsule: Filter & Sort (filled while a filter is on), Search, Compose. */
+@Composable
+private fun HeaderCapsule(filterLabel: String, filterOn: Boolean, onFilter: () -> Unit, onSearch: () -> Unit, onCompose: () -> Unit) {
+    Row(Modifier.height(44.dp).glass(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(Triple(Icons.Rounded.FilterList, filterLabel, onFilter), Triple(Icons.Rounded.Search, "Search", onSearch), Triple(Icons.Outlined.Edit, "New Chat", onCompose))
+            .forEachIndexed { i, (icon, label, action) ->
+                val on = i == 0 && filterOn
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).let { if (on) it.background(HQColors.tint) else it }.tap(onClick = action).testTag("sessions.header.$i"),
+                    Alignment.Center,
+                ) { Icon(icon, label, tint = if (on) Color.White else HQColors.label, modifier = Modifier.size(23.dp)) }
+            }
+    }
+}
+
+/**
+ * Under the title (owner's screenshots): Chats | Projects and "All Bots ⌄", then the count capsules. On Chats they flow
+ * in one run ("● N New", "◌ N Work", "N Needs You" when a chat waits on the owner); on Projects "All Bots ⌄" stands at
+ * the right of the first line and New is gone (a project's row says what is new in it).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ControlsRow(
+    pills: SessionPills,
+    showPills: Boolean,
+    bots: List<net.sitekings.hermeshq.model.Bot>,
+    botFilter: String?,
+    counts: Map<SessionStatusChip, Int>,
+    chip: SessionStatusChip?,
+    onPills: (SessionPills) -> Unit,
+    onBot: (String?) -> Unit,
+    onChip: (SessionStatusChip) -> Unit,
+) {
+    val projectsSide = showPills && pills == SessionPills.PROJECTS
+    val segments: @Composable () -> Unit = {
+        if (showPills) Row(Modifier.height(34.dp).glass(CircleShape, 2.dp).padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Segment("Chats", Icons.Rounded.Forum, pills == SessionPills.BOTS) { onPills(SessionPills.BOTS) }
+            Segment("Projects", Icons.Rounded.Folder, pills == SessionPills.PROJECTS) { onPills(SessionPills.PROJECTS) }
+        }
+    }
+    val botPicker: @Composable () -> Unit = {
+        if (bots.size > 1) Box {
+            var open by remember { mutableStateOf(false) }
+            val name = botFilter?.let { p -> bots.firstOrNull { it.profile == p }?.name ?: p } ?: "All Bots"
+            Capsule(Modifier.testTag("sessions.bots"), onClick = { open = true }) {
+                botFilter?.let { p -> bots.firstOrNull { it.profile == p }?.let { HeadView(Head.forBot(it), 20.dp); Spacer(Modifier.width(6.dp)) } }
+                Text(name, style = PillText, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = HQColors.label2, modifier = Modifier.size(16.dp))
+            }
+            HQMenu(open, { open = false }) {
+                HQMenuItem("All Bots", Icons.Rounded.Forum, checked = botFilter == null) { open = false; onBot(null) }
+                HQMenuDivider()
+                bots.forEach { bot ->
+                    HQMenuItem(bot.name, leading = { HeadView(Head.forBot(bot), 24.dp) }, checked = botFilter == bot.profile) { open = false; onBot(bot.profile) }
+                }
+            }
+        }
+    }
+    val shownChips = listOf(SessionStatusChip.NEEDS_YOU, SessionStatusChip.NEW, SessionStatusChip.WORKING)
+        .filter { c -> !(projectsSide && c == SessionStatusChip.NEW) && ((counts[c] ?: 0) > 0 || chip == c) }
+    val chips: @Composable (List<SessionStatusChip>) -> Unit = { list ->
+        list.forEach { c ->
+            val n = counts[c] ?: 0
+            val on = chip == c
+            val label = when (c) { SessionStatusChip.NEEDS_YOU -> "$n Needs You"; SessionStatusChip.NEW -> "$n New"; else -> "$n Work" }
+            Capsule(Modifier.testTag("sessions.chip.${c.name.lowercase()}"), selected = on, onClick = { onChip(c) }) {
+                when (c) {
+                    SessionStatusChip.WORKING -> WorkingRing(12.dp, color = if (on) Color.White else HQColors.label2)
+                    else -> Box(Modifier.size(7.dp).clip(CircleShape).background(if (on) Color.White else if (c == SessionStatusChip.NEW) UnreadBlue else HQColors.orange))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(label, style = PillText, color = if (on) Color.White else HQColors.label, maxLines = 1)
+            }
+        }
+    }
+    val spacing = Arrangement.spacedBy(8.dp)
+    // The phone's run (upstream SessionsHeaderView `iosPrimaryBar`): Chats | Projects at the left, All Bots ⌄ and
+    // "● N New" at the right of the same line; Needs You and Work on the line under it.
+    val first = if (projectsSide) emptyList() else shownChips.filter { it == SessionStatusChip.NEW }
+    val second = shownChips - first.toSet()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("sessions.controls"), verticalArrangement = spacing) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            segments()
+            Spacer(Modifier.weight(1f).widthIn(min = 6.dp))
+            Box(Modifier.widthIn(max = 160.dp)) { botPicker() }
+            if (first.isNotEmpty()) { Spacer(Modifier.width(8.dp)); chips(first) }
+        }
+        if (second.isNotEmpty()) Row(horizontalArrangement = spacing) { chips(second) }
+    }
+}
+
+/** The pills' words (upstream `SessionPill`: subheadline, medium). */
+private val PillText = HQType.subheadline.copy(fontWeight = FontWeight.Medium)
+
+@Composable
+private fun Segment(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.height(30.dp).clip(CircleShape).let { if (on) it.background(HQColors.tint) else it }.tap(onClick = onClick).padding(horizontal = 10.dp)
+            .testTag("sessions.pills.${label.lowercase()}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = if (on) Color.White else HQColors.label2, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(label, style = PillText, color = if (on) Color.White else HQColors.label, maxLines = 1)
+    }
+}
+
+@Composable
+private fun Capsule(modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Row(
+        modifier.height(34.dp).let { if (selected) it.clip(CircleShape).background(HQColors.tint) else it.glass(CircleShape, 2.dp) }
+            .tap(onClick = onClick).padding(start = 12.dp, end = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { content() }
+}
+
+/** The active filters in one tappable line; tapping clears them (the chip's bot stays). */
+@Composable
+private fun FilterStrip(text: String, onClear: () -> Unit) {
+    Row(
+        Modifier.padding(start = 16.dp, top = 6.dp).height(32.dp).clip(CircleShape).background(HQColors.fill3).tap(onClick = onClear)
+            .padding(horizontal = 12.dp).testTag("sessions.strip"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.FilterList, null, tint = HQColors.tintText, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = HQType.subheadline, color = HQColors.tintText)
+        Spacer(Modifier.width(6.dp))
+        Icon(Icons.Rounded.Close, "Clear Filters", tint = HQColors.label2, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun NoMatches(onClear: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text("No Matching Chats", style = HQType.title3, color = HQColors.label)
+        Text("No chats match these filters.", style = HQType.body, color = HQColors.label2, modifier = Modifier.padding(top = 6.dp))
+        Text("Clear Filters", style = HQType.body, color = HQColors.tintText, modifier = Modifier.padding(top = 14.dp).tap(onClick = onClear))
+    }
+}
+
+/** A page's bar: a round Back and the page's name. */
+@Composable
+private fun PageBar(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlassCircleButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", onClick = onBack)
+        Text(title, style = HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+        Spacer(Modifier.width(44.dp))
+    }
+}
+
+/**
+ * A project page's top (upstream `ProjectPageHeader`): its mark and name (the name alone: the folder is in its own row),
+ * the working folder as people write it ("~/software/app"; a tap shows the exact path), the counts, and New Chat.
+ */
+@Composable
+private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, colors: Map<String, Int>, onNewChat: () -> Unit) {
+    val key = g.pageKey ?: SessionProjects.homeKey
+    val home = key == SessionProjects.homeKey
+    val name = projectLabel(key, names)
+    val folder = key.takeIf { !home && (it.startsWith("/") || it.startsWith("~")) }
+    var details by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).testTag("sessions.page")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ProjectTile(key, home, 48.dp, colors[key])
+            Spacer(Modifier.width(12.dp))
+            Text(name, style = HQType.title2, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
+        Row(
+            Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(HQColors.fill3)
+                .let { if (folder != null) it.tap { details = true } else it }.padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("sessions.page.folder"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Folder, null, tint = HQColors.label2, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (home) "Chats in no project" else folder?.let(::shortFolder) ?: "Working folder unavailable",
+                style = HQType.subheadline, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            if (folder != null) Icon(Icons.Outlined.Info, "Folder Details", tint = HQColors.label3, modifier = Modifier.size(18.dp))
+        }
+        val summary = listOfNotNull(
+            "${g.total} ${if (g.total == 1) "chat" else "chats"}",
+            if (g.needs > 0) "${g.needs} need you" else null,
+            if (g.busy > 0) "${g.busy} working" else null,
+            if (g.ready > 0) "${g.ready} new" else null,
+        ).joinToString(" · ")
+        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (g.verifiedEmpty) "No chats yet" else summary, style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.weight(1f))
+            Row(
+                Modifier.height(36.dp).glass(CircleShape, 2.dp).tap(onClick = onNewChat).padding(horizontal = 14.dp).testTag("sessions.page.new")
+                    .semantics { contentDescription = "New Chat in $name" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Edit, null, tint = HQColors.tintText, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("New Chat", style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tintText)
+            }
+        }
+    }
+    if (details && folder != null) {
+        val ui = LocalActionUi.current
+        HQAlertDialog(
+            onDismissRequest = { details = false },
+            title = { Text(name) },
+            text = { Text("Working folder\n$folder") },
+            confirmButton = { HQAlertButton(onClick = { details = false; ui.copy(folder) }) { Text("Copy Path") } },
+            dismissButton = { HQAlertButton(onClick = { details = false }) { Text("Done") } },
+        )
+    }
+}
+
+/** A folder as people write it: a home folder as "~" (upstream `ProjectPageHeader.shortFolder`). */
+internal fun shortFolder(path: String): String {
+    val parts = path.split('/').filter { it.isNotEmpty() }
+    return if ((path.startsWith("/Users/") || path.startsWith("/home/")) && parts.size >= 2) (listOf("~") + parts.drop(2)).joinToString("/") else path
+}
+
+/** Search: the loaded chats that match as you type, then the gateway's full-text hits with the match marked. */
+@Composable
+private fun SearchResults(
+    query: String,
+    local: List<SessionItem>,
+    search: SessionsCenter.Search,
+    botNames: Map<String, String>,
+    bots: List<net.sitekings.hermeshq.model.Bot>,
+    onOpenItem: (SessionItem) -> Unit,
+    onOpenHit: (net.sitekings.hermeshq.sessions.SessionSearchHit) -> Unit,
+) {
+    if (query.trim().length < 2) {
+        EmptyState("Search Chats", "Type at least two letters to search every message.")
+        return
+    }
+    val localKeys = local.map { it.profile + "/" + it.id }.toSet()
+    val hits = search.hits.filter { (it.profile + "/" + it.sessionId) !in localKeys || it.snippet.isNotBlank() }
+    LazyColumn(Modifier.fillMaxSize().testTag("sessions.search"), contentPadding = PaddingValues(bottom = TabBarClearance)) {
+        if (local.isNotEmpty()) {
+            item("h-local") { GroupHeader("Chats", local.size, null, onClick = null) }
+            items(local, key = { "l-" + it.profile + "/" + it.id }) { s ->
+                val bot = bots.firstOrNull { it.profile == s.profile }
+                HitLine(SessionListPipeline.displayTitle(s), null, query, botNames[s.profile], bot?.let { Head.forBot(it) } ?: Head.default(s.profile),
+                    RosterRules.listTime(((s.lastActive ?: 0.0) * 1000).toLong())) { onOpenItem(s) }
+            }
+        }
+        if (hits.isNotEmpty()) {
+            item("h-hits") { GroupHeader("Messages", hits.size, null, onClick = null) }
+            items(hits, key = { "s-" + it.profile + "/" + it.sessionId }) { h ->
+                val bot = bots.firstOrNull { it.profile == h.profile }
+                HitLine(h.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Untitled Chat", SessionSearch.matchSnippet(h.snippet, query), query,
+                    botNames[h.profile], bot?.let { Head.forBot(it) } ?: Head.default(h.profile),
+                    RosterRules.listTime(((h.lastActive ?: h.started ?: 0.0) * 1000).toLong())) { onOpenHit(h) }
+            }
+        }
+        item("status") {
+            val words = when {
+                search.searching -> "Searching…"
+                search.failed -> "Couldn’t search messages. Only loaded chats were searched."
+                search.answered && hits.isEmpty() && local.isEmpty() -> "No Results"
+                else -> null
+            }
+            words?.let { Text(it, style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.fillMaxWidth().padding(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun HitLine(title: String, snippet: String?, query: String, botName: String?, head: Head, time: String, onClick: () -> Unit) {
+    val tint = HQColors.tintText
+    Row(Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 20.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.Top) {
+        HeadView(head, 26.dp, Modifier.padding(top = 1.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Row {
+                Text(highlight(title, query, tint), style = HQType.body, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(time, style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(start = 8.dp))
+            }
+            if (snippet != null) Text(
+                buildAnnotatedString {
+                    SessionSearch.parts(snippet).forEach { (text, match) ->
+                        if (match) withStyle(SpanStyle(color = tint, fontWeight = FontWeight.SemiBold, background = tint.copy(alpha = 0.12f))) { append(text) } else append(text)
+                    }
+                },
+                style = HQType.subheadline, color = HQColors.label2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+            )
+            botName?.let { Text(it, style = HQType.footnote, color = HQColors.label3, modifier = Modifier.padding(top = 2.dp)) }
+        }
+    }
+}
+
+/** The query's words marked in a title. */
+private fun highlight(text: String, query: String, tint: Color) = buildAnnotatedString {
+    val words = query.lowercase().split(Regex("\\s+")).filter { it.length > 1 }
+    val lower = text.lowercase()
+    val marks = BooleanArray(text.length)
+    for (w in words) { var at = lower.indexOf(w); while (at >= 0) { for (i in at until minOf(text.length, at + w.length)) marks[i] = true; at = lower.indexOf(w, at + w.length) } }
+    var i = 0
+    while (i < text.length) {
+        val m = marks[i]; var j = i
+        while (j < text.length && marks[j] == m) j++
+        if (m) withStyle(SpanStyle(color = tint, fontWeight = FontWeight.SemiBold)) { append(text.substring(i, j)) } else append(text.substring(i, j))
+        i = j
+    }
+}
+

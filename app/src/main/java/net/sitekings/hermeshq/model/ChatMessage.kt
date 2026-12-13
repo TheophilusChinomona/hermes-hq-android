@@ -1,0 +1,61 @@
+package net.sitekings.hermeshq.model
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import net.sitekings.hermeshq.chat.attachments.MessageAttachment
+import kotlinx.serialization.json.JsonElement
+
+/** One bubble or notice in a chat (spec 03 §6). Immutable; the chat session replaces messages it changes. */
+@Serializable
+data class ChatMessage(
+    val id: String,
+    val role: Role,
+    val parts: List<Part>,
+    val timestamp: Double? = null,
+    val rowId: Long? = null,
+    val serverRowSpan: Int = 1,
+    val systemNotice: Boolean = false,
+    val attachmentRefs: List<String> = emptyList(),
+    val pending: Boolean = false,
+    val interim: Boolean = false,
+    val error: String? = null,
+    val deliveryFrom: String? = null,
+    /** A send whose delivery the app could not confirm. */
+    val unconfirmed: Boolean = false,
+    /** Your photos and files from this phone until the stored row replaces them. Never cached (no local paths on disk). */
+    @Transient val localAttachments: List<MessageAttachment> = emptyList(),
+) {
+    @Serializable
+    enum class Role { USER, ASSISTANT, SYSTEM }
+
+    val text: String get() = parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text }
+    val hasTools: Boolean get() = parts.any { it is Part.Tool }
+}
+
+@Serializable
+sealed class Part {
+    @Serializable
+    data class Text(val text: String, val timestamp: Double? = null, val open: Boolean = false) : Part()
+
+    @Serializable
+    data class Reasoning(val text: String, val open: Boolean = false) : Part()
+
+    @Serializable
+    data class Tool(
+        val toolCallId: String,
+        val toolName: String,
+        val argsText: String = "",
+        val args: JsonElement? = null,
+        val result: JsonElement? = null,
+        val isError: Boolean = false,
+        val completedAt: Double? = null,
+        val startedAt: Double? = null,
+        val durationS: Double? = null,
+        val inlineDiff: String? = null,
+        /** Settled at turn end without ever getting a result. */
+        val unavailable: Boolean = false,
+        val interrupted: Boolean = false,
+    ) : Part() {
+        val running: Boolean get() = result == null && completedAt == null && !unavailable && !interrupted
+    }
+}

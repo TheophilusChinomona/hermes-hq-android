@@ -1,0 +1,450 @@
+package net.sitekings.hermeshq.settings
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import net.sitekings.hermeshq.AppModel
+import net.sitekings.hermeshq.BuildConfig
+import net.sitekings.hermeshq.net.asStr
+import net.sitekings.hermeshq.ui.kit.HQColors
+import net.sitekings.hermeshq.ui.kit.HQType
+
+// ---- Appearance ------------------------------------------------------------------------------------------------
+
+@Composable
+internal fun AppearancePage(open: (SettingsRoute) -> Unit = {}, onBack: () -> Unit) {
+    val prefs = AppPrefs.get(LocalContext.current)
+    val theme by prefs.themeMode.collectAsState()
+    val size by prefs.chatTextSize.collectAsState()
+    val enter by prefs.sendOnEnter.collectAsState()
+    SettingsPage("Appearance", onBack) {
+        group("theme", header = "Light or Dark") {
+            ThemeMode.entries.forEach { m -> RadioRow(m.label, theme == m) { prefs.setThemeMode(m) } }
+        }
+        group("size", header = "Chat Text Size") {
+            ChatTextSize.entries.forEach { s -> RadioRow(s.label, size == s) { prefs.setChatTextSize(s) } }
+        }
+        group("keyboard", footer = "On: the keyboard’s Enter key sends. Off: it starts a new line.") {
+            SwitchRow("Send with Enter", enter) { prefs.setSendOnEnter(it) }
+        }
+        group("app", header = "App") {
+            NavRow("Tabs") { open(SettingsRoute.TabOrder) }
+            NavRow("App Icon", AppIcons.worn(LocalContext.current).title) { open(SettingsRoute.AppIcon) }
+        }
+    }
+}
+
+// ---- Chat ------------------------------------------------------------------------------------------------------
+
+private val CHAT_FONTS = listOf("OpenDyslexic", "Atkinson Hyperlegible", "Lexend", "Inter", "IBM Plex Sans", "Source Sans 3", "Noto Sans", "SF Pro Text")
+
+/** Settings › Chat (upstream `ChatSettingsPage`): how chats look and behave on this phone. */
+@Composable
+internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (SettingsRoute) -> Unit, onBack: () -> Unit) {
+    val prefs = AppPrefs.get(LocalContext.current)
+    val style by prefs.toolCallStyle.collectAsState()
+    val files by prefs.fileChanges.collectAsState()
+    val reactions by prefs.messageReactions.collectAsState()
+    val intro by prefs.introSplash.collectAsState()
+    val browser by prefs.fileBrowser.collectAsState()
+    val strip by prefs.sessionStrip.collectAsState()
+    val direction by prefs.textDirection.collectAsState()
+    val embeds by prefs.inlineEmbeds.collectAsState()
+    val allowed by prefs.embedAllowed.collectAsState()
+    val limit by prefs.attachmentLimitMb.collectAsState()
+    val asks by prefs.newChatAsksProject.collectAsState()
+    val tips by prefs.inAppTips.collectAsState()
+    val hearts by prefs.vibeHearts.collectAsState()
+    val config = store?.state?.collectAsState()?.value?.config
+    var pick by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(store) { store?.load() }
+    // Reopen Last Chat on Launch reads this phone's copy at launch, before the gateway answers.
+    LaunchedEffect(config) { val key = model.connection?.http?.account?.key; if (config != null && key != null) prefs.setResumeLastChat(key, LaunchChat.resumeFrom(config)) }
+    val font = ConfigPath.get(config, "desktop.font_family").asStr()?.takeIf { it.isNotBlank() } ?: "System"
+
+    SettingsPage("Chat", onBack) {
+        group("tools", header = "Tool Calls") {
+            NavRow("Tool Calls", style.label) { open(SettingsRoute.ToolCalls) }
+            NavRow("File Changes", files.label) { pick = "files" }
+        }
+        group("messages", header = "Messages", footer = "Message Reactions are iMessage-style emoji tapbacks: react to messages, and Hermes can react to yours.") {
+            SwitchRow("Message Reactions", reactions) { prefs.setMessageReactions(it) }
+            SwitchRow("Vibe Hearts", hearts) { prefs.setVibeHearts(it) }
+            SwitchRow("Greeting on Empty Chats", intro) { prefs.setIntroSplash(it) }
+            NavRow("Text Direction", direction.label) { pick = "direction" }
+            if (store != null) NavRow("Chat Font", font) { pick = "font" }
+        }
+        group("embeds", header = "Inline Embeds", footer = "Ask shows a link as a card until you allow its service. Always shows them all. Off keeps links as links.") {
+            NavRow("Inline Embeds", embeds.label) { pick = "embeds" }
+            if (allowed.isNotEmpty()) ActionRow("Reset ${allowed.size} Allowed ${if (allowed.size == 1) "Service" else "Services"}") { prefs.resetEmbedAllowed() }
+        }
+        group("files", header = "Files & Projects", footer = "File Browser puts a Files button at the top of chats that have a project folder.") {
+            SwitchRow("Files Button", browser) { prefs.setFileBrowser(it) }
+            SwitchRow("New Chat Asks for a Project", asks) { prefs.setNewChatAsksProject(it) }
+            NavRow("Largest Attachment", "$limit MB") { open(SettingsRoute.Attachments) }
+        }
+        group("app", header = "App") {
+            SwitchRow("Other Chats at the Top", strip) { prefs.setSessionStrip(it) }
+        }
+        // Startup & Models (upstream ChatSettingsPage): Reopen Last Chat is `display.resume_last_session` on the gateway.
+        group("startup", header = "Startup & Models") {
+            if (store != null) {
+                val account = model.connection?.http?.account?.key
+                val resume = if (config != null) LaunchChat.resumeFrom(config) else account?.let { prefs.resumeLastChat(it) } ?: true
+                SwitchRow("Reopen Last Chat on Launch", resume, help = "Saved on the computer running Hermes.") { on ->
+                    store.set("display.resume_last_session", JsonPrimitive(on))
+                    account?.let { prefs.setResumeLastChat(it, on) }
+                }
+            }
+            SwitchRow("In-App Tips", tips) { prefs.setInAppTips(it) }
+        }
+    }
+
+    when (pick) {
+        "files" -> ChoiceDialog("File Changes", FileChangesLook.entries.map { it.raw to it.label }, files.raw,
+            onPick = { v -> prefs.setFileChanges(FileChangesLook.from(v)); pick = null }, onDismiss = { pick = null })
+        "direction" -> ChoiceDialog("Text Direction", TextDirection.entries.map { it.raw to it.label }, direction.raw,
+            onPick = { v -> prefs.setTextDirection(TextDirection.from(v)); pick = null }, onDismiss = { pick = null })
+        "embeds" -> ChoiceDialog("Inline Embeds", EmbedMode.entries.map { it.raw to it.label }, embeds.raw,
+            onPick = { v -> prefs.setInlineEmbeds(EmbedMode.from(v)); pick = null }, onDismiss = { pick = null })
+        "font" -> ChoiceDialog(
+            "Chat Font", listOf("" to "System") + CHAT_FONTS.map { it to it }, if (font == "System") "" else font,
+            onPick = { v ->
+                store?.set("desktop.font_family", JsonPrimitive(v))
+                prefs.rememberChatFont("default", v)
+                pick = null
+            },
+            onDismiss = { pick = null },
+            extra = { Text("Choose a font for chat, or pick System. It’s saved with this profile’s settings on your gateway.", style = HQType.footnote, color = HQColors.label2) },
+        )
+    }
+}
+
+@Composable
+fun ToolCallsPage(onBack: () -> Unit) {
+    val prefs = AppPrefs.get(LocalContext.current)
+    val style by prefs.toolCallStyle.collectAsState()
+    val after by prefs.toolCallsAfterReply.collectAsState()
+    SettingsPage("Tool Calls", onBack) {
+        group("style", header = "While a Bot Works") {
+            ToolCallStyle.entries.forEach { s -> RadioRow(s.label, style == s, help = s.detail) { prefs.setToolCallStyle(s) } }
+        }
+        group("after", header = "After the Reply") {
+            ToolCallsAfterReply.entries.forEach { a -> RadioRow(a.label, after == a) { prefs.setToolCallsAfterReply(a) } }
+        }
+    }
+}
+
+@Composable
+fun LargestAttachmentPage(onBack: () -> Unit) {
+    val prefs = AppPrefs.get(LocalContext.current)
+    val mb by prefs.attachmentLimitMb.collectAsState()
+    SettingsPage("Largest Attachment", onBack) {
+        group(
+            "limit",
+            footer = "The largest file HQ attaches or previews, in MB. Up to 32, which is the default. Set on this device only, whichever profile it applies to.",
+        ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("$mb MB", style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
+                BarButton("−", enabled = mb > AppPrefs.ATTACHMENT_RANGE.first) { prefs.setAttachmentLimitMb(mb - 1) }
+                androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp))
+                BarButton("+", enabled = mb < AppPrefs.ATTACHMENT_RANGE.last) { prefs.setAttachmentLimitMb(mb + 1) }
+            }
+            if (mb != AppPrefs.ATTACHMENT_DEFAULT_MB) ActionRow("Use Default") { prefs.setAttachmentLimitMb(AppPrefs.ATTACHMENT_DEFAULT_MB) }
+        }
+    }
+}
+
+// ---- Notifications ---------------------------------------------------------------------------------------------
+
+@Composable
+fun NotificationsPage(model: AppModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val keep by model.alertPrefs.keepConnected.collectAsState()
+    val previews by model.alertPrefs.previews.collectAsState()
+    val allowed = rememberPermission(context, if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null)
+    SettingsPage("Notifications", onBack) {
+        group("system", footer = if (allowed) null else "Notifications are off for HQ in Android Settings.") {
+            NavRow("Allow Notifications", if (allowed) "On" else "Off") { openAppSettings(context) }
+        }
+        group("alerts", footer = "Stay Connected keeps HQ linked to your gateway in the background so replies and questions reach you. It shows a quiet ongoing notification.") {
+            SwitchRow("Stay Connected", keep) { model.setKeepConnected(it) }
+            SwitchRow("Show Previews", previews) { model.alertPrefs.setPreviews(it) }
+        }
+    }
+}
+
+// ---- Sounds & Haptics ------------------------------------------------------------------------------------------
+
+@Composable
+fun SoundsHapticsPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = AppPrefs.get(context)
+    val sound by prefs.completionSound.collectAsState()
+    val variant by prefs.completionSoundVariant.collectAsState()
+    val haptics by prefs.haptics.collectAsState()
+    val saver by prefs.powerSaver.collectAsState()
+    SettingsPage("Sounds & Haptics", onBack) {
+        group("sound", header = "Sounds", footer = "Plays when a bot’s reply finishes.") {
+            SwitchRow("Completion Sound", sound) { prefs.setCompletionSound(it) }
+        }
+        if (sound) group("variant", header = "Sound") {
+            CompletionSoundVariant.entries.forEach { v ->
+                RadioRow(v.label, variant == v) { prefs.setCompletionSoundVariant(v); CompletionCue.preview(v.id) }
+            }
+        }
+        group("haptics", header = "Haptics") { SwitchRow("Haptics", haptics) { prefs.setHaptics(it) } }
+        group("power", header = "Power Saver", footer = "Automatic keeps moving decorations still while Android’s Battery Saver is on.") {
+            PowerSaverMode.entries.forEach { m -> RadioRow(m.label, saver == m) { prefs.setPowerSaver(m) } }
+        }
+    }
+}
+
+// ---- Device Access ---------------------------------------------------------------------------------------------
+
+/** What HQ may use on this phone: Android's runtime permissions, each opened in Android Settings to change. */
+object DeviceAccess {
+    data class Item(val title: String, val permission: String?)
+
+    val items: List<Item> = listOfNotNull(
+        Item("Notifications", if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null),
+        Item("Microphone", Manifest.permission.RECORD_AUDIO),
+        Item("Camera", Manifest.permission.CAMERA),
+        Item("Photos", if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE),
+        Item("Location", Manifest.permission.ACCESS_FINE_LOCATION),
+        Item("Contacts", Manifest.permission.READ_CONTACTS),
+        Item("Calendars", Manifest.permission.READ_CALENDAR),
+    )
+
+    fun granted(context: Context, permission: String?): Boolean =
+        permission == null || ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    /** "5 On" for the Settings row. */
+    fun summary(context: Context): String = "${items.count { granted(context, it.permission) }} On"
+}
+
+@Composable
+fun DeviceAccessPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    ResumeEffect { tick++ }
+    SettingsPage("Device Access", onBack) {
+        group("access", footer = "What HQ can use on this phone. Change one in Android Settings.") {
+            @Suppress("UNUSED_EXPRESSION") tick
+            DeviceAccess.items.forEach { i ->
+                NavRow(i.title, if (DeviceAccess.granted(context, i.permission)) "On" else "Off") { openAppSettings(context) }
+            }
+        }
+    }
+}
+
+private fun openAppSettings(context: Context) {
+    runCatching {
+        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+@Composable
+private fun rememberPermission(context: Context, permission: String?): Boolean {
+    var tick by remember { mutableIntStateOf(0) }
+    ResumeEffect { tick++ }
+    return remember(tick) { DeviceAccess.granted(context, permission) }
+}
+
+/** Runs [onResume] each time the screen comes back (a trip to Android Settings). */
+@Composable
+private fun ResumeEffect(onResume: () -> Unit) {
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) onResume() }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+}
+
+// ---- About -----------------------------------------------------------------------------------------------------
+
+@Composable
+fun AboutPage(api: SettingsApi?, onDiagnostics: () -> Unit = {}, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var version by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(api) {
+        version = api?.let { runCatching { it.hermesVersion() }.getOrNull() }
+    }
+    val (updates, updateDialogs) = rememberUpdatesUi()
+    SettingsPage("About", onBack) {
+        group("versions", footer = "Your personal agent, based on Hermes Agent by Nous Research (MIT).") {
+            InfoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            InfoRow("Hermes on Your Gateway", version ?: "Unavailable")
+        }
+        updatesGroup(updates)
+        group("links") {
+            NavRow("Support") { openUrl(context, "https://gethermeshq.com/support") }
+            NavRow("Privacy Policy") { openUrl(context, "https://gethermeshq.com/privacy") }
+        }
+        group("troubleshooting", header = "Troubleshooting") { NavRow("Diagnostics") { onDiagnostics() } }
+    }
+    updateDialogs()
+}
+
+internal fun openUrl(context: Context, url: String) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+// ---- Backup & Reset --------------------------------------------------------------------------------------------
+
+/**
+ * Backup & Reset (upstream `BackupResetPage`): export the gateway's settings as JSON (shared from this phone), import
+ * them back, reset them to Hermes's defaults, and reset this phone's own preferences.
+ */
+@Composable
+fun BackupResetPage(api: SettingsApi, store: ConfigStore, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var done by remember { mutableStateOf<String?>(null) }
+
+    fun run(title: String, ok: String, work: suspend () -> Unit) {
+        busy = true
+        scope.launch {
+            try { work(); Haptics.success(context); done = ok; store.load(force = true) } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Haptics.error(context); failure = title to SettingsApi.errorText(e)
+            } finally { busy = false }
+        }
+    }
+
+    SettingsPage("Backup & Reset", onBack) {
+        group("backup", header = "Backup", footer = "Exports this gateway’s settings as a file you can keep or share. Keys and passwords aren’t in it.") {
+            ActionRow("Export Settings", enabled = !busy) {
+                run("Couldn’t Export Settings", "Settings exported.") {
+                    val json = api.config().toString()
+                    val send = Intent(Intent.ACTION_SEND).setType("application/json")
+                        .putExtra(Intent.EXTRA_SUBJECT, "hermes-settings.json").putExtra(Intent.EXTRA_TEXT, json)
+                    context.startActivity(Intent.createChooser(send, "Export Settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+            ActionRow("Import Settings…", enabled = !busy) { importing = true }
+        }
+        group("reset", header = "Reset", footer = "Reset to Defaults puts this gateway’s settings back to Hermes’s own. Reset App Settings clears this phone’s choices (look, sounds, chat).") {
+            ActionRow("Reset to Defaults", destructive = true, enabled = !busy) { confirm = "gateway" }
+            ActionRow("Reset App Settings", destructive = true, enabled = !busy) { confirm = "app" }
+        }
+        done?.let { item { SectionFooter(it) } }
+    }
+
+    if (importing) TextEditDialog(
+        title = "Import Settings", initial = "", placeholder = "Paste exported settings (JSON)", multiline = true, saveLabel = "Import",
+        validate = { t -> if (runCatching { kotlinx.serialization.json.Json.parseToJsonElement(t) as JsonObject }.isSuccess) null else "That isn’t a settings file." },
+        onSave = { t ->
+            importing = false
+            val patch = kotlinx.serialization.json.Json.parseToJsonElement(t) as JsonObject
+            run("Couldn’t Import Settings", "Settings imported.") { api.saveConfig(patch) }
+        },
+        onDismiss = { importing = false },
+    )
+    when (confirm) {
+        "gateway" -> ConfirmDialog(
+            "Reset to Defaults?", "Every setting on this gateway goes back to Hermes’s default. Keys, bots and chats stay.", "Reset", destructive = true,
+            onConfirm = {
+                confirm = null
+                run("Couldn’t Reset Settings", "Settings reset to defaults.") { (api.defaults() as? JsonObject)?.let { api.saveConfig(it) } }
+            },
+            onDismiss = { confirm = null },
+        )
+        "app" -> ConfirmDialog(
+            "Reset App Settings?", "This phone’s look, sounds and chat choices go back to their defaults.", "Reset", destructive = true,
+            onConfirm = { confirm = null; AppPrefs.get(context).resetAll(); done = "App settings reset." },
+            onDismiss = { confirm = null },
+        )
+    }
+    failure?.let { (t, m) -> FailureAlert(t, m, null) { failure = null } }
+}
+
+// ---- Sessions (Workspace & Tasks) ------------------------------------------------------------------------------
+
+/** Default Project Folder (kept on this phone, checked on the gateway) and Auto-Archive (the gateway's config). */
+@Composable
+fun SessionsPage(model: AppModel, store: ConfigStore, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = AppPrefs.get(context)
+    val scope = rememberCoroutineScope()
+    val state by store.state.collectAsState()
+    val account = model.connection?.http?.account?.key ?: ""
+    var folder by remember { mutableStateOf(prefs.defaultProjectFolder(account, "default") ?: "") }
+    var editFolder by remember { mutableStateOf(false) }
+    var editDays by remember { mutableStateOf(false) }
+    var folderError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(store) { store.load() }
+    val archive = ConfigPath.get(state.config, "sessions.auto_archive").asStr() == "true"
+    val days = ConfigPath.get(state.config, "sessions.auto_archive_days").asStr() ?: "30"
+
+    SettingsPage("Sessions", onBack) {
+        configStatus(state, store)
+        group(
+            "folder", header = "Default Project Folder",
+            footer = folderError ?: "New chats start in this folder on your gateway computer unless you pick another. Leave it empty to use the gateway’s workspace. Kept on this phone.",
+        ) {
+            NavRow("Folder", folder.ifEmpty { "Not set" }) { editFolder = true }
+        }
+        if (state.config != null) group("archive", header = "Auto-Archive", footer = "Pinned chats are never archived, and nothing is deleted.") {
+            SwitchRow("Auto-Archive Stale Chats", archive) { store.set("sessions.auto_archive", JsonPrimitive(it)) }
+            if (archive) NavRow("Archive After", "$days days") { editDays = true }
+        }
+    }
+    if (editFolder) TextEditDialog(
+        title = "Default Project Folder", initial = folder, placeholder = "/Users/you/Projects/app",
+        onSave = { path ->
+            editFolder = false
+            val clean = path.trim()
+            if (clean.isEmpty()) { folder = ""; folderError = null; prefs.setDefaultProjectFolder(account, "default", null); return@TextEditDialog }
+            scope.launch {
+                val ok = runCatching {
+                    model.connection?.http?.request("GET", "/api/fs/list", listOf("path" to clean, "profile" to "default"))?.status in 200..299
+                }.getOrDefault(false)
+                if (ok) { folder = clean; folderError = null; prefs.setDefaultProjectFolder(account, "default", clean) }
+                else folderError = "Couldn’t open the folder."
+            }
+        },
+        onDismiss = { editFolder = false },
+    )
+    if (editDays) TextEditDialog(
+        title = "Archive After", initial = days, numeric = true, help = "Days without a message.",
+        validate = { v -> if ((v.toIntOrNull() ?: 0) in 1..3650) null else "Enter a number of days from 1 to 3650." },
+        onSave = { v -> editDays = false; store.set("sessions.auto_archive_days", JsonPrimitive(v.toInt())) },
+        onDismiss = { editDays = false },
+    )
+}

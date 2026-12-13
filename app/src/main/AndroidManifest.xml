@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Settings › About › Updates: HQ installs its own verified updates (update/AppUpdates.kt) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- [voice] voice memos, Talk, dictation; Talk keeps going off screen (3x-talk-background.md) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <queries>
+        <!-- the phone's own voice reads replies when the computer's can't (TextToSpeech, 3x-talk §7.7) -->
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
+    <!-- [/voice] -->
+
+    <application
+        android:name=".HermesApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.HermesHQ">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- Settings › Appearance › App Icon (iOS alternate icons): the launcher entry is one of these aliases; exactly
+             one is enabled (AppIcons.kt). Halo, the app's own icon, is the default. -->
+        <activity-alias
+            android:name=".AppIconHalo"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconHermes"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_hermes"
+            android:roundIcon="@mipmap/ic_alt_hermes"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconFeather"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_feather"
+            android:roundIcon="@mipmap/ic_alt_feather"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconPearl"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_pearl"
+            android:roundIcon="@mipmap/ic_alt_pearl"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconBlackWhite"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_blackwhite"
+            android:roundIcon="@mipmap/ic_alt_blackwhite"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconShapes"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_shapes"
+            android:roundIcon="@mipmap/ic_alt_shapes"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconMatrix"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_matrix"
+            android:roundIcon="@mipmap/ic_alt_matrix"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconRobot"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_robot"
+            android:roundIcon="@mipmap/ic_alt_robot"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconFlux"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_flux"
+            android:roundIcon="@mipmap/ic_alt_flux"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconAfterimage"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_afterimage"
+            android:roundIcon="@mipmap/ic_alt_afterimage"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconReplyCut"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_replycut"
+            android:roundIcon="@mipmap/ic_alt_replycut"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconTurntaking"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_turntaking"
+            android:roundIcon="@mipmap/ic_alt_turntaking"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconSwoop"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_swoop"
+            android:roundIcon="@mipmap/ic_alt_swoop"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AppIconSilhouette"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_alt_silhouette"
+            android:roundIcon="@mipmap/ic_alt_silhouette"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- Opens and shares chat photos and files with other apps (read-only grants, spec 1x-attachments §9.5, §10). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <!-- [voice] the spoken conversation while HQ is off screen -->
+        <service
+            android:name=".voice.TalkService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback" />
+        <service
+            android:name=".notify.ConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+        <receiver
+            android:name=".notify.ApprovalReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

@@ -1,0 +1,203 @@
+package net.sitekings.hermeshq.voice
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import net.sitekings.hermeshq.net.GatewayError
+import net.sitekings.hermeshq.net.GatewayHttp
+import net.sitekings.hermeshq.net.HttpBase
+import net.sitekings.hermeshq.net.asObj
+import net.sitekings.hermeshq.net.bool
+import net.sitekings.hermeshq.net.str
+import net.sitekings.hermeshq.net.toGatewayError
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * The voice calls (docs/spec/3x-talk.md §3, 1x-voice §4.2 (e)(f)), ported from upstream VoiceGateway.swift. Stateless
+ * but for the voice settings kept 60 s per account and profile. Never `/api/audio/voice-config`, `voice.*` or `wake.*`.
+ */
+object VoiceGateway {
+    private class Kept(val config: TalkConfig, val at: Long)
+    private val kept = ConcurrentHashMap<String, Kept>()
+    private const val CONFIG_LIFETIME_MS = 60_000L
+    private val sttFlights = ConcurrentHashMap<String, Deferred<Boolean>>()
+
+    private fun key(http: GatewayHttp, profile: String?) = "${http.account.key}|${profile.orEmpty()}"
+
+    /** The voice settings a conversation or a dictation needs (§3.1). A failed read answers the defaults. */
+    suspend fun config(http: GatewayHttp, profile: String?, now: Long = System.currentTimeMillis()): TalkConfig {
+        val k = key(http, profile)
+        // "Speech to Text is off" is never answered from memory: the person may have just turned it on.
+        kept[k]?.let { if (now - it.at < CONFIG_LIFETIME_MS && it.config.sttEnabled) return it.config }
+        val value: JsonElement = try {
+            http.json("GET", "/api/config", VoiceWire.profileQuery(profile), timeoutS = 15)
+        } catch (e: Exception) {
+            VoiceEvents.note("voice config read failed: using defaults")
+            return TalkConfig()
+        }
+        val config = TalkConfig.from(value)
+        kept[k] = Kept(config, now)
+        return config
+    }
+
+    /** What is already known without asking (the voice options menu reads it). Unknown is null and counts as on. */
+    fun knownConfig(http: GatewayHttp, profile: String?): TalkConfig? = kept[key(http, profile)]?.config
+
+    fun forgetConfig() { kept.clear(); PhoneVoiceFallback.forget() }
+
+    /**
+     * A memo's STT lookup (1x-voice §4.2 (e)): `stt.enabled !== false` means on; any failure counts as on. Concurrent
+     * lookups for one profile share one request; nothing is cached across sends.
+     */
+    suspend fun memoSttEnabled(http: GatewayHttp, profile: String, scope: CoroutineScope): Boolean {
+        val k = key(http, profile)
+        val flight = sttFlights[k] ?: scope.async {
+            try {
+                val v = http.json("GET", "/api/config", VoiceWire.profileQuery(profile), timeoutS = 20)
+                TalkConfig.bool(TalkConfig.at(v, "stt", "enabled")) != false
+            } catch (e: Exception) {
+                true
+            } finally {
+                sttFlights.remove(k)
+            }
+        }.also { sttFlights[k] = it }
+        return flight.await()
+    }
+
+    /** The memo transcription deadline: clamp(data-URL length × 0.1 ms, 180 s, 600 s) (1x-voice §4.2 (f)). */
+    fun memoTranscribeTimeoutS(bytes: Long): Long = ((bytes * 4 / 3) / 10_000).coerceIn(180, 600)
+
+    /** Speech to text (§3.2). Empty words are an answer, not a failure. Words are never logged. */
+    suspend fun transcribe(http: GatewayHttp, file: File, mime: String, profile: String?, timeoutS: Long = VoiceWire.TRANSCRIBE_TIMEOUT_S): Result<String> {
+        val started = System.currentTimeMillis()
+        return try {
+            val body = withContext(Dispatchers.IO) { VoiceWire.transcribeBody(file.readBytes(), mime) }
+            val answer = postJson(http, VoiceWire.TRANSCRIBE, VoiceWire.profileQuery(profile), body.toString(), timeoutS)
+            val o = answer.second?.asObj()
+            if (!answer.first) {
+                val said = o?.let { it.str("detail") ?: it.str("error") }
+                VoiceEvents.note("transcription failed (${System.currentTimeMillis() - started} ms)")
+                return Result.failure(VoiceFailure(said ?: "Transcription failed on the gateway.", "HTTP ${answer.third}"))
+            }
+            if (o == null) return Result.failure(VoiceFailure("Your gateway’s answer wasn’t understood."))
+            if (o.bool("ok") == false) {
+                VoiceEvents.note("transcription refused by the gateway")
+                return Result.failure(VoiceFailure(o.str("detail") ?: o.str("error") ?: "The gateway could not transcribe that."))
+            }
+            VoiceEvents.note("transcription answered (${System.currentTimeMillis() - started} ms)")
+            Result.success(o.str("transcript").orEmpty().trim())
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            VoiceEvents.note("transcription failed (${System.currentTimeMillis() - started} ms)")
+            Result.failure(VoiceWire.failure(e, "transcribe what you said"))
+        }
+    }
+
+    class SpeechClip(val bytes: ByteArray, val mime: String)
+
+    /** One clip of speech (§3.4). Throws [VoiceFailure]; an unplayable kind is named in the reason. */
+    suspend fun speak(http: GatewayHttp, text: String, profile: String?): SpeechClip {
+        try {
+            val body = buildJsonObject { put("text", text) }.toString()
+            val (ok, json, status) = postJson(http, VoiceWire.SPEAK, VoiceWire.profileQuery(profile), body, VoiceWire.SPEAK_TIMEOUT_S)
+            val o = json?.asObj()
+            if (!ok) throw VoiceFailure(o?.let { it.str("detail") ?: it.str("error") } ?: "Your gateway couldn’t make speech (HTTP $status).", "HTTP $status")
+            o ?: throw VoiceFailure("Your gateway’s answer wasn’t understood.")
+            if (o.bool("ok") == false) throw VoiceFailure(o.str("detail") ?: o.str("error") ?: "The gateway could not make speech.")
+            val decoded = o.str("data_url")?.let(VoiceWire::decodeDataUrl) ?: throw VoiceFailure("Your gateway sent no audio.")
+            val mime = o.str("mime_type") ?: decoded.second
+            if (!VoiceWire.canPlay(mime)) throw VoiceFailure(VoiceWire.unplayable(mime), "unplayable")
+            return SpeechClip(decoded.first, mime)
+        } catch (e: VoiceFailure) {
+            throw e
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw VoiceWire.failure(e, "speak the reply")
+        }
+    }
+
+    private val leaseLines = ConcurrentHashMap<String, Job>()
+
+    /** Hold or release a warm-up lease (§3.5): fired and forgotten, in order per kind; a failure is only logged. */
+    fun lease(http: GatewayHttp, scope: CoroutineScope, kind: VoiceWire.LeaseKind, lease: VoiceWire.Lease, active: Boolean, installId: String, profile: String? = null) {
+        val body = VoiceWire.leaseBody(active, VoiceWire.leaseName(lease, installId))
+        val line = "${http.account.key}|${kind.raw}"
+        synchronized(leaseLines) {
+            val before = leaseLines[line]
+            leaseLines[line] = scope.launch(Dispatchers.IO) {
+                before?.join()
+                try {
+                    val a = http.request("POST", "/api/audio/${kind.raw}-lease", VoiceWire.profileQuery(profile), body, timeoutS = 60)
+                    if (!a.ok) VoiceEvents.note("${kind.raw} lease ${if (active) "hold" else "release"} failed: HTTP ${a.status}")
+                } catch (e: Exception) {
+                    VoiceEvents.note("${kind.raw} lease ${if (active) "hold" else "release"} failed: ${VoiceWire.failure(e, "warm up voice").reason}")
+                }
+            }
+        }
+    }
+
+    /** Opens `/api/audio/speak-stream` with a fresh ticket (§3.3). */
+    suspend fun speakSocket(http: GatewayHttp, profile: String?, listener: WebSocketListener): WebSocket {
+        val ticket = http.wsTicket()
+        val httpUrl = http.url(VoiceWire.SPEAK_STREAM, VoiceWire.profileQuery(profile) + ("ticket" to ticket)).toString()
+        val url = VoiceWire.socketUrl(httpUrl) ?: throw VoiceFailure("This gateway’s address can’t carry speech.")
+        val client = http.client.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
+        return client.newWebSocket(Request.Builder().url(url).build(), listener)
+    }
+
+    /**
+     * POSTs JSON with this account's auth and a deadline that may pass the shared client's 120 s clamp (a long memo's
+     * transcription). A Hermes-written 401 renews once and retries once. Returns (ok, json, status).
+     */
+    private suspend fun postJson(http: GatewayHttp, path: String, query: List<Pair<String, String>>, body: String, timeoutS: Long): Triple<Boolean, JsonElement?, Int> {
+        if (timeoutS <= 120) {
+            val a = http.request("POST", path, query, net.sitekings.hermeshq.net.HermesJson.parseToJsonElement(body), timeoutS)
+            return Triple(a.ok, a.json(), a.status)
+        }
+        val c = http.client.newBuilder().callTimeout(timeoutS, TimeUnit.SECONDS).readTimeout(timeoutS, TimeUnit.SECONDS).build()
+        fun build(): Request {
+            val rb = Request.Builder().url(http.url(path, query)).post(body.toRequestBody("application/json".toMediaType()))
+            http.account.nous?.let { rb.header("Authorization", "Bearer ${it.accessToken}") }
+            return rb.build()
+        }
+        var a = try { HttpBase.send(c, build(), 1L shl 20) } catch (e: IOException) { throw e.toGatewayError() }
+        if (a.status == 401 && a.hermesWritten) {
+            http.refresh()
+            a = try { HttpBase.send(c, build(), 1L shl 20) } catch (e: IOException) { throw e.toGatewayError() }
+            if (a.status == 401 || a.status == 403) throw GatewayError("auth-rejected", "Sign in again.", a.status)
+        }
+        http.saveCookiesIfChanged()
+        return Triple(a.ok, a.json(), a.status)
+    }
+}
+
+/**
+ * The computer's voice failed for this gateway and profile: later replies start on the phone's voice for 30 minutes
+ * (§7.7). A slow computer is never remembered, only an error answer.
+ */
+object PhoneVoiceFallback {
+    private const val LIFETIME_MS = 30 * 60_000L
+    private val failed = ConcurrentHashMap<String, Long>()
+    private val told = ConcurrentHashMap.newKeySet<String>()
+
+    fun remember(key: String, now: Long = System.currentTimeMillis()) { failed[key] = now }
+    fun active(key: String, now: Long = System.currentTimeMillis()): Boolean = failed[key]?.let { now - it < LIFETIME_MS } ?: false
+    /** True the first time per key while the app runs: the notice is shown once. */
+    fun tell(key: String): Boolean = told.add(key)
+    fun forget() { failed.clear() }
+}

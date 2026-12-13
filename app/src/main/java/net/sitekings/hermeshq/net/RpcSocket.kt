@@ -1,0 +1,246 @@
+package net.sitekings.hermeshq.net
+
+import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * One `/api/ws` socket: JSON-RPC 2.0 over text frames (spec 01 §10–12).
+ *
+ * The socket is single-use: when it closes, [GatewayConnection] dials a new one with a fresh ticket.
+ * Pending calls fail at once on close; the caller decides whether to retry.
+ */
+class RpcSocket(
+    private val http: OkHttpClient,
+    private val url: String,
+    private val scope: CoroutineScope,
+    private val onEvent: (GatewayEvent) -> Unit,
+    private val onServerRequest: (ServerRequest) -> Unit,
+    private val onReady: (JsonObject) -> Unit,
+    private val onClosed: (code: Int, reason: String, openedAtMs: Long?) -> Unit,
+) {
+    enum class State { CONNECTING, OPEN, CLOSED }
+
+    private val _state = MutableStateFlow(State.CONNECTING)
+    val state: StateFlow<State> = _state
+
+    private val nextId = AtomicInteger(1)
+    private val heartbeatN = AtomicInteger(0)
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
+    private val lastInboundMs = AtomicLong(System.currentTimeMillis())
+    private var ws: WebSocket? = null
+    private var heartbeatJob: Job? = null
+    private var openedAtMs: Long? = null
+    private val opened = CompletableDeferred<Unit>()
+    @Volatile private var closedReported = false
+
+    /** Dials and waits for the handshake (15 s, spec 01 §13.1). */
+    suspend fun connect() {
+        val request = Request.Builder().url(url).build()
+        ws = http.newWebSocket(request, Listener())
+        try {
+            withTimeout(15_000) { opened.await() }
+        } catch (e: TimeoutCancellationException) {
+            close(1006, "connect timed out")
+            throw RpcTransportException("timeout")
+        }
+    }
+
+    /** Sends a request and waits for its answer. Timeouts follow spec 01 §11.2. */
+    suspend fun call(method: String, params: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = 30_000): JsonElement {
+        if (_state.value != State.OPEN) throw RpcTransportException("not connected")
+        val id = nextId.getAndIncrement()
+        val waiter = CompletableDeferred<JsonElement>()
+        pending[id.toString()] = waiter
+        val frame = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", id)
+            put("method", method)
+            put("params", params)
+        }
+        if (ws?.send(frame.toString()) != true) {
+            pending.remove(id.toString())
+            throw RpcTransportException("socket closed")
+        }
+        return try {
+            withTimeout(timeoutMs) { waiter.await() }
+        } catch (e: TimeoutCancellationException) {
+            throw RpcTransportException("request timed out after ${timeoutMs / 1000}s: $method")
+        } finally {
+            pending.remove(id.toString())
+        }
+    }
+
+    /** Answers a server request exactly once (spec 01 §11.6). */
+    fun answer(requestId: String, result: JsonObject): Boolean {
+        val frame = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", requestId)
+            put("result", result)
+        }
+        return ws?.send(frame.toString()) == true
+    }
+
+    fun answerError(requestId: String, code: Int, message: String): Boolean {
+        val frame = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", requestId)
+            put("error", buildJsonObject { put("code", code); put("message", message) })
+        }
+        return ws?.send(frame.toString()) == true
+    }
+
+    fun close(code: Int = 1000, reason: String = "") {
+        ws?.close(code, reason)
+        finish(code, reason)
+    }
+
+    /** Milliseconds since anything arrived on this socket. */
+    fun silenceMs(): Long = System.currentTimeMillis() - lastInboundMs.get()
+
+    private fun startHeartbeat() {
+        // gateway.ping every 15 s; liveness = any inbound frame; 45 s of silence kills the socket (spec 01 §12.2).
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive && _state.value == State.OPEN) {
+                delay(15_000)
+                if (silenceMs() > 45_000) {
+                    Log.i(TAG, "heartbeat silence; closing")
+                    ws?.cancel()
+                    finish(1006, "WebSocket heartbeat acknowledgement timed out")
+                    break
+                }
+                val frame = buildJsonObject {
+                    put("jsonrpc", "2.0")
+                    put("id", "heartbeat-${heartbeatN.incrementAndGet()}")
+                    put("method", "gateway.ping")
+                    put("params", JsonObject(emptyMap()))
+                }
+                ws?.send(frame.toString())
+            }
+        }
+    }
+
+    private fun finish(code: Int, reason: String) {
+        if (closedReported) return
+        closedReported = true
+        _state.value = State.CLOSED
+        heartbeatJob?.cancel()
+        if (!opened.isCompleted) opened.completeExceptionally(RpcTransportException("WebSocket closed during handshake: code $code"))
+        val failure = RpcTransportException("socket closed ($code)")
+        pending.values.forEach { it.completeExceptionally(failure) }
+        pending.clear()
+        onClosed(code, reason, openedAtMs)
+    }
+
+    private fun handle(text: String) {
+        lastInboundMs.set(System.currentTimeMillis())
+        if (text.isBlank()) return
+        val frame = runCatching { HermesJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+        val method = frame.str("method")
+        val idEl = frame.idElement()
+        when {
+            method == "event" -> {
+                val params = frame.obj("params") ?: return
+                val type = params.str("type") ?: return
+                val event = GatewayEvent(
+                    type = type,
+                    sessionId = params.str("session_id") ?: "",
+                    payload = params.obj("payload") ?: JsonObject(emptyMap()),
+                    seq = params.long("seq"),
+                )
+                if (type == "gateway.ready") {
+                    if (event.payload.bool("heartbeat") == true) startHeartbeat()
+                    onReady(event.payload)
+                }
+                onEvent(event)
+            }
+            method != null && idEl is JsonPrimitive && idEl.isString -> {
+                onServerRequest(ServerRequest(idEl.content, method, frame.obj("params") ?: JsonObject(emptyMap())))
+            }
+            idEl != null && method == null -> {
+                val key = idEl.idString() ?: return
+                val waiter = pending[key] ?: return // heartbeats and timed-out calls land here
+                val error = frame.obj("error")
+                if (error != null) {
+                    waiter.completeExceptionally(
+                        RpcException(error.int("code"), error.str("message") ?: "Hermes RPC failed", error["data"])
+                    )
+                } else {
+                    val result = frame["result"] ?: JsonObject(emptyMap())
+                    // open_requests ride on resume/activate/events.since results; deliver before the caller (§11.3).
+                    (result as? JsonObject)?.arr("open_requests")?.forEach { entry ->
+                        val o = entry.asObj() ?: return@forEach
+                        val rid = o.str("id") ?: return@forEach
+                        val m = o.str("method") ?: return@forEach
+                        onServerRequest(ServerRequest(rid, m, o.obj("params") ?: JsonObject(emptyMap()), replayed = true))
+                    }
+                    waiter.complete(result)
+                }
+            }
+        }
+    }
+
+    private inner class Listener : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            openedAtMs = System.currentTimeMillis()
+            lastInboundMs.set(System.currentTimeMillis())
+            _state.value = State.OPEN
+            opened.complete(Unit)
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+            finish(code, reason.take(123))
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = finish(code, reason.take(123))
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val reason = when (response?.code) {
+                401 -> "auth-rejected"
+                403 -> "host-rejected"
+                503 -> "unavailable"
+                else -> t.message ?: "failure"
+            }
+            finish(1006, reason)
+        }
+    }
+
+    companion object {
+        private const val TAG = "RpcSocket"
+    }
+}
+
+/** The event stream buffer every consumer shares; slow collectors never block the socket. */
+internal fun <T> eventFlow(): MutableSharedFlow<T> =
+    MutableSharedFlow(replay = 0, extraBufferCapacity = 4096, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+internal typealias Events = SharedFlow<GatewayEvent>

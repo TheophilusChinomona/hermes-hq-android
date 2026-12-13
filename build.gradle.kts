@@ -1,0 +1,7 @@
+// Root build file — plugins are applied per module.
+plugins {
+    alias(libs.plugins.androidApplication) apply false
+    alias(libs.plugins.kotlinAndroid) apply false
+    alias(libs.plugins.kotlinCompose) apply false
+    alias(libs.plugins.kotlinSerialization) apply false
+}
