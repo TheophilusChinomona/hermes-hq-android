@@ -79,6 +79,13 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
     }
     private val _repos = MutableStateFlow(Repos())
     val repos: StateFlow<Repos> = _repos
+    /** [pr-status] Coding chats' pull requests, by [PullRequests.key] (upstream `SessionStore.pullRequests`). */
+    private val _pullRequests = MutableStateFlow<Map<String, PrStatus>>(emptyMap())
+    val pullRequests: StateFlow<Map<String, PrStatus>> = _pullRequests
+    private val prCheckedAt = HashMap<String, Long>()
+    private val prInFlight = HashSet<String>()
+    /** The gateway answered 404: no HQ add-on route; not asked again until the next account. */
+    @Volatile private var prRouteMissing = false
     /** Running chats' newest steps, by "profile/stored id" (from the chats open in this app). */
     private val _steps = MutableStateFlow<Map<String, String>>(emptyMap())
     val steps: StateFlow<Map<String, String>> = _steps
@@ -110,6 +117,7 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
             _projectOrder.value = decodeOrder(store.getString("order:$key", null))
             _settings.value = ProjectSettings.decode(store.getString("settings:$key", null)?.let { runCatching { HermesJson.parseToJsonElement(it) }.getOrNull() } as? kotlinx.serialization.json.JsonObject)
             _repos.value = Repos()
+            _pullRequests.value = emptyMap(); synchronized(prInFlight) { prCheckedAt.clear(); prInFlight.clear() }; prRouteMissing = false
             if (_settings.value.colors.isNotEmpty()) _projectOrder.value = _projectOrder.value.copy(colors = _projectOrder.value.colors + _settings.value.colors)
         }
         // [live-status] `session.active_list` (upstream LiveStatusWatch): every 10 s while something works or waits, every
@@ -415,6 +423,54 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
     /** A project's Notifications for a chat in [cwd] of [profile] (All when the chat isn't known). */
     fun notifyLevel(cwd: String?, profile: String): ProjectNotify =
         if (_settings.value.projectNotify.isEmpty()) ProjectNotify.ALL else _settings.value.notify(SessionProjects.key(cwd, profile, _projects.value))
+
+    /** Whether a chat in [cwd] of [profile] belongs to a project marked Coding Project (its PR status is asked). */
+    fun isCoding(cwd: String?, profile: String): Boolean {
+        val key = SessionProjects.key(cwd, profile, _projects.value)
+        return key != SessionProjects.homeKey && _settings.value.coding(key)
+    }
+
+    /**
+     * [pr-status] Asks where these coding chats' code stands (`POST …/sessions/pr-status`): each at most once a minute
+     * unless [force] (a chat opened), 32 chats a request, three requests at once. A chat the answer leaves out keeps
+     * what it had (leaving out never says there's no pull request).
+     */
+    suspend fun refreshPullRequests(chats: List<Pair<String, String>>, force: Boolean = false) {
+        val http = model.connection?.http ?: return
+        if (prRouteMissing) return
+        val now = System.currentTimeMillis()
+        val ask = synchronized(prInFlight) {
+            chats.distinct().filter { (p, i) ->
+                val k = PullRequests.key(p, i)
+                (force || k !in prInFlight) && (force || now - (prCheckedAt[k] ?: 0L) >= PullRequests.MIN_INTERVAL_MS)
+            }.also { list -> list.forEach { (p, i) -> prInFlight += PullRequests.key(p, i) } }
+        }
+        if (ask.isEmpty()) return
+        val fresh = force && ask.size <= 4
+        val gate = Semaphore(PullRequests.PARALLEL)
+        try {
+            kotlinx.coroutines.coroutineScope {
+                ask.chunked(PullRequests.CHUNK).map { chunk ->
+                    async {
+                        gate.withPermit {
+                            val keys = chunk.map { (p, i) -> PullRequests.key(p, i) }.toSet()
+                            val answer = try {
+                                val a = http.request("POST", PullRequests.PATH, body = PullRequests.body(chunk, fresh))
+                                if (a.status == 404) { prRouteMissing = true; null }
+                                else if (a.status in 200..299) PullRequests.answers(runCatching { a.json() }.getOrNull(), keys) else null
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                            if (answer != null) {
+                                synchronized(prInFlight) { keys.forEach { prCheckedAt[it] = System.currentTimeMillis() } }
+                                if (answer.isNotEmpty()) _pullRequests.value = _pullRequests.value + answer
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            synchronized(prInFlight) { ask.forEach { (p, i) -> prInFlight -= PullRequests.key(p, i) } }
+        }
+    }
 
     /** `GET …/pr-repos`: a 404, an answer that isn't JSON or one with no `repos` means the gateway has no such route. */
     suspend fun loadRepos() {

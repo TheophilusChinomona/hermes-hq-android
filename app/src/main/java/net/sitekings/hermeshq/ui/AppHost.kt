@@ -207,6 +207,13 @@ private fun SignedIn(model: AppModel) {
                     color = look?.color?.let { net.sitekings.hermeshq.ui.sessions.projectColor(key, it) },
                 )
             }
+        // [pr-status] A coding chat's pull request: its mark before the title, asked fresh when the chat opens and after each turn.
+        val pullRequests by sessionsCenter.pullRequests.collectAsState()
+        val chatCoding = !botChat && sessionsCenter.isCoding(chatCwd, top.profile)
+        LaunchedEffect(top.storedId, top.profile, chatCoding, state.busy) {
+            if (chatCoding && !state.busy) sessionsCenter.refreshPullRequests(listOf(top.profile to top.storedId), force = true)
+        }
+        val chatPr = if (chatCoding) pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(top.profile, top.storedId)]?.takeIf { it.drawsMark } else null
         val headerTitle = if (botChat) bot?.name ?: shownTitle else shownTitle
         val headerSubtitle = if (projectBadge != null) null else bot?.name?.trim()?.takeIf { it.isNotEmpty() && it != headerTitle.trim() }
         val openHere: (String, String) -> Unit = { id, title -> stack.indexOf(top).takeIf { it >= 0 }?.let { stack[it] = ChatRoute(id, top.profile, title) } }
@@ -218,6 +225,7 @@ private fun SignedIn(model: AppModel) {
                 model = state.model.pill,
                 project = projectBadge,
                 subtitle = headerSubtitle,
+                pullRequest = chatPr,
                 head = if (botChat) ({ HeadView(head, 28.dp, profile = top.profile, liveWork = state.busy) }) else null,
                 unread = net.sitekings.hermeshq.ui.chat.unreadElsewhere(model, top.storedId, top.profile),
                 onBack = { stack.removeAt(stack.lastIndex) },

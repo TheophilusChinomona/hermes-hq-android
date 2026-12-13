@@ -166,6 +166,12 @@ fun SessionsTab(
     val steps by center.steps.collectAsState()
     val ledgerSteps by center.ledgerSteps.collectAsState()
     val running by center.running.collectAsState()
+    val pullRequests by center.pullRequests.collectAsState()
+    // [pr-status] The coding chats' pull requests, asked when the list or the coding projects change (each at most once a minute).
+    LaunchedEffect(state.rows, settings.codingProjects, projects) {
+        val coding = state.rows.filter { !it.archived && center.isCoding(it.cwd, it.profile) }.map { it.profile to it.id }
+        if (coding.isNotEmpty()) center.refreshPullRequests(coding)
+    }
 
     var place by remember { mutableStateOf(initialPlace) }
     var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
@@ -444,7 +450,8 @@ fun SessionsTab(
                                         if (row.archived) ui.run("Couldn’t Unarchive Chat") { center.unarchive(row) } else archive(model, ui, row)
                                     },
                                 ) {
-                                    SessionRowLine(it, head, botName, projectName, detail, prefs.botFaces || !prefs.recentRows, onClick = { open(it) }, onLongClick = openMenu)
+                                    SessionRowLine(it, head, botName, projectName, detail, prefs.botFaces || !prefs.recentRows, onClick = { open(it) }, onLongClick = openMenu,
+                                        pr = pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(it.profile, it.id)]?.takeIf { _ -> center.isCoding(it.cwd, it.profile) })
                                 }
                             }
                         }

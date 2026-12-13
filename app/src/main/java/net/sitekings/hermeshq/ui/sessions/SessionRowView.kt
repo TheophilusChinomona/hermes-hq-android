@@ -93,6 +93,8 @@ internal fun SessionRowLine(
     faces: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    /** [pr-status] A coding chat's pull request: its mark and number by the time, its verdict at the second line's end. */
+    pr: net.sitekings.hermeshq.sessions.PrStatus? = null,
 ) {
     // [density] Compact: a shorter first line, a smaller face and title, less padding (upstream `Density.ios`).
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -122,7 +124,10 @@ internal fun SessionRowLine(
         status?.let { append(", $it") }
         if (item.pinned) append(", pinned")
         if (item.archived) append(", archived")
+        pr?.takeIf { it.drawsMark }?.let { append(", pull request ${it.label}") }
+        net.sitekings.hermeshq.sessions.PrVerdict.of(pr)?.let { append(", ${it.spoken}") }
     }
+    val verdict = net.sitekings.hermeshq.sessions.PrVerdict.of(pr)
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
             .workingArc(working, RoundedCornerShape(WorkingArc.ROW_CORNER), WorkingArc.ROW_INSET_H, 2.dp).combinedTap(onClick, onLongClick)
@@ -152,6 +157,7 @@ internal fun SessionRowLine(
                     style = (if (compact) HQType.callout else HQType.body).let { if (needs || unread) it.copy(fontWeight = FontWeight.Medium) else it }, color = HQColors.label,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
+                pr?.takeIf { it.drawsMark }?.let { PrPill(it, Modifier.padding(start = 8.dp)) }
                 trailing?.let { Text(it, style = HQType.footnote, color = HQColors.label2, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
             }
             val lead: Pair<String, Color>? = when {
@@ -165,7 +171,26 @@ internal fun SessionRowLine(
                 lead?.let { (words, ink) -> withStyle(SpanStyle(color = ink, fontWeight = if (needs) FontWeight.Medium else null)) { append(words) } }
                 tail?.let { withStyle(SpanStyle(color = HQColors.label3)) { append(if (lead != null) " · $it" else it) } }
             }
-            if (line.isNotEmpty()) Text(line, style = HQType.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 1.dp))
+            if (verdict != null) Row(Modifier.padding(bottom = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The verdict is never cut: the line's words give way to it.
+                Text(line, style = HQType.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
+                PrVerdictView(verdict)
+            } else if (line.isNotEmpty()) Text(line, style = HQType.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 1.dp))
+        }
+    }
+}
+
+/** [pr-pill] A pull request as its state's mark and "#44" in the state's colour, no capsule (upstream `SessionPRPill`). */
+@Composable
+internal fun PrPill(status: net.sitekings.hermeshq.sessions.PrStatus, modifier: Modifier = Modifier) {
+    val tint = prColor(status.state)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        PrGlyph(status.state, 12.dp, tint)
+        // Only a real number is written; the mark alone says the state.
+        status.number?.let {
+            Spacer(Modifier.width(4.dp))
+            Text("#$it", style = HQType.caption2.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = tint, maxLines = 1, softWrap = false)
         }
     }
 }
