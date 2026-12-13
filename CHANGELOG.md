@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- More › Terminal now matches the iPhone: up to eight shell tabs (open, close, switch, rename, move), named by what runs
+  in them, and Require Unlock (on at first) asks for your fingerprint, face or screen lock each time it opens, locks
+  again when HQ goes to the background and covers the screen in the app switcher. A bot's screen can now be controlled
+  (Take Control, Give Back, End Their Control, a trackpad pointer, keys and paste), and a bot's menu has More › Watch
+  Browser to watch the browser it is using live and take over when it needs you.
+
 ## [0.3.4] - 2026-12-13
 
 ### Fixed

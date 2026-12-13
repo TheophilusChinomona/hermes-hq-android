@@ -95,7 +95,7 @@ object SessionMenuModel {
 
 // ---- A Bots row -------------------------------------------------------------------------------------------------
 
-enum class BotMenuItem { TALK, MEMO, PIN, INFO, FACE, NEW_CHAT, VIEW_SESSIONS, SCREEN, MUTE, UNREAD, SHOW, CHATS_UNDER, MORE, EDIT, MOVE, HIDE }
+enum class BotMenuItem { TALK, MEMO, PIN, INFO, FACE, NEW_CHAT, VIEW_SESSIONS, SCREEN, MUTE, UNREAD, SHOW, CHATS_UNDER, MORE, EDIT, MOVE, HIDE, WATCH_BROWSER }
 
 /** A bot row's hold menu, iPhone layout: tiles, then groups separated by a line; More ›'s rows. */
 data class BotMenu(
@@ -109,10 +109,10 @@ data class BotMenu(
  * Face, New Chat, View Sessions, the Screen entry; Mute ›, Mark as Read/Unread, Chats Under <bot> ›, More › (Edit Bot,
  * Move to Section ›, Hide from Bots). A hidden bot offers Show in Bots in the read toggle's place (the toggle moves into
  * More), and no Pin, View Sessions or Chats Under. [screen] is the Screen entry's title (View Screen, Watch Screen or
- * Latest Screenshots), null for none.
+ * Latest Screenshots), null for none. [browser]: More › starts with Watch Browser (a gateway that can have one).
  */
 object BotMenuModel {
-    fun menu(bot: Bot, unread: Boolean = false, muted: Boolean = false, screen: String? = null): BotMenu {
+    fun menu(bot: Bot, unread: Boolean = false, muted: Boolean = false, screen: String? = null, browser: Boolean = false): BotMenu {
         val hidden = bot.meta.hidden
         val tiles = buildList {
             add(MenuRow(BotMenuItem.TALK, "Talk"))
@@ -137,6 +137,7 @@ object BotMenuModel {
             add(MenuRow(BotMenuItem.MORE, "More"))
         }
         val more = buildList {
+            if (browser) add(MenuRow(BotMenuItem.WATCH_BROWSER, "Watch Browser"))
             add(MenuRow(BotMenuItem.EDIT, "Edit Bot"))
             add(MenuRow(BotMenuItem.MOVE, "Move to Section"))
             add(if (hidden) read else MenuRow(BotMenuItem.HIDE, "Hide from Bots"))

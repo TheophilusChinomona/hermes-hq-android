@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -178,6 +179,7 @@ private fun botIcon(item: BotMenuItem, unread: Boolean, muted: Boolean): ImageVe
     BotMenuItem.EDIT -> Icons.Outlined.Edit
     BotMenuItem.MOVE -> Icons.Outlined.Folder
     BotMenuItem.HIDE -> Icons.Outlined.VisibilityOff
+    BotMenuItem.WATCH_BROWSER -> Icons.Outlined.Language
 }
 
 /**
@@ -201,10 +203,11 @@ fun BotRowMenu(
     var info by remember { mutableStateOf(false) }
     var face by remember { mutableStateOf(false) }
     var screen by remember { mutableStateOf(false) }
+    var browser by remember { mutableStateOf(false) }
     var newSection by remember { mutableStateOf(false) }
     val muted = (mutes[bot.profile] ?: 0L) > System.currentTimeMillis()
     val screenTitle = net.sitekings.hermeshq.screen.ScreenKinds.kind(model.connection?.http?.account?.key).menuTitle
-    val menu = BotMenuModel.menu(bot, unread, muted, screen = screenTitle)
+    val menu = BotMenuModel.menu(bot, unread, muted, screen = screenTitle, browser = model.connection != null)
 
     fun hide(hidden: Boolean) {
         if (!hidden) {
@@ -231,6 +234,7 @@ fun BotRowMenu(
             BotMenuItem.NEW_CHAT -> ui.run("Couldn’t Start a New Chat", once = "new:" + bot.profile) { actions.onNewChat(model.newChat(bot), bot.profile) }
             BotMenuItem.VIEW_SESSIONS -> actions.onViewSessions(bot)
             BotMenuItem.SCREEN -> screen = true
+            BotMenuItem.WATCH_BROWSER -> browser = true
             BotMenuItem.MUTE -> model.alertPrefs.setMuted(bot.profile, null)
             BotMenuItem.UNREAD -> if (unread) model.markRead(bot) else model.markUnread(bot)
             BotMenuItem.SHOW -> hide(false)
@@ -289,6 +293,11 @@ fun BotRowMenu(
     if (screen) Dialog(onDismissRequest = { screen = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(HQSheetColors.page)) {
             net.sitekings.hermeshq.screen.BotScreenPage(model.connection, bot.profile, bot.name) { screen = false }
+        }
+    }
+    if (browser) Dialog(onDismissRequest = { browser = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Column(Modifier.fillMaxSize().background(HQSheetColors.page)) {
+            net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection?.http, bot.profile, bot.name) { browser = false }
         }
     }
     if (face) Dialog(onDismissRequest = { face = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
