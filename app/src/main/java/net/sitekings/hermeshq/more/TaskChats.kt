@@ -22,6 +22,15 @@ object TaskChats {
         return TodoChat(profile, stored)
     }
 
+    /** [tile-chats] A tile's chat (upstream `tileChat`): hidden from every list, untitled; its stored id. */
+    suspend fun createHidden(conn: GatewayConnection, profile: String): String {
+        val made = conn.call("session.create", buildJsonObject {
+            put("profile", profile); put("hidden", true); put("follow_profile_config", true)
+        }, 60_000).asObj() ?: throw GatewayError("gateway-error", "Couldn’t start the chat.")
+        return made.str("stored_session_id") ?: made.str("session_key") ?: made.str("session_id")
+            ?: throw GatewayError("gateway-error", "Couldn’t start the chat.")
+    }
+
     /** The bot with the task's context: its helper, else the bot whose chat it came from or that added it, else the root bot. */
     fun bot(task: TodoTask, bots: List<String>): String? =
         listOfNotNull(task.helper, task.sourceProfile, task.createdBy, "default").firstOrNull { it in bots } ?: bots.firstOrNull()

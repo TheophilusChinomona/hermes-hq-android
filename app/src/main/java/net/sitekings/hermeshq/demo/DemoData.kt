@@ -69,6 +69,9 @@ internal class DemoState(val startedAt: Double) {
     val chats = LinkedHashMap<String, DemoChat>()
     val jobs = ArrayList<JsonObject>()
     val tasks = ArrayList<JsonObject>()
+    /** [tiles-v2] Files on the demo bot's computer the Tiles routes read and write (dashboards only). */
+    val files = LinkedHashMap<String, String>()
+    val folders = HashSet<String>()
     val goals = ArrayList<net.sitekings.hermeshq.more.Goal>()
     var tasksRev = 1
     var taskSettings: JsonObject = buildJsonObject {
@@ -390,6 +393,8 @@ internal class DemoState(val startedAt: Double) {
         job("site-uptime", "Website uptime report", "scout", "0 */6 * * *", "Every 6 hours", 6 * 3600, { it.minute == 0 && it.hour % 6 == 0 })
         job("weekly-digest", "Weekly reading digest", "nova", "0 18 * * 5", "Fridays at 18:00", 7 * 86400, at(18, 0, DayOfWeek.FRIDAY))
         job("backup-verify", "Backup restore drill", "scout", "30 2 * * 0", "Sundays at 2:30", 7 * 86400, at(2, 30, DayOfWeek.SUNDAY), enabled = false)
+        DemoTiles.seed(this)
+        jobs += DemoTiles.job(this)
 
         val today = ZonedDateTime.now().toLocalDate()
         val nowAt = Instant.ofEpochSecond(startedAt.toLong())

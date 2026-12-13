@@ -87,6 +87,12 @@ class DemoGateway {
 
     private fun answer(request: Request): Response {
         val path = "/" + request.url.pathSegments.joinToString("/")
+        // [tiles-v2] A download answers with the file's own bytes.
+        if (path == "/api/fs/download" && request.method == "GET") {
+            val text = synchronized(lock) { request.url.queryParameter("path")?.let { state.files[it] } }
+            return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (text != null) 200 else 404).message(if (text != null) "OK" else "Demo")
+                .body((text ?: buildJsonObject { put("detail", "File not found") }.toString()).toResponseBody(if (text != null) HTML else JSON)).build()
+        }
         val body = request.body?.takeIf { it.contentType()?.subtype == "json" }?.let { b ->
             runCatching { Buffer().also { b.writeTo(it) }.readUtf8() }.getOrNull()?.let { runCatching { HermesJson.parseToJsonElement(it).asObj() }.getOrNull() }
         }
@@ -130,6 +136,19 @@ class DemoGateway {
             path == "/api/auth/me" -> 200 to buildJsonObject { put("user", USERNAME); put("username", USERNAME); put("provider", "basic") }
             path == "/api/auth/ws-ticket" -> 200 to buildJsonObject { put("ticket", "demo-ticket") }
             path == "/auth/logout" -> ok()
+            path == "/api/fs/write-text" && method == "POST" -> {
+                val at = body.str("path") ?: throw DemoRefusal(400, "path is required")
+                if (!at.startsWith(DemoTiles.FOLDER + "/")) notAvailable()
+                if (at.substringBeforeLast('/') != DemoTiles.FOLDER && at.substringBeforeLast('/') !in s.folders) throw DemoRefusal(400, "Parent directory does not exist")
+                s.files[at] = body.str("content") ?: ""
+                200 to buildJsonObject { put("ok", true); put("path", at) }
+            }
+            path == "/api/files/mkdir" && method == "POST" -> {
+                val at = body.str("path") ?: throw DemoRefusal(400, "path is required")
+                if (!at.startsWith(DemoTiles.FOLDER + "/")) notAvailable()
+                s.folders += at
+                ok()
+            }
             NOT_OFFLINE.any { path.startsWith(it) } || (path.startsWith("/api/fs/") && path != "/api/fs/default-cwd") ||
                 (path.startsWith("/api/files") && method != "GET") || path.endsWith("/export/download") || path.endsWith("/setup-command") -> notAvailable()
             path == "/api/fs/default-cwd" -> 200 to buildJsonObject { put("path", HOME); put("cwd", HOME) }
@@ -442,6 +461,7 @@ class DemoGateway {
             "session.create" -> {
                 val profile = p.str("profile")?.takeIf { it in s.bots } ?: "default"
                 val c = DemoChat(s.newId("demo-chat"), profile, p.str("title"), s.now(), s.now(), cwd = p.str("cwd"))
+                if (p.bool("hidden") == true) c.archived = true
                 p.arr("messages")?.forEach { e ->
                     val m = e.asObj() ?: return@forEach
                     s.append(c, m.str("role") ?: "user", m.str("content") ?: "", mapOf("display_kind" to JsonPrimitive("hidden")))
@@ -537,7 +557,7 @@ class DemoGateway {
         c.running = true; c.partial = ""; c.prompt = text
         val turn = (turns[c.id] ?: 0) + 1
         turns[c.id] = turn
-        stream(c.id, turn, REPLY)
+        stream(c.id, turn, DemoTiles.reply(state, text) ?: REPLY)
         return buildJsonObject { put("status", "streaming"); put("user_row_id", user.long("row_id") ?: 0) }
     }
 
@@ -686,6 +706,7 @@ class DemoGateway {
         private const val SCOUT_FINISH_MS = 45_000L
         private const val HERO_FINISH_MS = 90_000L
         private val JSON = "application/json".toMediaType()
+        private val HTML = "text/html; charset=utf-8".toMediaType()
 
         /** Routes that need the real computer: voice, files, the terminal, the screen, maintenance and sign-ins. */
         private val NOT_OFFLINE = listOf(

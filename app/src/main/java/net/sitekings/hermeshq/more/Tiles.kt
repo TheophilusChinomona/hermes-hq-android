@@ -22,6 +22,12 @@ object Tiles {
     enum class Kind { IMAGE, FILE, LINK }
     enum class Size(val raw: String, val columns: Int, val rows: Int) {
         SMALL("small", 1, 1), MEDIUM("medium", 2, 1), TALL("tall", 1, 2), BANNER("banner", WHOLE, 1), LARGE("large", 2, 2), EXTRA_LARGE("extraLarge", WHOLE, 3);
+        val title: String get() = when (this) { SMALL -> "Small"; MEDIUM -> "Medium"; TALL -> "Tall"; BANNER -> "Banner"; LARGE -> "Large"; EXTRA_LARGE -> "Extra Large" }
+        /** How New Tile and Duplicate… name the size to the bot (upstream `PinTileSize.shapeWords`). */
+        val shapeWords: String get() = when (this) {
+            SMALL -> "Small (1×1 square)"; MEDIUM -> "Medium (2×1 wide)"; TALL -> "Tall (1×2 vertical)"
+            BANNER -> "Banner (full-width × 1 strip)"; LARGE -> "Large (2×2 big square)"; EXTRA_LARGE -> "Extra Large (full-width × 3)"
+        }
         companion object { fun of(raw: String?) = entries.firstOrNull { it.raw == raw } ?: SMALL }
     }
     const val WHOLE = 99
@@ -29,7 +35,15 @@ object Tiles {
     data class Pin(
         val id: String, val kind: Kind, val value: String, val label: String, val profile: String, val sessionId: String,
         val sessionTitle: String, val pinnedAt: Double, val size: Size, val page: String?, val title: String?, val pageTitle: String?,
+        /** [tiles] The job its page says keeps it up to date. */
+        val jobId: String? = null,
+        /** [tile-versions] The version of its page that shows now, as last read. */
+        val version: Int? = null,
+        /** [tile-chats] When its bot last worked on it in [sessionId] (Change…, a button, a roll back). */
+        val chatAt: Double? = null,
     ) {
+        /** [tile-chats] Its bot worked on it in a chat of its own: Open Chat. */
+        val hasTileChat: Boolean get() = chatAt != null && sessionId.isNotEmpty()
         val name: String get() = title?.takeIf { it.isNotEmpty() } ?: pageTitle?.takeIf { it.isNotEmpty() } ?: if (kind == Kind.LINK) label else pretty(label)
         val isPage: Boolean get() = kind == Kind.FILE && value.substringAfterLast('.', "").lowercase() in setOf("html", "htm")
         /** A path on the bot's computer the app can read straight; null for a link. */
@@ -52,7 +66,7 @@ object Tiles {
             val profile = o.str("profile")?.trim()?.ifEmpty { null } ?: "default"
             Pin(o.str("id") ?: key(profile, value), kind, value, o.str("label")?.ifEmpty { null } ?: value.substringAfterLast('/'), profile,
                 o.str("sessionId") ?: "", o.str("sessionTitle") ?: "", o["pinnedAt"].doubleValue() ?: 0.0, Size.of(o.str("size")),
-                o.str("page"), o.str("title"), o.str("pageTitle"))
+                o.str("page"), o.str("title"), o.str("pageTitle"), o.str("jobId"), o["version"].doubleValue()?.toInt(), o["chatAt"].doubleValue())
         } ?: emptyList()
         val remote = (data["pages"] as? JsonArray)?.mapNotNull { e -> e.asObj()?.let { o -> o.str("id")?.let { Page(it, o.str("name") ?: it, o.str("symbol")) } } } ?: emptyList()
         val pages = listOf(remote.firstOrNull { it.id == MAIN } ?: Page(MAIN, "Main", null)) + remote.filter { it.id != MAIN }
@@ -68,19 +82,27 @@ object Tiles {
      * The document with [pinId] taken out, every other part kept as it was (unknown keys included), the envelope's
      * `at` past the old one. null when the pin is already gone.
      */
-    fun withoutPin(envelope: JsonElement?, pinId: String, now: Long, by: String): JsonObject? {
-        val env = envelope.asObj() ?: return null
-        val data = env["data"].asObj() ?: return null
-        val pins = data["pins"] as? JsonArray ?: return null
+    fun withoutPin(envelope: JsonElement?, pinId: String, now: Long, by: String): JsonObject? = edited(envelope, now, by) { pins ->
         val kept = pins.filter { it.asObj()?.str("id") != pinId }
-        if (kept.size == pins.size) return null
+        if (kept.size == pins.size) null else JsonArray(kept)
+    }
+
+    /**
+     * The document with its pins as [change] makes them (null: nothing to change), every other part kept as it was, the
+     * envelope's `at` past the old one. A gateway with no pins yet gets the document's first version.
+     */
+    fun edited(envelope: JsonElement?, now: Long, by: String, change: (JsonArray) -> JsonArray?): JsonObject? {
+        val env = envelope.asObj() ?: JsonObject(emptyMap())
+        val data = env["data"].asObj() ?: JsonObject(mapOf("pages" to JsonArray(emptyList())))
+        val pins = data["pins"] as? JsonArray ?: JsonArray(emptyList())
+        val kept = change(pins) ?: return null
         val oldAt = env["at"].doubleValue()?.toLong() ?: 0L
         return buildJsonObject {
             env.forEach { (k, v) -> if (k != "data" && k != "at" && k != "by") put(k, v) }
             if (!env.containsKey("v")) put("v", 1)
             put("at", maxOf(now, oldAt + 1))
             put("by", by)
-            put("data", JsonObject(data + ("pins" to JsonArray(kept))))
+            put("data", JsonObject(data + ("pins" to kept)))
         }
     }
 
@@ -152,13 +174,19 @@ class TilesApi(private val model: AppModel) {
 
     suspend fun load(): Tiles.Doc = row()?.get("ui_meta").asObj()?.get(Tiles.META_KEY).let(Tiles::decode) ?: Tiles.Doc(emptyList(), listOf(Tiles.Page(Tiles.MAIN, "Main", null)))
 
-    /** Unpin: compare-and-swap on the document's revision, three tries; true when the gateway kept it. */
-    suspend fun unpin(pinId: String) {
+    /** Unpin: compare-and-swap on the document's revision, three tries. */
+    suspend fun unpin(pinId: String) = edit { pins ->
+        val kept = pins.filter { it.asObj()?.str("id") != pinId }
+        if (kept.size == pins.size) null else JsonArray(kept)
+    }
+
+    /** The pins changed by [change] (null: nothing to do), compare-and-swap on the document's revision, three tries. */
+    suspend fun edit(change: (JsonArray) -> JsonArray?) {
         val conn = model.connection ?: throw GatewayError("gateway-error", "Not connected")
         repeat(3) {
             val row = row() ?: throw GatewayError("gateway-error", "This gateway has no Tiles to change.")
             val env = row["ui_meta"].asObj()?.get(Tiles.META_KEY)
-            val next = Tiles.withoutPin(env, pinId, System.currentTimeMillis(), "Android") ?: return
+            val next = Tiles.edited(env, System.currentTimeMillis(), "Android", change) ?: return
             val revisions = row["ui_meta_revisions"].asObj()
             val params = buildJsonObject {
                 put("name", row.str("name") ?: "default")
