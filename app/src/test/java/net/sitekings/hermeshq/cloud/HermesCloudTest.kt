@@ -396,9 +396,15 @@ class HermesCloudTest {
     }
 
     @Test fun pricesShowWhatStoppingSaves() {
-        assertEquals("Saves about $0.95 a day. Everything on it is kept.", CloudCopy.stopDetail(CloudPrices.size("pro")))
+        if (CloudCopy.storeBuild) {
+            // The Play build (as the iPhone's App Store build) names no dollar figure anywhere.
+            assertFalse(CloudCopy.stopDetail(CloudPrices.size("pro")).contains("$"))
+            assertFalse(CloudCopy.spendLine(CloudSpend(3.24, 32.7))?.contains("$") ?: false)
+        } else {
+            assertEquals("Saves about $0.95 a day. Everything on it is kept.", CloudCopy.stopDetail(CloudPrices.size("pro")))
+            assertEquals("$3.24 so far · about $33 a month", CloudCopy.spendLine(CloudSpend(3.24, 32.7)))
+        }
         assertTrue(CloudCopy.stopMessage("A", CloudPrices.size("pro"), current = true).contains("HQ is using it now"))
-        assertEquals("$3.24 so far · about $33 a month", CloudCopy.spendLine(CloudSpend(3.24, 32.7)))
         assertNull(CloudCopy.spendLine(null))
         val stopped = CloudAgent(id = "a", name = "Night Shift", status = "stopped", dashboardUrl = null, gatewayState = "down")
         assertEquals("Start and Connect", CloudCopy.connectTitle(stopped, saved = false))
