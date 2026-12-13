@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-13
+
 ### Added
 - Ask, Draft and Alert cards in chats, as on the iPhone. A bot's question before it acts shows its choices (with a
   Recommended pick and a ready reply you can edit and send) and "Something else…"; a draft for review shows where it
