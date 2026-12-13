@@ -47,6 +47,14 @@ class DemoGateway {
     private val open = CopyOnWriteArraySet<DemoSocket>()
     /** Each chat's turn counter: a stop or a new turn makes the old turn's scheduled frames stale. */
     private val turns = HashMap<String, Int>()
+    /** The update channel the demo's Hermes follows (`POST /api/hermes/update/channel`). */
+    private var updateChannel = "stable"
+
+    private fun updateCheck() = buildJsonObject {
+        put("behind", 0); put("update_available", false); put("can_apply", false); put("current_version", STATUS.str("version"))
+        put("install_method", "git"); put("channel", updateChannel); put("channel_selectable", true)
+    }
+
     /** Cron Inbox deliveries marked read (`inbox.read`). */
     private val inboxRead = HashSet<String>()
 
@@ -99,9 +107,10 @@ class DemoGateway {
                 "gateway_running" to JsonPrimitive(true), "active_sessions" to JsonPrimitive(s.chats.values.count { it.running }),
             ))
             // Status & Maintenance: the update check and Recent Logs answer; the actions themselves stay offline-only.
-            path == "/api/hermes/update/check" -> 200 to buildJsonObject {
-                put("behind", 0); put("update_available", false); put("can_apply", false); put("current_version", STATUS.str("version"))
-                put("install_method", "git"); put("channel", "stable"); put("channel_selectable", true)
+            path == "/api/hermes/update/check" -> 200 to updateCheck()
+            path == "/api/hermes/update/channel" && method == "POST" -> {
+                updateChannel = body.str("channel")?.takeIf { it in setOf("stable", "canary", "main") } ?: throw DemoRefusal(422, "channel must be stable, canary or main")
+                200 to updateCheck()
             }
             path == "/api/hermes/update/active-work" -> 200 to DemoExtras.ACTIVE_WORK
             path == "/api/hermes/update/receipt" -> 200 to DemoExtras.RECEIPT

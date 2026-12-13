@@ -83,6 +83,14 @@ data class HermesUpdateCheck(
     val currentVersion: String?,
     val sourceVersion: String?,
     val rollbackTo: String?,
+    /** Hermes v1.0.2: a git source install can switch channels (`POST /api/hermes/update/channel`). */
+    val channelSelectable: Boolean = false,
+    val channel: String? = null,
+    val installMethod: String? = null,
+    /** What to run on the computer instead, when it can't update itself from here. */
+    val command: String? = null,
+    /** The commits the update brings (summaries, newest first). */
+    val commits: List<String> = emptyList(),
 ) {
     val words: String get() = when {
         behind == null -> if (updateAvailable) "Update Available" else "Couldn’t Check"
@@ -115,6 +123,77 @@ data class HermesUpdateCheck(
                 currentVersion = o["current_version"].trimmedText(),
                 sourceVersion = o["source_version"].trimmedText(),
                 rollbackTo = o["rollback_to"].trimmedText(),
+                channelSelectable = o["channel_selectable"].strictBool() ?: false,
+                channel = o["channel"].trimmedText(),
+                installMethod = o["install_method"].trimmedText(),
+                command = o["update_command"].trimmedText(),
+                commits = (o["commits"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.get("summary").trimmedText() }.orEmpty(),
+            )
+        }
+    }
+}
+
+/** Hermes v1.0.2 source update channels (`POST /api/hermes/update/channel`). */
+enum class HermesUpdateChannel(val wire: String, val title: String) {
+    STABLE("stable", "Stable"), CANARY("canary", "Canary"), MAIN("main", "Main");
+
+    companion object {
+        fun parse(raw: String?): HermesUpdateChannel? = entries.firstOrNull { it.wire == raw?.trim()?.lowercase() }
+    }
+}
+
+/** What is still running that an in-place update waits for (`GET /api/hermes/update/active-work`, Hermes v1.0.0). */
+data class HermesActiveWork(val labels: List<String>, val count: Int) {
+    val isBusy: Boolean get() = count > 0 || labels.isNotEmpty()
+
+    companion object {
+        val EMPTY = HermesActiveWork(emptyList(), 0)
+
+        fun from(e: JsonElement?): HermesActiveWork {
+            val o = e as? JsonObject ?: return EMPTY
+            val labels = (o["active_work"] as? JsonArray)?.mapNotNull { item ->
+                item.trimmedText() ?: (item as? JsonObject)?.let { w ->
+                    listOf("label", "title", "detail", "summary", "description", "profile", "session_id", "kind").firstNotNullOfOrNull { w[it].trimmedText() }
+                }
+            }.orEmpty()
+            return HermesActiveWork(labels, o["count"].intValue() ?: labels.size)
+        }
+    }
+}
+
+/** `POST /api/hermes/update`'s answer: the tracked action, or (ok:false) why the gateway won't update itself. */
+data class HermesUpdateStart(val name: String, val actionId: String?, val alreadyRunning: Boolean)
+
+class HermesUpdateRefusal(val code: String, override val message: String, val command: String?) : Exception(message)
+
+/** The durable receipt of the last update (`GET /api/hermes/update/receipt` `summary` | `receipt`). */
+data class HermesUpdateReceipt(val outcome: String?, val actionId: String?, val postVersion: String?, val owed: String?) {
+    val succeeded: Boolean get() = outcome == "success" || outcome == "partial"
+    val failed: Boolean get() = outcome == "failed" || outcome == "interrupted"
+    val refused: Boolean get() = outcome == "refused"
+
+    /** One line for the page, or null while nothing is known. */
+    val words: String? get() = when {
+        succeeded -> (postVersion?.let { "Updated to ${HermesUpdateCheck.normalized(it)}." } ?: "Hermes updated.") + (owed?.let { " Still to do: $it" } ?: "")
+        failed -> "The update didn’t finish." + (owed?.let { " $it" } ?: "")
+        refused -> "Hermes refused the update." + (owed?.let { " $it" } ?: "")
+        outcome == "cancelled" -> "The update was cancelled."
+        else -> null
+    }
+
+    companion object {
+        fun from(e: JsonElement?): HermesUpdateReceipt? {
+            val o = e as? JsonObject ?: return null
+            val pre = o["post_update"] as? JsonObject
+            val userAction = o["user_action"].let { (it as? JsonObject)?.get("reason").trimmedText() ?: it.trimmedText() }
+            val followup = (o["followups"] as? JsonArray)?.firstNotNullOfOrNull { f ->
+                (f as? JsonObject)?.let { it["reason"].trimmedText() ?: it["step"].trimmedText() }
+            }
+            return HermesUpdateReceipt(
+                outcome = o["outcome"].trimmedText()?.lowercase(),
+                actionId = o["action_id"].trimmedText(),
+                postVersion = o["post_version"].trimmedText() ?: pre?.get("version").trimmedText(),
+                owed = userAction ?: followup,
             )
         }
     }
@@ -211,6 +290,51 @@ class CommandCenterApi(private val http: GatewayHttp) {
     suspend fun updateCheck(force: Boolean = false) = HermesUpdateCheck.from(
         http.json("GET", "/api/hermes/update/check", if (force) listOf("force" to "true") else emptyList(), timeoutS = 45),
     )
+    /** Switches the source install's channel; the answer is a fresh check. */
+    suspend fun setUpdateChannel(channel: HermesUpdateChannel): HermesUpdateCheck {
+        val a = http.request("POST", "/api/hermes/update/channel", body = kotlinx.serialization.json.buildJsonObject { put("channel", JsonPrimitive(channel.wire)) }, timeoutS = 45)
+        if (a.status == 404 || a.status == 405) throw IllegalStateException("This Hermes gateway does not support switching update channels yet.")
+        if (!a.ok) throw net.sitekings.hermeshq.net.GatewayError("http-${a.status}", "Gateway HTTP ${a.status}", a.status, a.body)
+        return HermesUpdateCheck.from(a.json())
+    }
+
+    /** What an update would wait for; empty on a Hermes without the route. */
+    suspend fun updateActiveWork(): HermesActiveWork {
+        val a = http.request("GET", "/api/hermes/update/active-work", timeoutS = 15)
+        if (a.status == 404 || a.status == 405) return HermesActiveWork.EMPTY
+        if (!a.ok) throw net.sitekings.hermeshq.net.GatewayError("http-${a.status}", "Gateway HTTP ${a.status}", a.status, a.body)
+        return HermesActiveWork.from(a.json())
+    }
+
+    /** Starts (or, with [escalate], hurries) the update. Throws [HermesUpdateRefusal] when the gateway says no. */
+    suspend fun startUpdate(force: Boolean = false, escalate: Boolean = false, actionId: String? = null): HermesUpdateStart {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            if (force) put("force", JsonPrimitive(true))
+            if (escalate) put("escalate", JsonPrimitive(true))
+            actionId?.takeIf { it.isNotEmpty() }?.let { put("action_id", JsonPrimitive(it)) }
+        }
+        val o = http.json("POST", "/api/hermes/update", body = body.takeIf { it.isNotEmpty() }, timeoutS = 30) as? JsonObject ?: JsonObject(emptyMap())
+        if (o["ok"].strictBool() == false) {
+            throw HermesUpdateRefusal(o["error"].trimmedText().orEmpty(), o["message"].trimmedText() ?: o["error"].trimmedText() ?: "The gateway couldn’t start the update.", o["update_command"].trimmedText())
+        }
+        return HermesUpdateStart(o["name"].trimmedText() ?: MaintenanceAction.UPDATE.actionName, o["action_id"].trimmedText(), o["already_running"].strictBool() ?: false)
+    }
+
+    /** Cancels an update before it commits; true when the gateway says it stopped (or will). */
+    suspend fun cancelUpdate(actionId: String?): Boolean {
+        val body = actionId?.takeIf { it.isNotEmpty() }?.let { kotlinx.serialization.json.buildJsonObject { put("action_id", JsonPrimitive(it)) } }
+        val o = http.json("POST", "/api/hermes/update/cancel", body = body, timeoutS = 25) as? JsonObject ?: return false
+        return o["cancelled"].strictBool() ?: o["ok"].strictBool() ?: false
+    }
+
+    /** The last update's receipt; null when none (or an older Hermes). */
+    suspend fun updateReceipt(): HermesUpdateReceipt? {
+        val a = runCatching { http.request("GET", "/api/hermes/update/receipt", timeoutS = 10) }.getOrNull() ?: return null
+        if (!a.ok) return null
+        val o = a.json() as? JsonObject ?: return null
+        return HermesUpdateReceipt.from(o["summary"]) ?: HermesUpdateReceipt.from(o["receipt"])
+    }
+
     suspend fun usage(days: Int) = UsageReport.from(http.json("GET", "/api/analytics/usage", listOf("days" to "$days"), timeoutS = 30), days)
         ?: throw net.sitekings.hermeshq.net.GatewayError("not-hermes", "Your gateway’s answer couldn’t be read.")
 
@@ -226,8 +350,9 @@ class CommandCenterApi(private val http: GatewayHttp) {
     suspend fun logs(level: LogLevel = LogLevel.ALL, lines: Int = 200): List<String> =
         LogLines.parse(http.json("GET", "/api/logs", LogLines.query(level, lines), timeoutS = 30))
 
-    suspend fun actionStatus(name: String, lines: Int = 200): ActionStatus? {
-        val a = http.request("GET", "/api/actions/${net.sitekings.hermeshq.pages.PagesRest.segment(name)}/status", listOf("lines" to "$lines"), timeoutS = 20)
+    suspend fun actionStatus(name: String, lines: Int = 200, actionId: String? = null): ActionStatus? {
+        val query = listOf("lines" to "$lines") + listOfNotNull(actionId?.takeIf { it.isNotEmpty() }?.let { "action_id" to it })
+        val a = http.request("GET", "/api/actions/${net.sitekings.hermeshq.pages.PagesRest.segment(name)}/status", query, timeoutS = 20)
         if (a.status == 404) return null
         if (!a.ok) throw net.sitekings.hermeshq.net.GatewayError("http-${a.status}", "Gateway HTTP ${a.status}", a.status, a.body)
         return ActionStatus.from(a.json())
