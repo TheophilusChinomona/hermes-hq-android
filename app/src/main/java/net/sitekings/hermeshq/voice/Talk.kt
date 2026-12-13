@@ -61,10 +61,18 @@ object Talk {
         val conn: GatewayConnection,
         val requests: RequestCenter?,
         val name: String,
-        val state: TalkLoopState,
-        val capture: TalkCapture,
+        var state: TalkLoopState,
+        var capture: TalkCapture,
         val startedAt: Long,
     ) {
+        // [live voice] GPT-Live or Grok Live runs the conversation; the standard engine is the fallback.
+        var engine = TalkEngine.STANDARD
+        var liveState = LiveTalkState()
+        var transport: LiveVoiceTransport? = null
+        /** When the live session began (epoch seconds, the chat's timestamps): replies after it may be passed on. */
+        var liveSince = 0.0
+        var leased = true
+        var lastTool: String? = null
         var config = TalkConfig()
         var speech: SpeechSession? = null
         val jobs = ArrayList<Job>()
@@ -139,22 +147,43 @@ object Talk {
             val config = VoiceGateway.config(conn.http, chat.profile)
             if (live !== c) return@launch
             prefs.gatewayAutoTTS = config.autoTTS
-            if (!config.sttEnabled) { failStart(c, VoiceNotice.speechToTextOff); return@launch }
             c.config = config
-            c.state.bargeIn = config.bargeIn
             c.state.stopPhrases = config.stopPhrases
-            _ui.value = _ui.value.copy(bargeIn = config.bargeIn)
-            try {
-                c.capture.prepare()
-            } catch (e: Exception) {
+            // [live voice] Grok Live only when this phone chose it and the add-on can open a session; GPT-Live when this
+            // phone or the gateway's voice.voice_chat_mode names it and a key resolves. Else the standard engine.
+            val chosen = prefs.engine.value
+            if (chosen == TalkEngine.GROK_LIVE) {
+                val status = LiveVoiceGateway.grokStatus(conn.http, chat.profile)
                 if (live !== c) return@launch
-                failStart(c, VoiceNotice.talkEngine((e as? VoiceFailure)?.detail ?: e.message))
-                return@launch
+                if (grokEngine(status, chosen) == TalkEngine.GROK_LIVE) { startLive(c, TalkEngine.GROK_LIVE); return@launch }
+                VoiceEvents.note("Grok Live isn’t available here (${status?.reason ?: "no answer"}): the standard engine runs")
+            } else if (config.chatMode == TalkEngine.GPT_LIVE || chosen == TalkEngine.GPT_LIVE) {
+                val status = LiveVoiceGateway.liveStatus(conn.http, chat.profile)
+                if (live !== c) return@launch
+                if (engine(config, status, chosen) == TalkEngine.GPT_LIVE) { startLive(c, TalkEngine.GPT_LIVE); return@launch }
+                VoiceEvents.note("GPT-Live isn’t available here (${status?.reason ?: "no answer"}): the standard engine runs")
             }
-            if (live !== c) return@launch
-            send(TalkLoopInput.MicReady)
+            beginStandard(c)
         }
         publish()
+    }
+
+    /** The standard engine: speech to text must be on; the microphone is prepared and the loop told it is ready. */
+    private suspend fun beginStandard(c: Conversation) {
+        val config = c.config
+        if (!config.sttEnabled) { failStart(c, VoiceNotice.speechToTextOff); return }
+        c.state.bargeIn = config.bargeIn
+        c.state.stopPhrases = config.stopPhrases
+        _ui.value = _ui.value.copy(bargeIn = config.bargeIn)
+        try {
+            c.capture.prepare()
+        } catch (e: Exception) {
+            if (live !== c) return
+            failStart(c, VoiceNotice.talkEngine((e as? VoiceFailure)?.detail ?: e.message))
+            return
+        }
+        if (live !== c) return
+        send(TalkLoopInput.MicReady)
     }
 
     private fun failStart(c: Conversation, notice: VoiceNotice) {
@@ -183,6 +212,11 @@ object Talk {
                 if (live !== c) return@collect
                 if (s.busy != c.lastRunning) { c.lastRunning = s.busy; send(TalkLoopInput.TurnRunning(s.busy)) }
                 newestReply(s.messages)?.let { send(TalkLoopInput.Reply(it)) }
+                if (c.engine.isLive) {
+                    val tool = runningTool(s.messages)
+                    if (tool != c.lastTool) { c.lastTool = tool; sendLive(LiveTalkInput.Tool(tool)) }
+                    sendLive(LiveTalkInput.RecentReplies(spokenReplies(s.messages, c.liveSince)))
+                }
             }
         }
         c.requests?.let { rc ->
@@ -227,6 +261,12 @@ object Talk {
         return SpokenReply(m.id, m.text, m.pending)
     }
 
+    /** The tool the running turn is in (its row's title), or null. */
+    private fun runningTool(messages: List<ChatMessage>): String? {
+        val m = messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT } ?: return null
+        return m.parts.filterIsInstance<net.sitekings.hermeshq.model.Part.Tool>().lastOrNull { it.running }?.let { net.sitekings.hermeshq.chat.ToolWords.title(it) }
+    }
+
     private suspend fun ticker(c: Conversation) {
         while (live === c) {
             kotlinx.coroutines.delay(250)
@@ -269,6 +309,7 @@ object Talk {
 
     fun send(input: TalkLoopInput) {
         val c = live ?: return
+        if (c.engine.isLive) { liveInput(input)?.let(::sendLive); return }
         val effects = TalkLoop.reduce(c.state, input, now())
         effects.forEach { perform(c, it) }
         publish()
@@ -344,6 +385,12 @@ object Talk {
         live = null
         val elapsed = (SystemClock.elapsedRealtime() - c.startedAt) / 1000.0
         c.jobs.forEach { it.cancel() }
+        // [live voice] the session is closed after the end is recorded; a talk cut short is resumed within 10 minutes.
+        if (c.engine.isLive) {
+            resumes.remove(c.scope)
+            if (end != TalkEnd.Gone) c.liveState.unheardRequest?.let { resumes[c.scope] = LiveTalkResume(it, now()) }
+        }
+        c.transport?.let { t -> c.transport = null; closeTransport(t) }
         c.speech?.stop(); c.speech = null
         c.capture.shutDown()
         routeCallback?.let { VoiceAudio.audioManager(c.context)?.unregisterAudioDeviceCallback(it) }
@@ -352,9 +399,11 @@ object Talk {
         VoiceAudio.clearConversationRoute(c.context)
         VoiceAudio.release(VoiceAudio.Owner.CONVERSATION)
         VoiceAudio.keepAwake.release("conversation")
-        val install = VoicePrefs.get(c.context).installId
-        VoiceGateway.lease(c.conn.http, main, VoiceWire.LeaseKind.TTS, VoiceWire.Lease.CONVERSATION, false, install, c.chat.profile)
-        VoiceGateway.lease(c.conn.http, main, VoiceWire.LeaseKind.STT, VoiceWire.Lease.CONVERSATION, false, install, c.chat.profile)
+        if (c.leased) {
+            val install = VoicePrefs.get(c.context).installId
+            VoiceGateway.lease(c.conn.http, main, VoiceWire.LeaseKind.TTS, VoiceWire.Lease.CONVERSATION, false, install, c.chat.profile)
+            VoiceGateway.lease(c.conn.http, main, VoiceWire.LeaseKind.STT, VoiceWire.Lease.CONVERSATION, false, install, c.chat.profile)
+        }
         TalkService.stop(c.context)
         VoiceEvents.note("conversation ended (${endWords(end)}, ${elapsed.toLong()} s)")
         val notice = when (end) {
@@ -381,17 +430,278 @@ object Talk {
         _ui.value = _ui.value.copy(
             view = view, firstHint = hint?.showing == true, status = s.status, muted = s.muted,
             elapsed = (SystemClock.elapsedRealtime() - c.startedAt) / 1000.0,
-            level = if (s.status == TalkStatus.SPEAKING) c.speech?.level ?: 0.0 else c.level,
+            level = if (s.status == TalkStatus.SPEAKING) (c.transport?.speakerLevel ?: c.speech?.level ?: 0.0) else c.level,
             route = VoiceAudio.outputRoute(c.context),
             problem = s.problem, problemDetail = s.problemDetail, speaksReplies = s.speaksReplies, bargeIn = s.bargeIn,
         )
         TalkService.update(c.context, _ui.value)
     }
 
+    /**
+     * HQ left the screen. A build without foreground services (Play) cannot keep a live session's microphone, and an
+     * idle live session is billed: it pauses at once, as the standard engine's silence would.
+     */
+    fun appLeftScreen() {
+        val c = live ?: return
+        if (!net.sitekings.hermeshq.BuildConfig.FOREGROUND_SERVICES && c.engine.isLive) send(TalkLoopInput.Interrupted(TalkPauseCause.BACKGROUND, null))
+    }
+
     /** Sign-out: everything stops and is forgotten. */
     fun reset() {
+        resumes.clear()
         live?.let { finish(it, TalkEnd.Gone) }
         phoneVoice?.shutdown(); phoneVoice = null
         _ui.value = Ui()
+    }
+
+    // ---- [live voice] GPT-Live and Grok Live (docs/spec/3x-gpt-live.md §4, 3x-grok-live.md §4) ----
+
+    /** A live talk cut short, per chat: the next one within 10 minutes finishes its request first. */
+    private val resumes = HashMap<String, LiveTalkResume>()
+    /** Tests: the live transport to use instead of WebRTC or xAI's socket. */
+    @androidx.annotation.VisibleForTesting
+    var transportOverride: ((TalkEngine) -> LiveVoiceTransport)? = null
+
+    /** GPT-Live only when the gateway can start it (a key resolves); a phone that chose Grok Live asks [grokEngine]. */
+    fun engine(config: TalkConfig?, status: LiveVoiceStatus?, chosen: TalkEngine?): TalkEngine {
+        if (status?.available != true || chosen == TalkEngine.GROK_LIVE) return TalkEngine.STANDARD
+        return chosen ?: config?.chatMode ?: TalkEngine.STANDARD
+    }
+
+    /** Grok Live only when this phone chose it and the add-on can open a session; there is no gateway default. */
+    fun grokEngine(status: GrokLiveStatus?, chosen: TalkEngine?): TalkEngine =
+        if (chosen == TalkEngine.GROK_LIVE && status?.available == true) TalkEngine.GROK_LIVE else TalkEngine.STANDARD
+
+    /** What the standard loop's inputs mean to the live one (null: nothing). */
+    fun liveInput(input: TalkLoopInput): LiveTalkInput? = when (input) {
+        TalkLoopInput.Start -> LiveTalkInput.Start
+        is TalkLoopInput.MicFailed -> LiveTalkInput.SessionFailed(input.title, input.message, input.detail)
+        is TalkLoopInput.Level -> LiveTalkInput.Level(input.level)
+        is TalkLoopInput.TurnRunning -> LiveTalkInput.TurnRunning(input.running)
+        is TalkLoopInput.Reply -> LiveTalkInput.Reply(input.reply)
+        TalkLoopInput.MuteToggled -> LiveTalkInput.MuteToggled
+        is TalkLoopInput.SetMuted -> LiveTalkInput.SetMuted(input.muted)
+        TalkLoopInput.SendNow -> LiveTalkInput.SendNow
+        TalkLoopInput.StopOrInterrupt -> LiveTalkInput.StopOrInterrupt
+        TalkLoopInput.End -> LiveTalkInput.End
+        is TalkLoopInput.Connection -> LiveTalkInput.Connection(input.open)
+        TalkLoopInput.Tick -> LiveTalkInput.Tick
+        is TalkLoopInput.Interrupted -> LiveTalkInput.Interrupted(input.cause, input.detail)
+        is TalkLoopInput.QuestionWaiting -> LiveTalkInput.QuestionWaiting(input.waiting)
+        is TalkLoopInput.OtherAudio -> LiveTalkInput.OtherAudio(input.playing)
+        is TalkLoopInput.ChatClosed -> LiveTalkInput.Finish(TalkEnd.Gone)
+        is TalkLoopInput.Finish -> LiveTalkInput.Finish(input.reason)
+        else -> null
+    }
+
+    /**
+     * Only an explicit size refusal merits a second, billable exchange. The gateway can wrap a provider's
+     * context_length_exceeded in a 502; a bare 400/502 is ambiguous.
+     */
+    fun rejectsSeed(error: Throwable): Boolean {
+        val status: Int?
+        val message: String
+        when (error) {
+            is LiveVoiceError.Refused -> { status = error.status; message = error.detail }
+            is VoiceFailure -> {
+                val detail = error.detail.orEmpty()
+                status = if (detail.startsWith("HTTP ")) detail.drop(5).take(3).toIntOrNull() else null
+                message = error.reason + " " + detail
+            }
+            else -> return false
+        }
+        if (status == 413) return true
+        if (status != null && status !in setOf(400, 422, 502)) return false
+        val text = message.lowercase().replace('_', ' ')
+        return listOf("context length exceeded", "maximum context length", "context window exceeded", "history too long", "history is too long",
+            "history too large", "history is too large", "seed too large", "seed is too large").any { text.contains(it) }
+    }
+
+    /** The chat as the voice is given it: the person's words and the bot's spoken words, oldest first. */
+    fun seedTurns(messages: List<ChatMessage>): List<LiveVoiceWire.Turn> = messages.takeLast(SEED_ROWS).mapNotNull { m ->
+        if (m.systemNotice) return@mapNotNull null
+        when (m.role) {
+            ChatMessage.Role.USER -> m.text.takeIf { it.isNotEmpty() }?.let { LiveVoiceWire.Turn(false, it) }
+            ChatMessage.Role.ASSISTANT -> {
+                if (m.pending || SilentWords.isSilent(m.text)) return@mapNotNull null
+                SpeechText.sanitizeForSpeech(m.text).takeIf { it.isNotEmpty() }?.let { LiveVoiceWire.Turn(true, it) }
+            }
+            ChatMessage.Role.SYSTEM -> null
+        }
+    }
+    private const val SEED_ROWS = 120
+
+    /** The chat's finished replies since [since] (epoch seconds), oldest first: what a live voice may still pass on. */
+    fun spokenReplies(messages: List<ChatMessage>, since: Double): List<SpokenReply> = messages.takeLast(24).mapNotNull { m ->
+        val at = m.timestamp ?: return@mapNotNull null
+        if (m.role != ChatMessage.Role.ASSISTANT || m.systemNotice || m.pending || m.error != null || m.deliveryFrom != null || at < since) return@mapNotNull null
+        val text = m.text.trim()
+        if (text.isEmpty() || text.startsWith("Operation interrupted:")) return@mapNotNull null
+        SpokenReply(m.id, m.text, false)
+    }
+
+    private fun startLive(c: Conversation, engine: TalkEngine) {
+        val chat = c.chat
+        c.engine = engine
+        c.liveState = LiveTalkState(engine)
+        c.liveState.resumeNote = resumes.remove(c.scope)?.note(now())
+        c.liveSince = System.currentTimeMillis() / 1000.0
+        if (c.leased) {
+            c.leased = false
+            val install = VoicePrefs.get(c.context).installId
+            VoiceGateway.lease(c.conn.http, main, VoiceWire.LeaseKind.TTS, VoiceWire.Lease.CONVERSATION, false, install, chat.profile)
+            VoiceGateway.lease(c.conn.http, main, VoiceWire.LeaseKind.STT, VoiceWire.Lease.CONVERSATION, false, install, chat.profile)
+        }
+        VoiceEvents.note("conversation uses ${engine.title}")
+        sendLive(LiveTalkInput.Start)
+        val turns = seedTurns(chat.state.value.messages)
+        val wide = LiveVoiceWire.history(turns)
+        val narrow = LiveVoiceWire.history(turns, LiveVoiceWire.narrowSeed)
+        c.liveState.seeded = wide.isNotEmpty()
+        val http = c.conn.http
+        val profile = chat.profile
+        val transport = transportOverride?.invoke(engine) ?: if (engine == TalkEngine.GROK_LIVE) {
+            GrokLiveVoice(c.context) { LiveVoiceGateway.grokSession(http, profile) }
+        } else {
+            WebRtcLiveVoice(c.context) { sdp, _ ->
+                try {
+                    LiveVoiceGateway.liveSession(http, profile, sdp, wide)
+                } catch (e: Exception) {
+                    if (!rejectsSeed(e) || narrow == wide || live !== c) throw e
+                    VoiceEvents.note("gpt-live context refused; retrying with the narrow seed")
+                    LiveVoiceGateway.liveSession(http, profile, sdp, narrow)
+                }
+            }
+        }
+        c.transport = transport
+        wireLive(c, transport)
+        c.jobs += main.launch {
+            try {
+                transport.start { wide }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                return@launch
+            } catch (e: Exception) {
+                if (live !== c || c.transport !== transport) return@launch
+                when (e) {
+                    // The standard engine needs the microphone too: nothing to fall back to.
+                    LiveVoiceError.Denied -> failStart(c, VoiceNotice.talkMicOff(c.name))
+                    LiveVoiceError.NoMicrophone -> failStart(c, VoiceNotice.talkEngine("No microphone is available."))
+                    is LiveVoiceError.Refused -> fallBack(c, e.detail)
+                    is LiveVoiceError.Failed -> fallBack(c, e.reason)
+                    is VoiceFailure -> fallBack(c, e.reason)
+                    else -> fallBack(c, e.message ?: e.javaClass.simpleName)
+                }
+            }
+        }
+    }
+
+    /**
+     * The live voice could not start, or went away without the person ending it: the same conversation goes on with the
+     * standard engine (a fresh loop, its own microphone and warm-up leases), once the live session has let go.
+     */
+    private fun fallBack(c: Conversation, reason: String) {
+        if (live !== c || !c.engine.isLive) return
+        VoiceEvents.note("${c.engine.title} stopped (${VoiceReport.scrub(reason)}): the standard engine takes over")
+        c.engine = TalkEngine.STANDARD
+        val transport = c.transport
+        c.transport = null
+        main.launch {
+            transport?.close()
+            if (live !== c) return@launch
+            c.state = TalkLoopState(now(), speaksReplies(c.context))
+            c.liveState = LiveTalkState()
+            c.lastRunning = false
+            c.lastTool = null
+            if (!c.leased) {
+                c.leased = true
+                val install = VoicePrefs.get(c.context).installId
+                VoiceGateway.lease(c.conn.http, main, VoiceWire.LeaseKind.TTS, VoiceWire.Lease.CONVERSATION, true, install, c.chat.profile)
+                VoiceGateway.lease(c.conn.http, main, VoiceWire.LeaseKind.STT, VoiceWire.Lease.CONVERSATION, true, install, c.chat.profile)
+            }
+            VoiceAudio.routeConversation(_ui.value.speakerOn)
+            send(TalkLoopInput.Start)
+            beginStandard(c)
+            // A setup xAI never confirmed is said in the dock, not only in the log.
+            if (reason == GrokLiveWire.SETUP_TIMEOUT_REASON && live === c && !c.state.ended) {
+                c.state.problem = TalkDockState.problemLine(reason, "Using the standard voice instead")
+                c.state.problemDetail = TalkDockState.problemDetail(reason, "Using the standard voice instead", null)
+                publish()
+            }
+        }
+    }
+
+    private fun wireLive(c: Conversation, transport: LiveVoiceTransport) {
+        transport.onEvent = { event ->
+            if (live === c && c.transport === transport) when (event) {
+                is LiveServerEvent.Started -> {
+                    VoiceEvents.note("${c.engine.raw} start to ready: ${SystemClock.elapsedRealtime() - c.startedAt} ms")
+                    sendLive(LiveTalkInput.SessionReady)
+                }
+                is LiveServerEvent.Transcript -> sendLive(LiveTalkInput.Transcript(event.fragment))
+                is LiveServerEvent.Delegation -> sendLive(LiveTalkInput.Delegation(event.id))
+                is LiveServerEvent.AskAgent -> sendLive(LiveTalkInput.AskAgent(event.callId, event.request))
+                LiveServerEvent.BargeIn -> sendLive(LiveTalkInput.BargeIn)
+                is LiveServerEvent.Error -> sendLive(LiveTalkInput.VendorError(event.message))
+                is LiveServerEvent.Closed -> sendLive(LiveTalkInput.Closed(event.reason, event.usageSeconds))
+                is LiveServerEvent.Other -> Unit
+            }
+        }
+        transport.onDropped = { why -> if (live === c && c.transport === transport) sendLive(LiveTalkInput.Closed(why, null)) }
+        transport.onMicLevel = { level ->
+            if (live === c && c.transport === transport) {
+                c.level = if (c.state.muted) 0.0 else level
+                sendLive(LiveTalkInput.Level(level))
+            }
+        }
+        transport.onSpeaking = { speaking -> if (live === c && c.transport === transport) sendLive(LiveTalkInput.AssistantSpeaking(speaking)) }
+    }
+
+    fun sendLive(input: LiveTalkInput) {
+        val c = live ?: return
+        if (!c.engine.isLive) return
+        val effects = LiveTalkLoop.reduce(c.state, c.liveState, input, now())
+        effects.forEach { performLive(c, it) }
+        publish()
+    }
+
+    private fun performLive(c: Conversation, e: LiveTalkEffect) {
+        val transport = c.transport
+        when (e) {
+            is LiveTalkEffect.Submit -> {
+                VoiceEvents.note("${c.engine.raw} request: ${e.text.split(' ').size} words, context ${e.context.length} chars")
+                c.chat.sendVoice(ChatSession.VoiceSend(shown = e.text, spoken = true, voiceContext = e.context, onDone = { error ->
+                    if (error != null && error !is java.util.concurrent.CancellationException && live === c) sendLive(LiveTalkInput.SubmitFailed)
+                }))
+                val running = c.chat.state.value.busy
+                c.lastRunning = running
+                sendLive(LiveTalkInput.TurnRunning(running))
+            }
+            LiveTalkEffect.StopTurn -> c.chat.stop()
+            is LiveTalkEffect.Speak -> transport?.speak(e.delegationId, e.text)
+            is LiveTalkEffect.Think -> transport?.think(e.delegationId, e.text)
+            is LiveTalkEffect.Instruct -> transport?.instruct(e.text)
+            LiveTalkEffect.ConnectedChime -> chime()
+            // Android does not read a bot's question aloud yet: nothing feeds [LiveTalkInput.Question], so this never comes.
+            is LiveTalkEffect.AnswerQuestion -> Unit
+            is LiveTalkEffect.SetMuted -> transport?.setMuted(e.muted)
+            LiveTalkEffect.CloseSession -> Unit // teardown closes it, after the end is recorded
+            is LiveTalkEffect.Haptic -> Unit // the bar shows the problem line
+            is LiveTalkEffect.Ended -> teardown(c, e.end)
+            is LiveTalkEffect.FallBack -> fallBack(c, e.reason)
+        }
+    }
+
+    private fun closeTransport(t: LiveVoiceTransport) {
+        t.onEvent = null; t.onDropped = null; t.onMicLevel = null; t.onSpeaking = null
+        main.launch { t.close() }
+    }
+
+    /** The live session is ready for the person to speak: a short tone on the conversation's stream. */
+    private fun chime() {
+        runCatching {
+            val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_VOICE_CALL, 40)
+            tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
+            handler.postDelayed({ tone.release() }, 400)
+        }
     }
 }

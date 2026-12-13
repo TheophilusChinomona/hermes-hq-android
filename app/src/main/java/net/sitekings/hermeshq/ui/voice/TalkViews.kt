@@ -439,6 +439,7 @@ fun VoiceAppHooks(model: AppModel) {
                 Lifecycle.Event.ON_START -> { Talk.onScreen = true; MemoController.onScreen = true }
                 Lifecycle.Event.ON_STOP -> {
                     Talk.onScreen = false; MemoController.onScreen = false
+                    Talk.appLeftScreen()
                     MemoController.leave(); Dictation.cancel(); ReadAloud.stopAll(); MemoPlayer.stop()
                     VoiceAudio.keepAwake.appLeftScreen()
                 }

@@ -35,6 +35,14 @@ class VoicePrefs private constructor(private val prefs: SharedPreferences?) {
     fun setReadReplies(on: Boolean) { _readReplies.value = on; prefs?.edit()?.putBoolean(KEY_READ_REPLIES, on)?.apply() }
     fun setPhoneVoice(on: Boolean) { _phoneVoice.value = on; prefs?.edit()?.putString(KEY_REPLY_VOICE, if (on) "phone" else "computer")?.apply() }
 
+    /** [live voice] This phone's engine choice (`hq.voice.engine`); null follows the gateway's `voice.voice_chat_mode`. */
+    private val _engine = MutableStateFlow(TalkEngine.fromRaw(prefs?.getString(KEY_ENGINE, null)))
+    val engine: StateFlow<TalkEngine?> = _engine
+    fun setEngine(engine: TalkEngine?) {
+        _engine.value = engine
+        prefs?.edit()?.apply { if (engine == null) remove(KEY_ENGINE) else putString(KEY_ENGINE, engine.raw) }?.apply()
+    }
+
     /** 1 → 1.5 → 2 → 1, saved app-wide at once. */
     fun cycleMemoSpeed(): Float {
         val next = when (_memoSpeed.value) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
@@ -59,6 +67,7 @@ class VoicePrefs private constructor(private val prefs: SharedPreferences?) {
         const val KEY_MEMO_SPEED = "hq.voice.memoSpeed"
         const val KEY_REPLY_VOICE = "hq.voice.replyVoice"
         const val KEY_INSTALL_ID = "hq.voice.installId"
+        const val KEY_ENGINE = "hq.voice.engine"
         const val KEY_INTRO_SEEN = "hq.voice.introSeen"
         const val KEY_LISTEN_HINT_SEEN = "hq.talk.listenHintSeen"
         const val KEY_TIP_NOW_HOLD = "hq.voice.tip.nowHold"
