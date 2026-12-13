@@ -75,7 +75,8 @@ class DemoChatPowerTest {
         chat.send("/btw where do the screenshots go?")
         chat.send("/bg check the site's links")
         val rows = withTimeout(15_000) {
-            chat.state.first { s -> s.messages.count { SideTaskRow.isSideRow(it) } == 2 }.messages.filter { SideTaskRow.isSideRow(it) }
+            // Both results in and both start rows gone: the start row leaves a moment after its result lands.
+            chat.state.first { s -> s.messages.count { SideTaskRow.isSideRow(it) } == 2 && s.messages.none { it.text.contains("will show here") } }.messages.filter { SideTaskRow.isSideRow(it) }
         }
         val parsed = rows.map { SideTaskRow.parse(it.text)!! }
         assertEquals(listOf("By the way: where do the screenshots go?", "Background task finished: check the site's links"), parsed.map { it.title })
