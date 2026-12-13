@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
@@ -91,7 +93,7 @@ data class ChatProjectBadge(val name: String, val emoji: String? = null, val col
 
 @Composable
 fun ChatHeader(
-    title: String, model: String, head: @Composable () -> Unit, unread: Int, onBack: () -> Unit,
+    title: String, model: String, head: (@Composable () -> Unit)?, unread: Int, onBack: () -> Unit,
     titleMenu: @Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit,
     more: @Composable () -> Unit, status: String?, statusColor: Color,
     /** A project chat's project, shown before the model. */
@@ -114,33 +116,42 @@ fun ChatHeader(
             }
             Box(Modifier.weight(1f), Alignment.Center) {
                 Box {
+                    // The iPhone's capsule (ChatTitleView): 44 tall, at most two thirds of the screen (300 cap), the title
+                    // 15 medium over a 12 line, centred; the bot's face only in its own chat, a thread or a group. The
+                    // words follow the system text size up to a little larger, as the iPhone caps its bar.
+                    val density = LocalDensity.current
+                    val grow = minOf(density.fontScale, 1.1f) / density.fontScale
+                    val titleStyle = HQType.headline.copy(fontSize = (15 * grow).sp, lineHeight = (18 * grow).sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp)
+                    val lineStyle = HQType.caption1.copy(fontSize = (12 * grow).sp, lineHeight = (15 * grow).sp, color = HQColors.label2)
+                    val maxWidth = minOf(LocalConfiguration.current.screenWidthDp * 0.66f, 300f).dp
                     Row(
-                        Modifier.height(48.dp).widthIn(max = 250.dp).glass(CircleShape).tap(onClick = { menu = true })
-                            .padding(start = 6.dp, end = 18.dp)
+                        Modifier.height(44.dp).widthIn(max = maxWidth).glass(CircleShape).tap(onClick = { menu = true })
+                            .padding(start = if (head != null) 8.dp else 16.dp, end = 16.dp)
                             .semantics { contentDescription = listOfNotNull(title, project?.let { "Project: ${it.name}" }, subtitle, model.ifEmpty { null }).joinToString(", ") },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        head()
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(title, style = HQType.headline.copy(fontSize = 16.sp, lineHeight = 19.sp), color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (head != null) {
+                            head()
+                            Spacer(Modifier.width(9.dp))
+                        }
+                        Column(horizontalAlignment = if (head != null) Alignment.Start else Alignment.CenterHorizontally) {
+                            Text(title, style = titleStyle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val lead = project?.name ?: subtitle?.takeIf { it.isNotBlank() }
                             if (lead != null || model.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (project != null) {
-                                    if (!project.emoji.isNullOrEmpty()) Text(project.emoji + "\u2009", style = HQType.caption1)
+                                    if (!project.emoji.isNullOrEmpty()) Text(project.emoji + "\u2009", style = lineStyle)
                                     else {
-                                        Icon(Icons.Rounded.Folder, null, tint = project.color ?: HQColors.label2, modifier = Modifier.size(11.dp))
-                                        Spacer(Modifier.width(2.dp))
+                                        Icon(Icons.Rounded.Folder, null, tint = project.color ?: HQColors.label2, modifier = Modifier.size((11 * grow).dp))
+                                        Spacer(Modifier.width(3.dp))
                                     }
                                 }
-                                if (lead != null) Text(
-                                    if (model.isNotEmpty()) "$lead · " else lead, style = HQType.caption1, color = HQColors.label2,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                                )
+                                // The project or bot gives way first; the separator and the model always show.
+                                if (lead != null) Text(lead, style = lineStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                if (lead != null && model.isNotEmpty()) Text(" · ", style = lineStyle, maxLines = 1)
                                 if (model.isNotEmpty()) {
-                                    Icon(Icons.Rounded.AutoAwesome, null, tint = HQColors.label2, modifier = Modifier.size(11.dp))
+                                    Icon(Icons.Rounded.AutoAwesome, null, tint = HQColors.label2, modifier = Modifier.size((10 * grow).dp))
                                     Spacer(Modifier.width(3.dp))
-                                    Text(model, style = HQType.caption1, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(model, style = lineStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 124.dp))
                                 }
                             }
                         }

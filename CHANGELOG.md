@@ -8,6 +8,11 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Changed
+- The chat header is the iPhone's size: a 44-point capsule up to two thirds of the screen wide, the title 15 point over a
+  12-point line, centred. The bot's face shows only in its own chat and in group chats, so a long title and its
+  project fit, and " · " always shows between the project and the model.
+
 ## [0.4.6] - 2026-12-13
 
 ### Changed

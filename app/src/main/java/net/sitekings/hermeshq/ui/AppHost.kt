@@ -218,7 +218,7 @@ private fun SignedIn(model: AppModel) {
                 model = state.model.pill,
                 project = projectBadge,
                 subtitle = headerSubtitle,
-                head = { HeadView(head, 34.dp, profile = top.profile, liveWork = state.busy) },
+                head = if (botChat) ({ HeadView(head, 28.dp, profile = top.profile, liveWork = state.busy) }) else null,
                 unread = net.sitekings.hermeshq.ui.chat.unreadElsewhere(model, top.storedId, top.profile),
                 onBack = { stack.removeAt(stack.lastIndex) },
                 titleMenu = { expanded, dismiss -> net.sitekings.hermeshq.ui.menus.ChatTitleMenu(expanded, dismiss, botName, sheets) },

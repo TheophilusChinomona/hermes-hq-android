@@ -146,7 +146,7 @@ fun GroupRoomScreen(model: AppModel, key: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         ChatHeader(
             title = room.name, model = "",
-            head = { GroupAvatar(model, room, 34.dp) },
+            head = { GroupAvatar(model, room, 28.dp) },
             unread = 0, onBack = onBack,
             titleMenu = { expanded, dismiss -> if (expanded) LaunchedEffect(Unit) { dismiss(); info = true } },
             more = {
