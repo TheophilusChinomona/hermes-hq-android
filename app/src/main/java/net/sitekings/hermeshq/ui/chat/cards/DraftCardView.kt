@@ -192,6 +192,7 @@ private fun DraftWaiting(d: DraftCards.Draft, rowId: String, body: String, edite
             // The conversation it answers: its newest message, two lines beside a bar, then a button for all of it.
             d.thread.lastOrNull()?.let { last ->
                 var cut by remember(last) { mutableStateOf(false) }
+                val (preview, whole) = remember(last) { DraftCards.threadPreview(last.text) }
                 Bar(HQColors.label3) {
                     Column {
                         val head = listOf(last.from, last.`when`).filter { it.isNotEmpty() }
@@ -199,11 +200,11 @@ private fun DraftWaiting(d: DraftCards.Draft, rowId: String, body: String, edite
                             if (last.from.isNotEmpty()) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = HQColors.label)) { append(last.from) }
                             if (last.`when`.isNotEmpty()) withStyle(SpanStyle(color = HQColors.label2)) { append((if (last.from.isEmpty()) "" else "  ") + last.`when`) }
                         }, style = HQType.footnote)
-                        Text(CardText2.flat(last.text), style = HQType.subheadline, color = HQColors.label2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        Text(preview, style = HQType.subheadline, color = HQColors.label2, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             onTextLayout = { cut = it.hasVisualOverflow })
                     }
                 }
-                if (cut || d.thread.size > 1 || CardText2.flat(last.text) != last.text) TintWord(DraftCards.threadTitle(d), Modifier.padding(top = 4.dp)) {
+                if (cut || !whole || d.thread.size > 1) TintWord(DraftCards.threadTitle(d), Modifier.padding(top = 4.dp)) {
                     board?.thread = (if (d.thread.size == 1) "Whole Message" else "Conversation") to d.thread
                 }
                 Spacer(Modifier.height(10.dp))

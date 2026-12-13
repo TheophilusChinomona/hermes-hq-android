@@ -8,13 +8,12 @@ package net.sitekings.hermeshq.chat.cards
  */
 object CardWire {
     /**
-     * Every card's lead, the iPhone's included: drafts, asks, a late question's answer, shopping orders and products,
-     * travel, the proactive deck and alerts (the later kinds are drawn on the iPhone only; their answers still aren't
-     * a normal turn of yours).
+     * Every card's lead: drafts, asks, a late question's answer (drawn on the iPhone only; its answer still isn't a
+     * normal turn of yours), shopping orders and products, travel, the proactive deck and alerts.
      */
     private val LEADS = listOf(
-        DraftCards.MARK_LEAD, AskCards.MARK_LEAD, "[Hermes HQ question ", "[Hermes HQ order ", "[Hermes HQ shopping ",
-        "[Hermes HQ travel ", "[Hermes HQ proactive ", MessageAlertCards.MARK_LEAD,
+        DraftCards.MARK_LEAD, AskCards.MARK_LEAD, "[Hermes HQ question ", ShoppingCards.ORDER_LEAD, ShoppingCards.PRODUCT_LEAD,
+        TravelCards.LEAD, ProactiveDeckCards.MARK_LEAD, MessageAlertCards.MARK_LEAD,
     )
 
     /** Whether these words are a card's answer (leading spaces and new lines aside). */
@@ -25,7 +24,8 @@ object CardWire {
 
     /** Your bubble's words for a card's answer; nil for any other message. */
     fun bubbleWords(text: String): String? =
-        DraftCards.bubbleWords(text) ?: AskCards.bubbleWords(text) ?: MessageAlertCards.bubbleWords(text)
+        DraftCards.bubbleWords(text) ?: AskCards.bubbleWords(text) ?: MessageAlertCards.bubbleWords(text) ?: ShoppingCards.bubbleWords(text)
+            ?: TravelCards.bubbleWords(text) ?: ProactiveDeckCards.bubbleWords(text)
 
     private val OWNED = Regex("open in another Hermes window|another live owner|SESSION_NOT_OWNED|session has another", RegexOption.IGNORE_CASE)
     private val OWNER_BUSY = Regex("send it again when the current turn ends|SESSION_OWNER_BUSY", RegexOption.IGNORE_CASE)

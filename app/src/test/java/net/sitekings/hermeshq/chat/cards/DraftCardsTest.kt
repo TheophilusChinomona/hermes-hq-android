@@ -108,4 +108,13 @@ class DraftCardsTest {
         assertTrue(DraftCards.isReadyBoilerplate("Your draft is ready to review. Nothing's been sent."))
         assertNotNull(DraftCards.draft(call()))
     }
+
+    /** The iPhone's DraftThreadText.flat: an email's greeting and the lines it quotes don't take the preview's room. */
+    @Test fun theThreadPreviewSkipsGreetingAndQuotes() {
+        val email = DraftCards.threadPreview("Hi Alex,\n\nThe proposal is attached.\nCan you sign by Friday?\n> On Monday you wrote:\n> Send it over.")
+        assertEquals("The proposal is attached. Can you sign by Friday?", email.first)
+        assertTrue(!email.second)
+        assertTrue(DraftCards.threadPreview("Thanks!").second)
+        assertEquals("> only a quote", DraftCards.threadPreview("> only a quote").first)
+    }
 }
