@@ -1,4 +1,5 @@
 package net.sitekings.hermeshq.ui
+import net.sitekings.hermeshq.ui.chat.SwipeLeftEdge
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.VerifiedUser
 import net.sitekings.hermeshq.ui.kit.HQAlertButton
@@ -140,6 +141,57 @@ fun ChatScreen(
     var confirmEdit by remember { mutableStateOf<Pair<String, String>?>(null) }
     var findQuery by remember(chat) { mutableStateOf("") }
     var findIndex by remember(chat) { mutableStateOf(0) }
+    // Appearance › Chats and Settings › Chat (ui/chat/ChatLook.kt): bubbles, background, colour, links, swipe, threads.
+    val look = remember { net.sitekings.hermeshq.settings.ChatLookPrefs.get(ctx) }
+    val corners by look.bubbleCorners.collectAsState()
+    val bubbleStyle by look.bubbleStyle.collectAsState()
+    val plainReplies by look.plainReplies.collectAsState()
+    val appColour by look.messageColour.collectAsState()
+    val botColours by look.botColoursChanged.collectAsState()
+    val chatBackdrop by look.chatBackdrop.collectAsState()
+    val appBackdrop by look.appBackdrop.collectAsState()
+    val linkChoice by look.linkBrowser.collectAsState()
+    val swipeLeft by look.chatSwipeLeft.collectAsState()
+    val sendWhileBusy by look.sendWhileBusy.collectAsState()
+    val composerStyle by look.composerStyle.collectAsState()
+    val reactionsOn by prefs.messageReactions.collectAsState()
+    val dark = LocalHQDark.current
+    val backdrop = net.sitekings.hermeshq.settings.ChatLookPrefs.chatShows(chatBackdrop, appBackdrop)
+    val baseColors = LocalChatColors.current
+    val chatColors = remember(baseColors, appColour, botColours, head.color, dark) {
+        val face = net.sitekings.hermeshq.settings.MessageColour.Face(Head.FILL[head.color] ?: 0xFF078267)
+        val bot = look.botColour(chat.accountKey, chat.profile)
+        val paint = net.sitekings.hermeshq.settings.BotMessageColour.effective(appColour, bot, face) ?: appColour
+        paint.argb(dark)?.let { baseColors.copy(userBubble = Color(it), onUserBubble = Color.White) } ?: baseColors
+    }
+    val chatLook = net.sitekings.hermeshq.ui.chat.ChatLook(corners.dp, bubbleStyle, plainReplies, backdrop != null, reactionsOn)
+    val linkHandler = remember(linkChoice) { net.sitekings.hermeshq.ui.chat.ChatLinkHandler(ctx, linkChoice) }
+    // Message Reactions: the bot learns the switch once it has been used (`display.message_reactions`).
+    LaunchedEffect(chat, reactionsOn, state.loading) {
+        if (!state.loading) chat.mirrorReactionsSwitch(reactionsOn, prefs.messageReactionsTouched, look.reactionsWritten(chat.accountKey, chat.profile)) { on ->
+            look.noteReactionsWritten(chat.accountKey, chat.profile, on)
+        }
+    }
+    // Threads (upstream 3x-threads): those started from this chat on this phone, read from the gateway.
+    val threadLinks = remember { net.sitekings.hermeshq.chat.ThreadLinks.get(ctx) }
+    var threads by remember(chat) { mutableStateOf(emptyList<net.sitekings.hermeshq.chat.ChatThread>()) }
+    var threadTick by remember(chat) { mutableStateOf(0) }
+    LaunchedEffect(chat, threadTick) {
+        val mine = threadLinks.of(chat.accountKey, chat.profile, chat.storedId).takeLast(12)
+        if (mine.isEmpty()) return@LaunchedEffect
+        val titles = model?.sessions?.value?.rows.orEmpty().associate { it.id to it.title }
+        threads = mine.map { l ->
+            val read = runCatching { net.sitekings.hermeshq.chat.ThreadWire.read(chat, l.storedId, l.profile) }.getOrNull()
+            net.sitekings.hermeshq.chat.ChatThread(
+                l.storedId, titles[l.storedId], l.startedAt, l.anchorMessageId, l.anchorRow ?: read?.second,
+                read?.first ?: threads.firstOrNull { it.storedId == l.storedId }?.messages.orEmpty(),
+            )
+        }
+        // A thread still waiting for its answer is read again in a while.
+        if (threads.any { it.spoken.lastOrNull()?.role == ChatMessage.Role.USER }) { kotlinx.coroutines.delay(15_000); threadTick++ }
+    }
+    // A thread just started here: its own chat sends the first words once open.
+    LaunchedEffect(chat) { net.sitekings.hermeshq.chat.ThreadLinks.takeFirstSend(chat.storedId)?.let { chat.send(it) } }
 
     fun toast(text: String) = Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
     LaunchedEffect(state.notice) { state.notice?.let { toast(it); chat.consumeNotice() } }
@@ -224,6 +276,24 @@ fun ChatScreen(
     }
 
     fun sendNow(mode: SendMode) {
+        // Reply in Thread: these words start a thread under the held message and open its chat.
+        sheets.threadFrom?.let { from ->
+            val words = LinkText.withLinks(composer.text.trim(), composer.links)
+            if (words.isBlank()) return
+            sheets.threadFrom = null
+            composer.set(""); composer.links = emptyList(); drafts.write(chat.draftKey, "")
+            scope.launch {
+                runCatching { net.sitekings.hermeshq.chat.ThreadWire.start(chat, from) }.onSuccess { id ->
+                    threadLinks.add(chat.accountKey, net.sitekings.hermeshq.chat.BotThreadLink(id, chat.profile, chat.storedId, System.currentTimeMillis() / 1000.0, from.reactionTarget, from.id))
+                    net.sitekings.hermeshq.chat.ThreadLinks.holdFirstSend(id, words)
+                    onOpenChat(id, net.sitekings.hermeshq.chat.ThreadRules.DEFAULT_TITLE)
+                }.onFailure { e ->
+                    if (composer.text.isBlank()) composer.set(words)
+                    toast("Couldn’t start a thread. " + ((e as? net.sitekings.hermeshq.net.GatewayError)?.friendly ?: e.message.orEmpty()))
+                }
+            }
+            return
+        }
         val items = if (tray.isEmpty || !tray.ready) emptyList() else media?.center?.takeForSend(media.chatKey).orEmpty()
         val text = LinkText.withLinks(composer.text.trim(), composer.links)
         if (text.isBlank() && items.isEmpty()) return
@@ -256,10 +326,25 @@ fun ChatScreen(
         RowActions(
             onTool = { toolSheet = it }, onActivity = { activity = it },
             onRetry = { chat.sendAgain(it.id) }, onRegenerate = { if (!chat.regenerate()) toast("This reply can’t be regenerated.") },
+            onRemoveReaction = { m ->
+                m.reactions.firstOrNull { it.isMine }?.let { r ->
+                    if (chat.canReact(m.id, true)) scope.launch { runCatching { chat.react(m.id, r.emoji) }.onFailure { toast("Couldn’t React") } }
+                }
+            },
         )
     }
 
+    val threadTint = Color(Head.FILL[head.color] ?: 0xFF078267)
+    // Each thread under the message it hangs under (open or folded); threads with nothing to hang under at the foot.
+    val threadRows = remember(threads, list) {
+        val by = net.sitekings.hermeshq.chat.ThreadRules.byAnchor(threads, list)
+        by.entries.associate { (i, ts) -> list[i].id to ts.map { it to net.sitekings.hermeshq.chat.ThreadRules.isOpen(it, i, list) } } to
+            net.sitekings.hermeshq.chat.ThreadRules.unanchored(threads, list)
+    }
+
     CompositionLocalProvider(LocalChatMedia provides media, LocalChatSheets provides sheets, LocalChatTextScale provides textSize.scale,
+        LocalChatColors provides chatColors, net.sitekings.hermeshq.ui.chat.LocalChatLook provides chatLook,
+        androidx.compose.ui.platform.LocalUriHandler provides linkHandler,
         net.sitekings.hermeshq.ui.menus.LocalOpenChat provides { id -> onOpenChat(id, "New Chat") },
         net.sitekings.hermeshq.ui.voice.LocalChatVoice provides voice) { // [voice] LocalChatVoice
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -268,11 +353,17 @@ fun ChatScreen(
             onNext = { if (matches.isNotEmpty()) findIndex = (findIndex - 1 + matches.size) % matches.size },
             onClose = { sheets.finding = false; findQuery = "" })
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            backdrop?.let { net.sitekings.hermeshq.ui.chat.ChatBackdropView(it, dark, ctx, Modifier.matchParentSize()) }
             when {
                 state.loading && state.messages.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 state.loadError != null && state.messages.isEmpty() -> ErrorState(state.loadError!!) { chat.retryOpen() }
                 state.messages.isEmpty() -> EmptyState("No messages yet", "Say hello.")
                 else -> LazyColumn(Modifier.fillMaxSize(), state = listState, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
+                    threadRows.second.forEach { t ->
+                        item(key = "thread-" + t.storedId) {
+                            net.sitekings.hermeshq.ui.chat.ThreadBlock(t, true, threadTint) { onOpenChat(t.storedId, net.sitekings.hermeshq.chat.ThreadRules.name(t)) }
+                        }
+                    }
                     items(reversed, key = { it.id }) { m ->
                         Column {
                             if (m.id == unreadFrom) UnreadMarker()
@@ -282,6 +373,9 @@ fun ChatScreen(
                                     latestReply = m.id == latestReplyId && !state.busy, actions = rowActions, onHold = onHold,
                                 )
                             }
+                            threadRows.first[m.id]?.forEach { (t, open) ->
+                                net.sitekings.hermeshq.ui.chat.ThreadBlock(t, open, threadTint) { onOpenChat(t.storedId, net.sitekings.hermeshq.chat.ThreadRules.name(t)) }
+                            }
                         }
                     }
                     if (state.olderAvailable) item(key = "older") {
@@ -290,6 +384,14 @@ fun ChatScreen(
                             else TextButton(onClick = { chat.loadOlder() }) { Text("Load Earlier Messages") }
                         }
                     }
+                }
+            }
+            SwipeLeftEdge(swipeLeft) {
+                when (swipeLeft) {
+                    net.sitekings.hermeshq.settings.ChatSwipeLeft.CHATS -> sheets.botChats = true
+                    net.sitekings.hermeshq.settings.ChatSwipeLeft.SIDE_QUESTION -> if (!composer.text.startsWith("/btw")) composer.set("/btw " + composer.text)
+                    net.sitekings.hermeshq.settings.ChatSwipeLeft.THREADS -> sheets.threads = true
+                    net.sitekings.hermeshq.settings.ChatSwipeLeft.OFF -> {}
                 }
             }
             if (!atBottom && list.isNotEmpty()) JumpButton(
@@ -318,6 +420,13 @@ fun ChatScreen(
             onPlus = { sheets.add = true }, onSend = ::sendNow, onStop = { chat.stop() }, onSaveEdit = ::saveEdit,
             onCancelEdit = { composer.editingQueued = null; composer.editingMessage = null; composer.set(drafts.read(chat.draftKey)) },
             onPickCommand = ::pickCommand,
+            defaultMode = when (sendWhileBusy) {
+                net.sitekings.hermeshq.settings.SendWhileBusy.AUTO -> SendMode.AUTO
+                net.sitekings.hermeshq.settings.SendWhileBusy.STEER -> SendMode.STEER
+                net.sitekings.hermeshq.settings.SendWhileBusy.QUEUE -> SendMode.QUEUE
+            },
+            style = composerStyle, threadFrom = sheets.threadFrom, onCancelThread = { sheets.threadFrom = null },
+            onCommands = { sheets.commands = true }, modelPill = state.model.pill, onModel = { sheets.models = true },
         )
         } // [/voice]
     }
@@ -328,6 +437,7 @@ fun ChatScreen(
     if (sheets.thinking) ThinkingSheet(chat, head, sheets) { sheets.thinking = false }
     if (sheets.link) LinkDialog(onAttach = { url -> sheets.link = false; if (url !in composer.links) composer.links = composer.links + url }) { sheets.link = false }
     if (sheets.info) ChatInfoSheet(chat, botName) { sheets.info = false }
+    if (sheets.threads) net.sitekings.hermeshq.ui.chat.ThreadsSheet(threads, onOpen = { t -> sheets.threads = false; onOpenChat(t.storedId, net.sitekings.hermeshq.chat.ThreadRules.name(t)) }) { sheets.threads = false }
     if (sheets.prompts) PromptsSheet(composer.text, onInsert = { sheets.insert = it }) { sheets.prompts = false }
     if (sheets.botChats && model != null) BotChatsSheet(model, chat.profile, botName, chat.storedId, onOpen = onOpenChat) { sheets.botChats = false }
     // The full Bot Info (model, instructions, skills, organize), the same page as Bots › Bot Info.

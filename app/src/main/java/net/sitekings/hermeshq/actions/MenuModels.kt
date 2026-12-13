@@ -95,7 +95,7 @@ object SessionMenuModel {
 
 // ---- A Bots row -------------------------------------------------------------------------------------------------
 
-enum class BotMenuItem { TALK, MEMO, PIN, INFO, FACE, NEW_CHAT, VIEW_SESSIONS, MUTE, UNREAD, SHOW, CHATS_UNDER, MORE, EDIT, MOVE, HIDE }
+enum class BotMenuItem { TALK, MEMO, PIN, INFO, FACE, NEW_CHAT, VIEW_SESSIONS, SCREEN, MUTE, UNREAD, SHOW, CHATS_UNDER, MORE, EDIT, MOVE, HIDE }
 
 /** A bot row's hold menu, iPhone layout: tiles, then groups separated by a line; More ›'s rows. */
 data class BotMenu(
@@ -106,12 +106,13 @@ data class BotMenu(
 
 /**
  * A bot row's long-press menu (upstream `BotsOrganizer.menuNodes`, iPhone): Talk · Memo · Pin tiles; Bot Info, Change
- * Face, New Chat, View Sessions; Mute ›, Mark as Read/Unread, Chats Under <bot> ›, More › (Edit Bot, Move to Section ›,
- * Hide from Bots). A hidden bot offers Show in Bots in the read toggle's place (the toggle moves into More), and no
- * Pin, View Sessions or Chats Under.
+ * Face, New Chat, View Sessions, the Screen entry; Mute ›, Mark as Read/Unread, Chats Under <bot> ›, More › (Edit Bot,
+ * Move to Section ›, Hide from Bots). A hidden bot offers Show in Bots in the read toggle's place (the toggle moves into
+ * More), and no Pin, View Sessions or Chats Under. [screen] is the Screen entry's title (View Screen, Watch Screen or
+ * Latest Screenshots), null for none.
  */
 object BotMenuModel {
-    fun menu(bot: Bot, unread: Boolean = false, muted: Boolean = false): BotMenu {
+    fun menu(bot: Bot, unread: Boolean = false, muted: Boolean = false, screen: String? = null): BotMenu {
         val hidden = bot.meta.hidden
         val tiles = buildList {
             add(MenuRow(BotMenuItem.TALK, "Talk"))
@@ -124,6 +125,7 @@ object BotMenuModel {
             add(MenuRow(BotMenuItem.FACE, "Change Face"))
             add(MenuRow(BotMenuItem.NEW_CHAT, "New Chat"))
             if (!hidden) add(MenuRow(BotMenuItem.VIEW_SESSIONS, "View Sessions"))
+            screen?.let { add(MenuRow(BotMenuItem.SCREEN, it)) }
         }
         val read = MenuRow(BotMenuItem.UNREAD, if (unread) "Mark as Read" else "Mark as Unread")
         val status = listOf(

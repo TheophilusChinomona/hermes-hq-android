@@ -22,6 +22,9 @@ class SettingsRefused(message: String = BotMetaWrite.notSavedReason) : Exception
  */
 class SettingsApi(private val conn: GatewayConnection, val profile: String? = null) {
     private val http get() = conn.http
+
+    /** The signed-in gateway account (HQ's own per-gateway choices, such as `ProviderPrefs`, are kept under it). */
+    val accountKey: String get() = conn.http.account.key
     private val scoped: List<Pair<String, String>> get() = profile?.let { listOf("profile" to it) } ?: emptyList()
 
     // ---- Config ----------------------------------------------------------------------------------------------

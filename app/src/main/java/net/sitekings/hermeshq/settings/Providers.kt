@@ -14,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -288,12 +289,8 @@ private class ProviderWire(private val conn: GatewayConnection) {
         }.toMap()
     }
 
-    suspend fun endpoints(): List<EndpointRow> = try {
-        http.json("GET", "/api/providers/custom-endpoints").asObj()?.arr("endpoints")?.mapNotNull { e ->
-            val o = e.asObj() ?: return@mapNotNull null
-            val id = o.t("id") ?: return@mapNotNull null
-            EndpointRow(id, o.t("name") ?: id, o.t("base_url") ?: "", o.t("model"))
-        } ?: emptyList()
+    suspend fun endpoints(): List<CustomProvider> = try {
+        CustomProvider.list(http.json("GET", "/api/providers/custom-endpoints"))
     } catch (e: Exception) { if (e is CancellationException) throw e; emptyList() }
 
     suspend fun strategy(poolKey: String): String? {
@@ -339,7 +336,7 @@ private class ProviderWire(private val conn: GatewayConnection) {
 }
 
 private data class Loaded(
-    val rows: List<ProviderRow>, val poolAvailable: Boolean, val signInError: String?,
+    val rows: List<ProviderRow>, val poolAvailable: Boolean, val signInError: String?, val custom: List<CustomProvider> = emptyList(),
 )
 
 private suspend fun loadAll(wire: ProviderWire, api: SettingsApi): Loaded {
@@ -348,16 +345,17 @@ private suspend fun loadAll(wire: ProviderWire, api: SettingsApi): Loaded {
     var signInError: String? = null
     val accounts = try { wire.oauth() } catch (e: Exception) { if (e is CancellationException) throw e; signInError = SettingsApi.errorText(e); emptyList() }
     val pool = try { wire.pool() } catch (e: Exception) { if (e is CancellationException) throw e; emptyMap() }
-    val endpoints = wire.endpoints()
-    return Loaded(ProviderLogic.merge(endpoints, env, accounts, catalog, pool ?: emptyMap()), pool != null, signInError)
+    val custom = wire.endpoints()
+    val endpoints = custom.map { EndpointRow(it.id, it.name, it.baseUrl, it.model.takeIf(String::isNotEmpty)) }
+    return Loaded(ProviderLogic.merge(endpoints, env, accounts, catalog, pool ?: emptyMap()), pool != null, signInError, custom)
 }
 
 // ---- The pages -----------------------------------------------------------------------------------------------------
 
 /**
  * Providers: the ones you have (own endpoints, keyed built-ins, sign-ins, whatever the catalog lists, pooled accounts),
- * each with its keys, accounts and sign-in. Pass [conn] for the full pages; without it only the plain list shows.
- * Show/hide, renames and the own-endpoint editor are not here.
+ * each with its keys, accounts and sign-in, Show in Model Menus and its name. + adds one (Add Provider: presets, Hermes'
+ * built-in keys, your own endpoint). Pass [conn] for the full pages; without it only the plain list shows.
  */
 @Composable
 fun ProvidersPage(api: SettingsApi, onKeys: () -> Unit, onBack: () -> Unit, conn: GatewayConnection? = null) {
@@ -367,6 +365,10 @@ fun ProvidersPage(api: SettingsApi, onKeys: () -> Unit, onBack: () -> Unit, conn
     var error by remember(conn) { mutableStateOf<String?>(null) }
     var reload by remember(conn) { mutableIntStateOf(0) }
     var open by remember(conn) { mutableStateOf<String?>(null) }
+    var adding by remember(conn) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val prefs = remember(conn) { ProviderPrefs.get(context, conn.http.account.key) }
+    val chosen by prefs.state.collectAsState()
 
     LaunchedEffect(wire, reload) {
         try { loaded = loadAll(wire, api); error = null } catch (e: Exception) {
@@ -375,28 +377,36 @@ fun ProvidersPage(api: SettingsApi, onKeys: () -> Unit, onBack: () -> Unit, conn
         }
     }
     val rows = loaded?.rows
+    if (adding) {
+        BackHandler { adding = false }
+        AddProviderPage(conn, api, onAdded = { adding = false; reload++ }, onBack = { adding = false })
+        return
+    }
     val selected = open?.let { id -> rows?.firstOrNull { it.id == id } }
     if (selected != null) {
         BackHandler { open = null }
-        ProviderPage(wire, api, conn, selected, loaded?.poolAvailable == true, onKeys, onChanged = { reload++ }, onBack = { open = null })
+        val custom = selected.endpoint?.let { e -> loaded?.custom?.firstOrNull { it.id == e.id } }
+        ProviderPage(wire, api, conn, selected, loaded?.poolAvailable == true, prefs, custom, onKeys, onChanged = { reload++ }, onBack = { open = null })
         return
     }
-    SettingsPage("Providers", onBack) {
+    SettingsPage("Providers", onBack, actions = { BarButton("Add", enabled = rows != null) { adding = true } }) {
         when {
             rows == null && error != null -> item { FailureCard("Couldn’t Load Providers. $error", onRetry = { error = null; reload++ }) }
             rows == null -> item { LoadingRow() }
             else -> {
                 loaded?.signInError?.let { item { FailureCard("Couldn’t Load Your Sign-Ins. $it", onRetry = { reload++ }) } }
-                if (rows.isEmpty()) item { SectionFooter("No providers yet. Add a provider’s key in Keys.") }
-                else group("list", footer = "${rows.size} ${if (rows.size == 1) "provider" else "providers"}. Add a provider’s key in Keys; a provider’s page shows its accounts and sign-in.") {
+                if (rows.isEmpty()) item { SectionFooter("No providers yet. Add one, or add a provider’s key in Keys.") }
+                else group("list", footer = "${rows.size} ${if (rows.size == 1) "provider" else "providers"}. A provider that’s off is in no model menu; its key stays on your gateway.") {
                     rows.forEach { p ->
                         val count = when {
+                            chosen.isOff(p.id) -> "Off"
                             p.models.isEmpty() -> null
                             else -> "${p.models.size} ${if (p.models.size == 1) "model" else "models"}"
                         }
-                        NavRow(p.name, value = count, help = p.sourceLine) { open = p.id }
+                        NavRow(chosen.name(p.id, p.name), value = count, help = p.sourceLine) { open = p.id }
                     }
                 }
+                group("add") { ActionRow("Add Provider…") { adding = true } }
                 group("keys") { NavRow("Keys") { onKeys() } }
             }
         }
@@ -436,8 +446,12 @@ private fun PlainProvidersPage(api: SettingsApi, onKeys: () -> Unit, onBack: () 
 @Composable
 private fun ProviderPage(
     wire: ProviderWire, api: SettingsApi, conn: GatewayConnection, p: ProviderRow, poolAvailable: Boolean,
+    prefs: ProviderPrefs, custom: CustomProvider?,
     onKeys: () -> Unit, onChanged: () -> Unit, onBack: () -> Unit,
 ) {
+    val chosen by prefs.state.collectAsState()
+    var renaming by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val host = conn.http.account.displayHost
@@ -474,13 +488,29 @@ private fun ProviderPage(
         return
     }
 
-    SettingsPage(p.name, onBack) {
+    if (editing && custom != null) {
+        BackHandler { editing = false }
+        CustomProviderEditor(conn, custom.name, CustomProviderDraft.of(custom), custom, onSaved = { editing = false; onChanged() }, onBack = { editing = false })
+        return
+    }
+
+    val off = chosen.isOff(p.id)
+    SettingsPage(chosen.name(p.id, p.name), onBack) {
         error?.let { (text, retry) -> item { FailureCard(text, onRetry = retry, onDismiss = { error = null }) } }
 
+        group(
+            "on", footer = if (off) "Its models are out of every model menu. A chat already on one keeps it, and its key stays on $host."
+            else "Off takes its models out of every model menu. Its key stays on $host.",
+        ) { SwitchRow("Show in Model Menus", !off) { on -> prefs.setOff(p.id, !on) } }
+        group("name", footer = if (p.endpoint == null && chosen.names.containsKey(ProviderLogic.key(p.id))) "Hermes calls it ${p.name}." else null) {
+            NavRow("Name", chosen.name(p.id, p.name), enabled = !busy, chevron = false) { renaming = true }
+        }
+
         p.endpoint?.let { e ->
-            group("endpoint", header = "Your Own Provider", footer = "Edit or remove your own providers on $host.") {
+            group("endpoint", header = "Your Own Provider", footer = "Saved on $host.") {
                 InfoRow("Address", ProviderLogic.shortAddress(e.baseUrl))
                 e.model?.let { InfoRow("Default Model", it) }
+                if (custom != null) NavRow("Address, Key and Models", enabled = !busy) { editing = true }
             }
         }
         if (p.endpoint == null && p.models.isNotEmpty()) {
@@ -545,6 +575,24 @@ private fun ProviderPage(
         }
     }
 
+    if (renaming) {
+        val ownEndpoint = custom?.takeIf { p.endpoint != null }
+        val own = ownEndpoint != null
+        TextEditDialog(
+            title = "Rename Provider", initial = chosen.name(p.id, p.name), placeholder = p.name, saveLabel = "Rename",
+            help = if (own) "Renamed on $host, so your other apps show the new name too." else "Only HQ shows the new name. Hermes still calls it ${p.name}.",
+            validate = { if (it.isBlank()) "Give the provider a name." else null },
+            onSave = { name ->
+                renaming = false
+                if (own) run("Couldn’t rename ${p.name}.", null) { ownEndpoint?.let { CustomProviderApi(conn).save(CustomProviderDraft.of(it).copy(name = name.trim())) } }
+                else prefs.setName(p.id, name, p.name)
+            },
+            onDismiss = { renaming = false },
+            extra = if (!own && chosen.names.containsKey(ProviderLogic.key(p.id))) {
+                { TextButton(onClick = { renaming = false; prefs.setName(p.id, null, p.name) }) { Text("Reset to Original") } }
+            } else null,
+        )
+    }
     removeEntry?.let { e ->
         val name = ProviderLogic.displayName(e, p.id, p.pool.indexOf(e) + 1)
         ConfirmDialog(

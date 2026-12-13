@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,28 +42,7 @@ import net.sitekings.hermeshq.ui.kit.HQType
 
 // ---- Appearance ------------------------------------------------------------------------------------------------
 
-@Composable
-internal fun AppearancePage(open: (SettingsRoute) -> Unit = {}, onBack: () -> Unit) {
-    val prefs = AppPrefs.get(LocalContext.current)
-    val theme by prefs.themeMode.collectAsState()
-    val size by prefs.chatTextSize.collectAsState()
-    val enter by prefs.sendOnEnter.collectAsState()
-    SettingsPage("Appearance", onBack) {
-        group("theme", header = "Light or Dark") {
-            ThemeMode.entries.forEach { m -> RadioRow(m.label, theme == m) { prefs.setThemeMode(m) } }
-        }
-        group("size", header = "Chat Text Size") {
-            ChatTextSize.entries.forEach { s -> RadioRow(s.label, size == s) { prefs.setChatTextSize(s) } }
-        }
-        group("keyboard", footer = "On: the keyboard’s Enter key sends. Off: it starts a new line.") {
-            SwitchRow("Send with Enter", enter) { prefs.setSendOnEnter(it) }
-        }
-        group("app", header = "App") {
-            NavRow("Tabs") { open(SettingsRoute.TabOrder) }
-            NavRow("App Icon", AppIcons.worn(LocalContext.current).title) { open(SettingsRoute.AppIcon) }
-        }
-    }
-}
+// Settings › Appearance is in AppearancePages.kt.
 
 // ---- Chat ------------------------------------------------------------------------------------------------------
 
@@ -87,6 +67,7 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
     val hearts by prefs.vibeHearts.collectAsState()
     val config = store?.state?.collectAsState()?.value?.config
     var pick by remember { mutableStateOf<String?>(null) }
+    val behaviour = rememberChatBehaviourUi()
     LaunchedEffect(store) { store?.load() }
     // Reopen Last Chat on Launch reads this phone's copy at launch, before the gateway answers.
     LaunchedEffect(config) { val key = model.connection?.http?.account?.key; if (config != null && key != null) prefs.setResumeLastChat(key, LaunchChat.resumeFrom(config)) }
@@ -116,6 +97,7 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
         group("app", header = "App") {
             SwitchRow("Other Chats at the Top", strip) { prefs.setSessionStrip(it) }
         }
+        behaviour.rows(this)
         // Startup & Models (upstream ChatSettingsPage): Reopen Last Chat is `display.resume_last_session` on the gateway.
         group("startup", header = "Startup & Models") {
             if (store != null) {
@@ -130,6 +112,7 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
         }
     }
 
+    behaviour.dialogs()
     when (pick) {
         "files" -> ChoiceDialog("File Changes", FileChangesLook.entries.map { it.raw to it.label }, files.raw,
             onPick = { v -> prefs.setFileChanges(FileChangesLook.from(v)); pick = null }, onDismiss = { pick = null })
@@ -302,15 +285,23 @@ fun AboutPage(api: SettingsApi?, onDiagnostics: () -> Unit = {}, onBack: () -> U
         version = api?.let { runCatching { it.hermesVersion() }.getOrNull() }
     }
     val (updates, updateDialogs) = rememberUpdatesUi()
+    var page by remember { mutableStateOf<String?>(null) }
+    when (page) {
+        "whatsNew" -> { BackHandler { page = null }; WhatsNewPage(BuildConfig.VERSION_NAME) { page = null }; return }
+        "licenses" -> { BackHandler { page = null }; LicensesPage { page = null }; return }
+    }
     SettingsPage("About", onBack) {
         group("versions", footer = "Your personal agent, based on Hermes Agent by Nous Research (MIT).") {
             InfoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             InfoRow("Hermes on Your Gateway", version ?: "Unavailable")
         }
         updatesGroup(updates)
-        group("links") {
+        group("links", footer = "HQ for Android isn’t on Google Play yet: Rate HQ opens its project page, where a star helps.") {
+            NavRow("What’s New") { page = "whatsNew" }
+            NavRow("Rate HQ") { openUrl(context, net.sitekings.hermeshq.ui.more.MoreLinks.GITHUB) }
             NavRow("Support") { openUrl(context, "https://gethermeshq.com/support") }
             NavRow("Privacy Policy") { openUrl(context, "https://gethermeshq.com/privacy") }
+            NavRow("Open-Source Licenses") { page = "licenses" }
         }
         group("troubleshooting", header = "Troubleshooting") { NavRow("Diagnostics") { onDiagnostics() } }
     }
@@ -387,7 +378,7 @@ fun BackupResetPage(api: SettingsApi, store: ConfigStore, onBack: () -> Unit) {
         )
         "app" -> ConfirmDialog(
             "Reset App Settings?", "This phone’s look, sounds and chat choices go back to their defaults.", "Reset", destructive = true,
-            onConfirm = { confirm = null; AppPrefs.get(context).resetAll(); done = "App settings reset." },
+            onConfirm = { confirm = null; AppPrefs.get(context).resetAll(); ChatLookPrefs.get(context).resetAll(); done = "App settings reset." },
             onDismiss = { confirm = null },
         )
     }

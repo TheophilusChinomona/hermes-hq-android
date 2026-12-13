@@ -72,11 +72,19 @@ class EditHeadState(val profile: String, opened: HeadRecord?, revision: Int) {
     fun undoLast() { undo?.let { draft = it }; undo = null }
 
     fun shuffle() {
-        setWhole(HeadRecord.roll({ Math.random() }, "shape"))
+        setWhole(HeadRecord.roll({ Math.random() }, draft.theme).forSaving)
         round += 1
     }
 
-    fun newBlob() = setWhole(draft.copy(seed = 1 + floor(Math.random() * 1e6).toLong()))
+    /** A new seed: a new blob, creature, light or pattern. */
+    fun remix() = setWhole(draft.copy(seed = 1 + floor(Math.random() * 1e6).toLong()))
+
+    /** The draft in another theme; the ideas move on with it. */
+    fun pickTheme(theme: String) {
+        if (theme == draft.theme) return
+        set(themed(draft, theme))
+        round += 1
+    }
 
     /** The head the editor shows for a fresh read of the bot (its revision moves on; an unsaved draft is kept). */
     fun reopen(record: HeadRecord?, rev: Int) {
@@ -88,13 +96,37 @@ class EditHeadState(val profile: String, opened: HeadRecord?, revision: Int) {
     }
 
     companion object {
-        fun startOf(record: HeadRecord?, profile: String): HeadRecord = record?.themedAsShape ?: HeadRecord.defaultShapeRecord(profile)
+        /** Themes this build draws and edits; a Character or Matrix head opens as a Shapes head. */
+        fun edits(theme: String): Boolean = theme == "shape" || theme in net.sitekings.hermeshq.ui.heads.ThemeHeadSvg.DRAWN_THEMES
+
+        fun startOf(record: HeadRecord?, profile: String): HeadRecord = when {
+            record == null -> HeadRecord.defaultShapeRecord(profile)
+            edits(record.theme) -> record.forSaving
+            else -> record.themedAsShape
+        }
+
+        /**
+         * The draft in another theme (upstream `EditHeadModel.themed`): a Shapes head starts with no board; another
+         * theme can't go without one. A Shapes form carries over.
+         */
+        fun themed(head: HeadRecord, theme: String): HeadRecord = head.copy(
+            theme = theme,
+            tile = if (theme == "shape") "none" else if (head.tile == "none") "dark" else head.tile,
+            form = if (head.form in HeadRecord.FORMS) head.form else "round",
+        )
+
+        /** Edit Head's colours: 20 for a Shapes head, the theme colours (plus the draft's own) for the others. */
+        fun palette(draft: HeadRecord): List<String> {
+            if (draft.theme == "shape") return HeadRecord.PICKER_SHAPE_COLORS
+            val own = HeadRecord.offered(draft.color)
+            return if (own in HeadRecord.PICKER_THEME_COLORS) HeadRecord.PICKER_THEME_COLORS else HeadRecord.PICKER_THEME_COLORS + own
+        }
     }
 }
 
 /**
- * Edit Head (spec 1x-settings §7; upstream `EditHeadView`): the draft on a stage with Shuffle and Undo, then Ideas for
- * the bot, the Shape strip, the Color grid, Extras (Backdrop, New Blob), My Style and Reset Head. Save is a
+ * Edit Head (spec 1x-settings §7; upstream `EditHeadView`): the draft on a stage with Shuffle and Undo, then Theme,
+ * Ideas for the bot, the theme's own parts, the Color grid, Extras, My Style and Reset Head. Save is a
  * compare-and-swap on the head's revision.
  */
 @Composable
@@ -131,8 +163,10 @@ fun EditHeadScreen(model: AppModel, bot: Bot, onCancel: () -> Unit, onSaved: () 
     }
 
     val about = "${bot.name} ${bot.description ?: ""}"
-    val ideas = remember(bot.profile, state.round, about) { HeadRecord.ideas(bot.profile, about, state.round) }
     val draft = state.draft
+    val ideas = remember(bot.profile, state.round, about, draft.theme) {
+        HeadRecord.ideas(bot.profile, about, state.round, draft.theme).map { it.forSaving }
+    }
 
     SheetPage(
         "Edit Head", leading = "Cancel", onLeading = { if (state.dirty) discard = true else onCancel() },
@@ -144,38 +178,85 @@ fun EditHeadScreen(model: AppModel, bot: Bot, onCancel: () -> Unit, onSaved: () 
             item { Text(n, style = HQType.callout, color = HQColors.red, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
         }
         val theme = state.opened?.theme
-        if (theme != null && theme != "shape") item {
+        if (theme != null && !EditHeadState.edits(theme)) item {
             Text(
-                "This bot wears a ${themeName(theme)} head, which HQ no longer draws. Saving makes it a Shapes head.",
+                "This bot wears a ${HeadLabels.themes[theme] ?: theme} head, which HQ on Android doesn’t draw. Saving makes it a Shapes head.",
                 style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             )
         }
+        item { Heading("Theme") }
+        item { ThemeGrid(draft) { Haptics.selection(context); state.pickTheme(it) } }
         item { Heading("Ideas for ${bot.name}") }
         item {
             HeadStrip(ideas.mapIndexed { i, idea -> "idea-$i" to idea }, selected = null, label = { i, idea -> "Idea ${i + 1}: ${HeadLabels.summary(idea)}" }) {
                 Haptics.selection(context); state.setWhole(it)
             }
         }
-        item { Heading("Shape", HeadLabels.forms[draft.form]) }
-        item {
-            HeadStrip(HeadRecord.FORMS.map { it to draft.copy(form = it) }, selected = draft.form, label = { _, h -> HeadLabels.forms[h.form] ?: h.form }) {
-                Haptics.selection(context); state.set(it)
+        // The theme's own parts (no Eyes, Mouth or Blush on any theme: every face has its own normal eyes).
+        fun strip(title: String, options: List<String>, names: Map<String, String>, value: String, with: (String) -> HeadRecord) {
+            item { Heading(title, names[value]) }
+            item {
+                HeadStrip(options.map { it to with(it) }, selected = value, label = { i, _ -> names[options[i]] ?: options[i] }) {
+                    Haptics.selection(context); state.set(it)
+                }
             }
+        }
+        when (draft.theme) {
+            "robot" -> {
+                val shapes = if (draft.shape in HeadRecord.OFFERED_SHAPES) HeadRecord.OFFERED_SHAPES else HeadRecord.OFFERED_SHAPES + draft.shape
+                strip("Head", shapes, HeadLabels.shapes, draft.shape) { draft.copy(shape = it) }
+                strip("Visor", HeadRecord.VISORS, HeadLabels.visors, draft.visor) { draft.copy(visor = it) }
+                strip("Shell", HeadRecord.SHELLS, HeadLabels.shells, draft.shell) { draft.copy(shell = it) }
+            }
+            "dots" -> strip("Pattern", HeadRecord.PATTERNS, HeadLabels.patterns, draft.pattern) { draft.copy(pattern = it) }
+            "glyph" -> {
+                item { Heading("Emoji or Letters") }
+                item { GlyphField(draft.glyph) { text -> state.set(draft.copy(glyph = HeadRecord.cleanGlyph(kotlinx.serialization.json.JsonPrimitive(text)))) } }
+            }
+            "shape" -> strip("Shape", HeadRecord.FORMS, HeadLabels.forms, draft.form) { draft.copy(form = it) }
         }
         item { Heading("Color", HeadLabels.colors[draft.color]) }
         item {
-            ColorGrid(HeadRecord.offered(draft.color)) { c -> Haptics.selection(context); state.set(draft.copy(color = c)) }
+            ColorGrid(EditHeadState.palette(draft), HeadRecord.offered(draft.color)) { c -> Haptics.selection(context); state.set(draft.copy(color = c)) }
         }
         item { Heading("Extras") }
-        item {
-            Segmented("Backdrop", listOf("none", "dark", "light", "color"), HeadLabels.tiles, draft.tile) { t ->
-                Haptics.selection(context); state.set(draft.copy(tile = t))
-            }
-        }
-        if (draft.form == "blob") item {
+        fun remixRow(label: String) = item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Remix", style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
-                net.sitekings.hermeshq.settings.BarButton("New Blob") { Haptics.selection(context); state.newBlob() }
+                net.sitekings.hermeshq.settings.BarButton(label) { Haptics.selection(context); state.remix() }
+            }
+        }
+        when (draft.theme) {
+            "robot" -> {
+                item {
+                    Segmented("Antenna", HeadRecord.ANTENNAS, HeadLabels.antennas, draft.antenna) { v -> Haptics.selection(context); state.set(draft.copy(antenna = v)) }
+                }
+                item {
+                    Segmented("Ears", HeadRecord.EARS, HeadLabels.ears, draft.ears) { v -> Haptics.selection(context); state.set(draft.copy(ears = v)) }
+                }
+            }
+            "shape" -> {
+                item {
+                    Segmented("Backdrop", listOf("none", "dark", "light", "color"), HeadLabels.tiles, draft.tile) { t ->
+                        Haptics.selection(context); state.set(draft.copy(tile = t))
+                    }
+                }
+                if (draft.form == "blob") remixRow("New Blob")
+            }
+            else -> {
+                item {
+                    Segmented("Tile", listOf("dark", "light", "color"), HeadLabels.tiles, draft.tile) { t -> Haptics.selection(context); state.set(draft.copy(tile = t)) }
+                }
+                if (draft.theme == "orb" || (draft.theme == "dots" && (draft.pattern == "ring" || draft.pattern == "bloom"))) item {
+                    Segmented("Eyes", listOf("off", "on"), mapOf("off" to "Off", "on" to "On"), if (draft.eyes) "on" else "off") { v ->
+                        Haptics.selection(context); state.set(draft.copy(eyes = v == "on"))
+                    }
+                }
+                when {
+                    draft.theme == "pixel" -> remixRow("New Creature")
+                    draft.theme == "orb" -> remixRow("New Light")
+                    draft.theme == "dots" && draft.pattern != "face" -> remixRow("New Pattern")
+                }
             }
         }
         item { Heading("My Style") }
@@ -212,9 +293,57 @@ fun EditHeadScreen(model: AppModel, bot: Bot, onCancel: () -> Unit, onSaved: () 
     )
 }
 
-private fun themeName(theme: String) = mapOf(
-    "robot" to "Robot", "persona" to "Character", "dots" to "Dots", "orb" to "Orb", "pixel" to "Pixel", "glyph" to "Emoji", "matrix" to "Matrix",
-)[theme] ?: theme
+/** Every theme in view at once, each a picture of this bot in it (three to a row). */
+@Composable
+private fun ThemeGrid(draft: HeadRecord, onPick: (String) -> Unit) {
+    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HeadRecord.OFFERED_THEMES.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { theme ->
+                    val on = draft.theme == theme
+                    val name = HeadLabels.themes[theme] ?: theme
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(SettingsColors.card)
+                            .border(2.5.dp, if (on) HQColors.tint else Color.Transparent, RoundedCornerShape(14.dp))
+                            .clickable { onPick(theme) }.padding(vertical = 10.dp)
+                            .semantics { contentDescription = name; this.selected = on },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        HeadView((if (on) draft else EditHeadState.themed(draft, theme)).head, 56.dp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(name, style = HQType.footnote, color = if (on) HQColors.tint else HQColors.label, maxLines = 1)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** Emoji or Letters: what's typed is kept as typed while the head takes one emoji or up to two letters from it. */
+@Composable
+private fun GlyphField(glyph: String, onChange: (String) -> Unit) {
+    var text by remember { mutableStateOf(glyph) }
+    // Shuffle, Undo or an idea changed the head: show what it wears now.
+    LaunchedEffect(glyph) { if (HeadRecord.cleanGlyph(kotlinx.serialization.json.JsonPrimitive(text)) != glyph) text = glyph }
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        androidx.compose.foundation.text.BasicTextField(
+            value = text,
+            onValueChange = { value ->
+                val trimmed = value.take(16)
+                text = trimmed
+                if (trimmed.isNotBlank() && HeadRecord.cleanGlyph(kotlinx.serialization.json.JsonPrimitive(trimmed)) != glyph) onChange(trimmed)
+            },
+            singleLine = true,
+            textStyle = HQType.title3.copy(color = HQColors.label),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(HQColors.tint),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SettingsColors.card)
+                .padding(horizontal = 14.dp, vertical = 12.dp).semantics { contentDescription = "Emoji or letters" },
+        )
+        Spacer(Modifier.height(8.dp))
+        Text("Leaving this empty keeps the current emoji or letters.", style = HQType.footnote, color = HQColors.label2)
+    }
+}
 
 /** The draft under the bar, with Shuffle and Undo (plain buttons: Save is the only filled one). */
 @Composable
@@ -266,11 +395,11 @@ private fun HeadStrip(
     }
 }
 
-/** The 20 picker colours, six to a row (`SHAPE_COLORS` without the retired ones). */
+/** The picker colours, six to a row ([EditHeadState.palette]). */
 @Composable
-private fun ColorGrid(selected: String, onPick: (String) -> Unit) {
+private fun ColorGrid(colours: List<String>, selected: String, onPick: (String) -> Unit) {
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HeadRecord.PICKER_SHAPE_COLORS.chunked(6).forEach { row ->
+        colours.chunked(6).forEach { row ->
             Row(Modifier.fillMaxWidth()) {
                 row.forEach { c ->
                     val on = c == selected

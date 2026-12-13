@@ -1287,6 +1287,71 @@ class ChatSession(
 
     private fun now() = System.currentTimeMillis() / 1000.0
 
+    // ---- Reactions (upstream LiveChatSession+Extras: Tapbacks) and threads ----------------------------------------
+
+    /** This chat's gateway account key (per-account phone settings: a bot's message colour, threads). */
+    val accountKey: String get() = conn.http.account.key
+
+    /** The gateway this chat talks to (threads read their rows and start their sessions through it). */
+    val gateway: GatewayConnection get() = conn
+
+    /** `message.react` is unknown to this Hermes (-32601): the React menu hides for this chat. */
+    @Volatile var reactionsMissing = false
+        private set
+    private var reactionsMirrored: Boolean? = null
+
+    /**
+     * The message can take a Tapback from you now: the switch is on, the gateway has `message.react`, the link is up,
+     * and the message is stored (or the newest of its role, which the gateway resolves itself).
+     */
+    fun canReact(messageId: String, switchOn: Boolean): Boolean {
+        if (!switchOn || reactionsMissing || !online) return false
+        val m = messages.lastOrNull { it.id == messageId } ?: return false
+        if (m.role == Role.SYSTEM || m.systemNotice || m.pending || m.error != null || m.parts.any { it is Part.Text && it.open }) return false
+        return m.reactionTarget != null || messages.lastOrNull { it.role == m.role && !it.systemNotice }?.id == messageId
+    }
+
+    /**
+     * Your Tapback on a message: [emoji] replaces your previous one; your current one removes it. Drawn at once; the
+     * gateway's list wins when it answers, and a refusal puts the old list back. Throws [GatewayError] with code
+     * "unsupported" on an older Hermes.
+     */
+    suspend fun react(messageId: String, emoji: String) {
+        val m = messages.lastOrNull { it.id == messageId } ?: return
+        val before = m.reactions
+        val mine = before.firstOrNull { it.isMine }?.emoji
+        val sent = if (emoji == mine) null else emoji
+        val target = m.reactionTarget
+        val role = if (m.role == Role.USER) "user" else "assistant"
+        fun update(change: (ChatMessage) -> ChatMessage) = setMessages(messages.map { if (it.id == messageId) change(it) else it })
+        update { it.copy(reactions = MessageReactions.applying(before, sent)) }
+        try {
+            val answer = sessionCall("message.react", 10_000) { MessageReactions.reactParams(sent, target, role).forEach { (k, v) -> put(k, v) } }
+            val (reactions, row) = MessageReactions.answer(answer)
+            update { it.copy(reactions = reactions, reactionRow = if (row != null && row != it.rowId) row else it.reactionRow) }
+            saveCache()
+        } catch (e: Exception) {
+            update { it.copy(reactions = before) }
+            if (e is GatewayError && e.code == "rpc--32601") { reactionsMissing = true; throw GatewayError("unsupported", "This Hermes doesn’t support reactions yet.") }
+            throw e
+        }
+    }
+
+    /**
+     * Writes the Message Reactions switch to this chat's bot (`display.message_reactions`, which lets the bot react to
+     * yours) once per bot and value, and only after the person has used the switch ([touched]). [written] is what
+     * this phone last wrote to the bot; [noteWritten] records a write. Errors are left for the next time.
+     */
+    fun mirrorReactionsSwitch(on: Boolean, touched: Boolean, written: Boolean?, noteWritten: (Boolean) -> Unit) {
+        if (!touched || reactionsMirrored == on || written == on) return
+        reactionsMirrored = on
+        scope.launch {
+            runCatching {
+                sessionCall("config.set", 10_000) { put("key", MessageReactions.CONFIG_KEY); put("value", if (on) "true" else "false") }
+            }.onSuccess { noteWritten(on) }.onFailure { if (reactionsMirrored == on) reactionsMirrored = null }
+        }
+    }
+
     companion object {
         const val OPEN_PAGE_ROWS = 24
         const val FULL_PAGE_ROWS = 120

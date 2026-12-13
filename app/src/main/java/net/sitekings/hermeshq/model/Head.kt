@@ -5,7 +5,8 @@ import net.sitekings.hermeshq.net.long
 import net.sitekings.hermeshq.net.str
 
 /**
- * A robot head (spec 02 §10). Like iOS, Android draws only plain heads: an outline, a fill and slit eyes.
+ * A robot head (spec 02 §10): a Shapes head (an outline, a fill and slit eyes), or one of the drawn themes (Robot, Dots,
+ * Orb, Pixel, Emoji) carrying its whole record in [themed], drawn plain as upstream draws them.
  */
 data class Head(
     val color: String,
@@ -17,6 +18,8 @@ data class Head(
      * `raw:profile:` entry point). Only [forBot] sets it: a head passed alone (Edit Head's preview) never shows a photo.
      */
     val photo: String? = null,
+    /** [themes] A Robot, Dots, Orb, Pixel or Emoji head's record (`HeadRecord`); null for a Shapes head. */
+    val themed: net.sitekings.hermeshq.settings.bots.HeadRecord? = null,
 ) {
 
     companion object {
@@ -77,19 +80,27 @@ data class Head(
 
         /**
          * `HeadRecord.parse`: null unless the record names a known theme, shape or face. A Shapes head is drawn by its
-         * `form` (v6); any other theme is drawn as the profile's default Shapes head, as iOS draws only Shapes.
+         * `form` (v6); a Robot, Dots, Orb, Pixel or Emoji head by its record (upstream `Head(record:)`); Character and
+         * Matrix (not drawn here) as the profile's default Shapes head.
          */
         fun parse(record: JsonObject?, profile: String): Head? {
             record ?: return null
             val theme = record.str("theme")
             val known = theme in THEMES || record.str("shape") in OLD_SHAPES || record.str("face") in FACES
             if (!known) return null
-            if ((theme ?: "robot") != "shape") return default(profile)
+            if ((theme ?: "robot") != "shape") return themed(net.sitekings.hermeshq.settings.bots.HeadRecord.parse(record)) ?: default(profile)
             val color = record.str("color")?.takeIf { it in FILL || it == "ink" } ?: "mint"
             val form = record.str("form")?.takeIf { it in KNOWN_FORMS } ?: "round"
             val seed = record.long("seed")?.coerceIn(1, 2147483647) ?: 1
             val tile = record.str("tile")?.takeIf { it in TILES && (record.long("v") ?: 0) >= 6 } ?: "none"
             return Head(color, form, seed, tile)
+        }
+
+        /** A drawn theme's head from its record, null for Shapes, Character and Matrix. */
+        fun themed(record: net.sitekings.hermeshq.settings.bots.HeadRecord?): Head? {
+            record ?: return null
+            if (record.theme !in net.sitekings.hermeshq.ui.heads.ThemeHeadSvg.DRAWN_THEMES) return null
+            return Head(record.color, "round", record.seed.coerceIn(1, 2147483647), record.tile.takeIf { it != "none" } ?: "dark", themed = record)
         }
 
         /** A Shapes head's backdrop (v6 `tile`): none, or a rounded board behind it. */

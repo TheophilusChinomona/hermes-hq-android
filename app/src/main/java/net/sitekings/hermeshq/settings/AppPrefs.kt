@@ -354,6 +354,7 @@ class AppPrefs private constructor(private val prefs: SharedPreferences) {
         _toolCallsAfterReply.value = ToolCallsAfterReply.KEEP; _fileChanges.value = FileChangesLook.FOLDED; _inAppTips.value = true
         _sessionStrip.value = true; _newChatAsksProject.value = true; _tabOrder.value++
         _foldersChanged.value = _foldersChanged.value + 1; _chatFontChanged.value = _chatFontChanged.value + 1
+        AppearancePrefs.existing?.reload()
     }
 
     fun setThemeMode(mode: ThemeMode) {

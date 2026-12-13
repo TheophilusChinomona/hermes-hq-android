@@ -43,8 +43,11 @@ import net.sitekings.hermeshq.ui.kit.HQType
 
 /** The grouped page and its cards (iOS `systemGroupedBackground` / `secondarySystemGroupedBackground`). */
 object SettingsColors {
-    val page: Color @Composable get() = if (LocalHQDark.current) Color(0xFF000000) else Color(0xFFF2F2F7)
-    val card: Color @Composable get() = if (LocalHQDark.current) Color(0xFF1C1C1E) else Color.White
+    // A skin other than Nous: its card colour under its page's (grouped lists keep a card on a page).
+    val page: Color @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQSkinned.current) androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer
+        else if (LocalHQDark.current) Color(0xFF000000) else Color(0xFFF2F2F7)
+    val card: Color @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQSkinned.current) androidx.compose.material3.MaterialTheme.colorScheme.background
+        else if (LocalHQDark.current) Color(0xFF1C1C1E) else Color.White
 }
 
 /** iOS 26 inset-grouped cards are rounder than older lists (≈26 pt in the owner's screenshots). */

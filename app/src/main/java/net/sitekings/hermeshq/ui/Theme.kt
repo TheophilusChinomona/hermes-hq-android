@@ -30,6 +30,9 @@ data class ChatColors(
 /** Whether HQ is drawing dark (Settings › Appearance may override the system). */
 val LocalHQDark = staticCompositionLocalOf { false }
 
+/** True while a skin other than Nous paints the app: tinted words follow its accent instead of Nous blue. */
+val LocalHQSkinned = staticCompositionLocalOf { false }
+
 val LocalChatColors = staticCompositionLocalOf {
     ChatColors(Color.Blue, Color.White, Color.LightGray, Color.Black, Color.LightGray, Color(0xFFE8860C), Color.Red, Color(0xFF2E7D32), Color.Gray)
 }
@@ -102,16 +105,22 @@ fun HermesTheme(content: @Composable () -> Unit) {
     // Settings › Appearance (System, Light, Dark).
     val context = androidx.compose.ui.platform.LocalContext.current
     val mode by net.sitekings.hermeshq.settings.AppPrefs.get(context).themeMode.collectAsState()
-    val dark = when (mode) {
+    val wantsDark = when (mode) {
         net.sitekings.hermeshq.settings.ThemeMode.LIGHT -> false
         net.sitekings.hermeshq.settings.ThemeMode.DARK -> true
         else -> isSystemInDarkTheme()
     }
-    val scheme = if (dark) DarkHQ else LightHQ
+    // Settings › Appearance › Theme (a skin; one with a single palette keeps its own look) and UI Scale.
+    val looks = net.sitekings.hermeshq.settings.AppearancePrefs.get(context)
+    val skinId by looks.skin.collectAsState()
+    val uiScale by looks.uiScale.collectAsState()
+    val skin = SkinCatalog.resolved(skinId)
+    val dark = skin.drawsDark(wantsDark)
+    val scheme = SkinCatalog.scheme(skin, dark, if (dark) DarkHQ else LightHQ)
     val chat = ChatColors(
-        userBubble = if (dark) Color(0xFF3863BF) else Color(0xFF0053FD),
-        onUserBubble = Color.White,
-        botBubble = if (dark) Color(0xFF26282C) else Color(0xFFE9E9EB),
+        userBubble = if (skin.id != SkinCatalog.DEFAULT_ID) scheme.primary else if (dark) Color(0xFF3863BF) else Color(0xFF0053FD),
+        onUserBubble = scheme.onPrimary,
+        botBubble = if (skin.id != SkinCatalog.DEFAULT_ID) scheme.surfaceContainerHigh else if (dark) Color(0xFF26282C) else Color(0xFFE9E9EB),
         onBotBubble = scheme.onSurface,
         codeBackground = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
         attention = if (dark) Color(0xFFFF9F0A) else Color(0xFFC93400),
@@ -120,6 +129,11 @@ fun HermesTheme(content: @Composable () -> Unit) {
         secondaryText = scheme.onSurfaceVariant,
     )
     MaterialTheme(colorScheme = scheme, typography = hqTypography(), shapes = hqShapes) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalChatColors provides chat, LocalHQDark provides dark, content = content)
+        val base = androidx.compose.ui.platform.LocalDensity.current
+        val density = if (uiScale == 100) base else androidx.compose.ui.unit.Density(base.density * uiScale / 100f, base.fontScale)
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalChatColors provides chat, LocalHQDark provides dark, LocalHQSkinned provides (skin.id != SkinCatalog.DEFAULT_ID),
+            androidx.compose.ui.platform.LocalDensity provides density, content = content,
+        )
     }
 }

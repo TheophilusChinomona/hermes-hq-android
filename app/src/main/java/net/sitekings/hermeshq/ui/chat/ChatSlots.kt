@@ -54,6 +54,10 @@ class ChatSheets {
     var editing by mutableStateOf<ChatMessage?>(null)
     /** Show Steps (a reply's hold menu): its steps in the activity sheet. */
     var steps by mutableStateOf<List<net.sitekings.hermeshq.model.Part.Tool>?>(null)
+    /** Reply in Thread (a hold menu's): the next send starts a thread under this message. */
+    var threadFrom by mutableStateOf<ChatMessage?>(null)
+    /** Swipe Left › Threads: this chat's threads. */
+    var threads by mutableStateOf(false)
 }
 
 enum class WorkspaceKind { FILES, CHANGES }

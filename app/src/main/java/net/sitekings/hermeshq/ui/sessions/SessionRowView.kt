@@ -66,6 +66,9 @@ import net.sitekings.hermeshq.sessions.SessionRowDetail
 import net.sitekings.hermeshq.sessions.SessionRowWords
 import net.sitekings.hermeshq.sessions.SessionStatus
 import net.sitekings.hermeshq.ui.HeadView
+import net.sitekings.hermeshq.ui.WorkingArc
+import net.sitekings.hermeshq.ui.workingArc
+import androidx.compose.runtime.collectAsState
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.combinedTap
@@ -91,6 +94,11 @@ internal fun SessionRowLine(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    // [density] Compact: a shorter first line, a smaller face and title, less padding (upstream `Density.ios`).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val compact = androidx.compose.runtime.remember(context) { net.sitekings.hermeshq.settings.AppearancePrefs.get(context) }
+        .density.collectAsState().value == net.sitekings.hermeshq.settings.ListDensity.COMPACT
+    val rowLine = if (compact) RowLineCompact else RowLine
     val time = if (SessionRowDetail.TIME in detail) RosterRules.listTime(((item.lastActive ?: item.startedAt ?: 0.0) * 1000).toLong()) else ""
     val trailing = SessionRowWords.trailing(item, detail, time)
     val needs = item.status == SessionStatus.NEEDS_INPUT
@@ -116,11 +124,13 @@ internal fun SessionRowLine(
         if (item.archived) append(", archived")
     }
     Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).combinedTap(onClick, onLongClick)
-            .heightIn(min = 48.dp).padding(start = 4.dp, end = 22.dp, top = 10.dp, bottom = 10.dp).semantics { contentDescription = spoken },
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+            .workingArc(working, RoundedCornerShape(WorkingArc.ROW_CORNER), WorkingArc.ROW_INSET_H, 2.dp).combinedTap(onClick, onLongClick)
+            .heightIn(min = if (compact) 36.dp else 48.dp)
+            .padding(start = 4.dp, end = 22.dp, top = if (compact) 6.dp else 10.dp, bottom = if (compact) 6.dp else 10.dp).semantics { contentDescription = spoken },
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.width(12.dp).height(RowLine), Alignment.Center) {
+        Box(Modifier.width(12.dp).height(rowLine), Alignment.Center) {
             when {
                 needs -> Box(Modifier.size(6.5.dp).rotate(45f).background(HQColors.orange))
                 working -> WorkingRing(10.5.dp)
@@ -129,17 +139,17 @@ internal fun SessionRowLine(
         }
         if (faces) {
             Spacer(Modifier.width(4.5.dp))
-            Box(Modifier.height(RowLine), Alignment.Center) {
-                HeadView(head, RowFace, working = item.isRunning, profile = item.profile)
+            Box(Modifier.height(rowLine), Alignment.Center) {
+                HeadView(head, if (compact) RowFaceCompact else RowFace, working = item.isRunning, profile = item.profile)
             }
             Spacer(Modifier.width(12.5.dp))
         } else Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.heightIn(min = RowLine), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = rowLine), verticalAlignment = Alignment.CenterVertically) {
                 if (item.pinned) Icon(Icons.Rounded.PushPin, null, tint = HQColors.label3, modifier = Modifier.size(14.dp).padding(end = 2.dp))
                 Text(
                     net.sitekings.hermeshq.sessions.SessionListPipeline.displayTitle(item),
-                    style = if (needs || unread) HQType.body.copy(fontWeight = FontWeight.Medium) else HQType.body, color = HQColors.label,
+                    style = (if (compact) HQType.callout else HQType.body).let { if (needs || unread) it.copy(fontWeight = FontWeight.Medium) else it }, color = HQColors.label,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 trailing?.let { Text(it, style = HQType.footnote, color = HQColors.label2, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
@@ -164,6 +174,9 @@ internal fun SessionRowLine(
 private val RowLine = 24.dp
 /** The face on a Sessions row (21 pt on the owner's iPhone screenshot, 62 px at 3x). */
 internal val RowFace = 21.dp
+/** [density] Compact's first line and face (upstream `Density.ios(24, 20)`, `Density.ios(26, 20)` less the same 5 pt). */
+private val RowLineCompact = 20.dp
+internal val RowFaceCompact = 17.dp
 
 /** A spinning ring: a chat at work (the "◌ Work" capsule's mark). */
 @Composable

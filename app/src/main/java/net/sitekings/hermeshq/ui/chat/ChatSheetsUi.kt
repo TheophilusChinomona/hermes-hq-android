@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -194,13 +195,32 @@ fun ThinkingSlider(effort: String, onPick: (String) -> Unit) {
         Text("Thinking", style = HQType.headline, color = HQColors.label, modifier = Modifier.weight(1f))
         Text(ThinkingLevels.label(level), style = HQType.subheadline, color = HQColors.label)
     }
-    Slider(
-        value = index, onValueChange = { index = it }, valueRange = 0f..(ThinkingLevels.stops.size - 1).toFloat(),
-        steps = ThinkingLevels.stops.size - 2,
-        onValueChangeFinished = { onPick(ThinkingLevels.stops[index.toInt()]) },
-        colors = SliderDefaults.colors(activeTrackColor = HQColors.tint, thumbColor = Color.White),
-        modifier = Modifier.semantics { contentDescription = "Thinking" },
-    )
+    // Appearance › Chats › Thinking Bar: the drive's look under the knob and its feel at each level.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    val drive by net.sitekings.hermeshq.settings.ChatLookPrefs.get(ctx).thinkingDrive.collectAsState()
+    val still = remember { net.sitekings.hermeshq.settings.AppPrefs.get(ctx).decorativeStill(ctx) }
+    val top = (ThinkingLevels.stops.size - 1).toFloat()
+    var felt by remember(effort) { mutableIntStateOf(index.toInt()) }
+    Box(Modifier.fillMaxWidth()) {
+        ThinkingDriveFill(drive, index / top, still, Modifier.matchParentSize())
+        Slider(
+            value = index,
+            onValueChange = { v ->
+                index = v
+                val step = kotlin.math.round(v).toInt()
+                if (step != felt) { felt = step; driveHaptic(view, drive, step / top) }
+            },
+            valueRange = 0f..top,
+            steps = ThinkingLevels.stops.size - 2,
+            onValueChangeFinished = { onPick(ThinkingLevels.stops[index.toInt()]) },
+            colors = SliderDefaults.colors(
+                activeTrackColor = if (drive == net.sitekings.hermeshq.settings.ThinkingDrive.CALM) HQColors.tint else Color.Transparent,
+                thumbColor = Color.White,
+            ),
+            modifier = Modifier.semantics { contentDescription = "Thinking" },
+        )
+    }
 }
 
 /** The Commands sheet (spec 1x-menus §7.3): the chat's commands by section, then Skills, with search. */
@@ -265,6 +285,7 @@ fun ModelsSheet(chat: ChatSession, botName: String, initialQuery: String?, onDis
     val state by chat.state.collectAsState()
     val scope = rememberCoroutineScope()
     var providers by remember { mutableStateOf<List<ProviderOption>?>(null) }
+    val providerPrefs = net.sitekings.hermeshq.settings.ProviderPrefs.get(LocalContext.current, chat.accountKey)
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf(initialQuery ?: "") }
     var attempt by remember { mutableStateOf(0) }
@@ -276,7 +297,12 @@ fun ModelsSheet(chat: ChatSession, botName: String, initialQuery: String?, onDis
         var last: Throwable? = null
         repeat(2) {
             val r = runCatching { ProviderOption.list(chat.modelOptions()) }
-            if (r.isSuccess) { providers = r.getOrThrow(); return@LaunchedEffect }
+            if (r.isSuccess) {
+                // Settings › Providers › Show in Model Menus; the provider in use always stays.
+                providers = net.sitekings.hermeshq.settings.ProviderPrefs.apply(
+                    r.getOrThrow(), providerPrefs.state.value, keep = state.model.provider.ifBlank { null })
+                return@LaunchedEffect
+            }
             last = r.exceptionOrNull()
         }
         error = "Couldn’t load the models. ${(last as? net.sitekings.hermeshq.net.GatewayError)?.friendly ?: last?.message ?: ""}".trim()

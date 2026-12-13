@@ -33,6 +33,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sign
+import net.sitekings.hermeshq.ui.heads.drawThemedHead
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -67,6 +68,11 @@ fun HeadView(
     val dark = LocalHQDark.current
     val shape = remember(head) { HeadGeometry.outline(head) }
     val compact = size < 64.dp
+    // [themes] A drawn theme's pictures, made once per head and size (drawHead then finds them cached).
+    head.themed?.let { record ->
+        val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }
+        remember(record, px, compact) { net.sitekings.hermeshq.ui.heads.ThemedPictures.of(record, px, compact) }
+    }
     val shown = mood ?: if (working || liveWork) BotMood.THINKING else null
     val player = rememberHeadPlayer(head, profile, shown, liveWork)
     if (player == null) {
@@ -91,6 +97,11 @@ internal fun HeadFrame(head: Head, size: Dp, pose: HeadPose?, modifier: Modifier
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHead(
     head: Head, shape: HeadShape, dark: Boolean, compact: Boolean, pose: HeadPose? = null,
 ) {
+    head.themed?.let { record ->
+        val pictures = net.sitekings.hermeshq.ui.heads.ThemedPictures.of(record, this.size.minDimension.toInt(), compact) ?: return
+        drawThemedHead(pictures, pose)
+        return
+    }
     val scale = this.size.minDimension / 1024f
     // A backdrop (v6 `tile`, upstream HeadGeometry.layout): the icon's board behind the head, which then keeps its
     // own size instead of filling the picture.
@@ -159,6 +170,8 @@ fun headPng(head: Head, px: Int = 288): ByteArray {
 }
 
 internal object HeadGeometry {
+    /** A bare round head, ringed by a circle while it works (upstream `SessionsHeaderView.isRound`); anything else by its tile's corner. */
+    fun isRound(head: Head): Boolean = head.form == "round" && head.tile == "none" && head.photo == null
     data class Shape(val path: Path, val face: Triple<Float, Float, Float>, val k: Float, val points: List<Offset> = emptyList()) {
         /** Its body as something round, for seating the eyes while it acts (worked out the first time it acts). */
         val seat: HeadSeat by lazy { HeadSeat(points) }

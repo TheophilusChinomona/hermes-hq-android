@@ -178,6 +178,7 @@ object HistoryFold {
                         parts = if (text.isEmpty()) emptyList() else listOf(Part.Text(text, ts)),
                         timestamp = ts, rowId = rowId, attachmentRefs = refs,
                         systemNotice = role == "system", deliveryFrom = sender,
+                        reactions = MessageReactions.fromRow(row),
                     )
                 }
                 "assistant" -> {
@@ -196,7 +197,11 @@ object HistoryFold {
                     val a = active
                     if (a != null) {
                         val m = out[a]
-                        out[a] = m.copy(parts = m.parts + pendingTools + parts + calls, serverRowSpan = m.serverRowSpan + pendingRowCount + 1)
+                        out[a] = m.copy(
+                            parts = m.parts + pendingTools + parts + calls, serverRowSpan = m.serverRowSpan + pendingRowCount + 1,
+                            reactions = MessageReactions.merge(m.reactions, MessageReactions.fromRow(row)),
+                            reactionRow = if (rowId != null && parts.any { it is Part.Text }) rowId else m.reactionRow,
+                        )
                         pendingTools.clear(); pendingRowCount = 0; pendingFirstRow = null; pendingTimestamp = null
                     } else {
                         out += ChatMessage(
@@ -206,6 +211,7 @@ object HistoryFold {
                             timestamp = listOfNotNull(pendingTimestamp, ts).minOrNull(),
                             rowId = rowId,
                             serverRowSpan = pendingRowCount + 1,
+                            reactions = MessageReactions.fromRow(row),
                         )
                         pendingTools.clear(); pendingRowCount = 0; pendingFirstRow = null; pendingTimestamp = null
                         active = out.lastIndex

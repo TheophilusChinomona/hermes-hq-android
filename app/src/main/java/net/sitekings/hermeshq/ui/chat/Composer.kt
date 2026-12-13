@@ -36,7 +36,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -107,6 +109,16 @@ fun ChatComposer(
     hasAttachments: Boolean, attachmentsReady: Boolean,
     onPlus: () -> Unit, onSend: (SendMode) -> Unit, onStop: () -> Unit, onSaveEdit: () -> Unit, onCancelEdit: () -> Unit,
     onPickCommand: (SlashCatalog.Row, CommandsCatalog?) -> Unit,
+    /** Settings › Chat › Send While Replying: what a normal send does while a reply runs. */
+    defaultMode: SendMode = SendMode.AUTO,
+    /** Settings › Chat › Message Bar: Classic adds a second row with Commands and the model. */
+    style: net.sitekings.hermeshq.settings.ComposerStyle = net.sitekings.hermeshq.settings.ComposerStyle.COMPACT,
+    /** Reply in Thread: the next send starts a thread under this message. */
+    threadFrom: net.sitekings.hermeshq.model.ChatMessage? = null,
+    onCancelThread: () -> Unit = {},
+    onCommands: () -> Unit = {},
+    modelPill: String = "",
+    onModel: () -> Unit = {},
 ) {
     val slots = LocalChatSlots.current
     val scope = rememberCoroutineScope()
@@ -130,6 +142,7 @@ fun ChatComposer(
             else -> null
         }
         Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), 8.dp).padding(6.dp)) {
+            if (threadFrom != null && banner == null) ThreadBanner(threadFrom, onCancelThread)
             if (banner != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(banner, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, modifier = Modifier.weight(1f))
                 Box(Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCancelEdit).semantics { contentDescription = "Cancel Editing" }, Alignment.Center) {
@@ -148,12 +161,14 @@ fun ChatComposer(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            val plus: @Composable () -> Unit = {
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(HQColors.fill3).clickable(onClick = onPlus).semantics { contentDescription = "Add" },
                     Alignment.Center,
                 ) { Icon(Icons.Rounded.Add, null, tint = HQColors.label, modifier = Modifier.size(24.dp)) }
-                Box(Modifier.weight(1f).heightIn(min = 40.dp, max = 180.dp).padding(horizontal = 10.dp, vertical = 9.dp)) {
+            }
+            val field: @Composable (Modifier) -> Unit = { mod ->
+                Box(mod.heightIn(min = 40.dp, max = 180.dp).padding(horizontal = 10.dp, vertical = 9.dp)) {
                     if (state.text.isEmpty()) Text(
                         if (busy) "Steer or queue a message" else "Message $botName", style = HQType.body, color = HQColors.label3,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -166,17 +181,19 @@ fun ChatComposer(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = if (sendOnEnter) ImeAction.Send else ImeAction.Default,
                         ),
-                        keyboardActions = KeyboardActions(onSend = { if (canSend) onSend(SendMode.AUTO) }),
+                        keyboardActions = KeyboardActions(onSend = { if (canSend) onSend(defaultMode) }),
                         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).semantics { contentDescription = "Message" }
                             .onPreviewKeyEvent { e ->
                                 // A hardware Enter sends when the setting is on (Shift+Enter is a new line); Ctrl+Enter queues.
                                 if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && !e.isShiftPressed && (sendOnEnter || e.isCtrlPressed)) {
-                                    if (canSend) onSend(if (e.isCtrlPressed && busy) SendMode.QUEUE else SendMode.AUTO)
+                                    if (canSend) onSend(if (e.isCtrlPressed && busy) (if (defaultMode == SendMode.QUEUE) SendMode.STEER else SendMode.QUEUE) else defaultMode)
                                     true
                                 } else false
                             },
                     )
                 }
+            }
+            val trailing: @Composable RowScope.() -> Unit = {
                 slots.composerButtons(this, chat, hasWords)
                 if (state.editingQueued != null || state.editingMessage != null) {
                     SendCircle(enabled = state.text.isNotBlank(), label = "Save", onClick = onSaveEdit, onLong = null)
@@ -189,7 +206,7 @@ fun ChatComposer(
                 } else if (canSend || !slots.talkReplacesIdleSend(chat)) {
                     var options by remember { mutableStateOf(false) }
                     Box {
-                        SendCircle(enabled = canSend, label = "Send", onClick = { onSend(SendMode.AUTO) }, onLong = if (busy && canSend) ({ options = true }) else null)
+                        SendCircle(enabled = canSend, label = "Send", onClick = { onSend(defaultMode) }, onLong = if (busy && canSend) ({ options = true }) else null)
                         HQMenu(expanded = options, onDismissRequest = { options = false }) {
                             listOf(SendMode.STEER, SendMode.QUEUE).forEach { m ->
                                 HQMenuItem(
@@ -200,6 +217,29 @@ fun ChatComposer(
                         }
                     }
                 }
+            }
+            if (style == net.sitekings.hermeshq.settings.ComposerStyle.CLASSIC) {
+                // Classic (upstream ComposerStyle.classic): the field, then +, Commands and the model under it.
+                field(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    plus()
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape).background(HQColors.fill3).clickable(onClick = onCommands).semantics { contentDescription = "Commands" },
+                        Alignment.Center,
+                    ) { Icon(Icons.Rounded.Menu, null, tint = HQColors.label, modifier = Modifier.size(20.dp)) }
+                    if (modelPill.isNotBlank()) Text(
+                        modelPill, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 6.dp).widthIn(max = 150.dp).clip(CircleShape).background(HQColors.fill3).clickable(onClick = onModel)
+                            .padding(horizontal = 12.dp, vertical = 9.dp).semantics { contentDescription = "Model" },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    trailing()
+                }
+            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                plus()
+                field(Modifier.weight(1f))
+                trailing()
             }
         }
     }

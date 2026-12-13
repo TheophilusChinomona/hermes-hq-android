@@ -120,7 +120,7 @@ internal class HeadSeat(points: List<Offset>) {
 }
 
 /** Smooth soft clamp into (−1, 1) when a leading look overshoots 1 (upstream `softUnit`). */
-private fun softUnit(v: Double): Double {
+internal fun softUnit(v: Double): Double {
     val a = abs(v)
     if (a <= 0.85) return v
     return (if (v < 0) -1 else 1) * (0.85 + 0.15 * tanh((a - 0.85) / 0.15))
@@ -247,7 +247,7 @@ private fun softMatrix(b: net.sitekings.hermeshq.model.FaceBody): android.graphi
  * A head on a backdrop (upstream `bodyTransform(solid: false)`): squashed about where it stands, then tipped, turned and
  * rolled about its middle in perspective (a camera 2.5 sides away), then moved.
  */
-private fun flatMatrix(b: net.sitekings.hermeshq.model.FaceBody): android.graphics.Matrix {
+internal fun flatMatrix(b: net.sitekings.hermeshq.model.FaceBody): android.graphics.Matrix {
     val cx = 512.0
     val cy = FOOT_Y - MIDDLE
     val ct = cos(b.tip * DEGREE); val st = sin(b.tip * DEGREE)

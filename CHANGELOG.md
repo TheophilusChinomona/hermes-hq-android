@@ -8,6 +8,25 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
+### Added
+- Themed bot heads: Robot, Dots, Orb, Pixel and Emoji, drawn like iOS, with idle motion and blinking. Edit Head has a
+  theme grid with each theme's parts, colours and extras.
+- Appearance: 21 theme skins, UI Scale, compact density, Chats Under Bots line styles, the Working Ring on busy bots,
+  and Reset Appearance.
+- Chat: message reactions, reply in thread (threads fold under their message), chat bubble styles and corners, app and
+  chat backgrounds, Thinking Bar looks, and a message colour per bot.
+- Chat settings: Message Bar (Compact or Classic), Open Links In, Swipe Left, Send While Replying, Remember Flash.
+- Bot Info: Talk, Memo, Screen and Mute tiles, a live working status, All Chats with the bot, Mark as Unread, per-bot
+  Mute Notifications and Talk voice.
+- View Screen: watch a bot's screen live (view only), with a latest-screenshots fallback.
+- Providers: Add Provider (presets, local servers, custom endpoints with Test Connection), rename, and Show in Model
+  Menus, which also filters the chat's model list.
+- About: What's New (this changelog), Open-Source Licenses.
+- A Google Play build that updates through Play instead of the built-in updater.
+
+
 ## [0.2.1] - 2026-12-13
 
 ### Added

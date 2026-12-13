@@ -101,12 +101,12 @@ done
 
 cd "$ROOT"
 # --no-daemon: the signing values leave with this build instead of staying in a background Gradle process.
-./gradlew -q --no-daemon assembleRelease \
+./gradlew -q --no-daemon assembleDirectRelease \
   -PversionCode="$VERSION_CODE" -PhqUpdateFeed="$FEED_URL"
 unset ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEYSTORE_PATH
 
-BUILT="$ROOT/app/build/outputs/apk/release/app-release.apk"
-[[ -f "$BUILT" ]] || { echo "assembleRelease produced no APK." >&2; exit 1; }
+BUILT="$ROOT/app/build/outputs/apk/direct/release/app-direct-release.apk"
+[[ -f "$BUILT" ]] || { echo "assembleDirectRelease produced no APK." >&2; exit 1; }
 
 APK_NAME="hq-$VERSION_CODE.apk"
 cp "$BUILT" "$DEST/.$APK_NAME.tmp"

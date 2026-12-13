@@ -62,8 +62,17 @@ data class HeadRecord(
     val themedAsShape: HeadRecord
         get() = copy(theme = "shape", tile = if (theme != "shape") "none" else tile, form = if (form in FORMS) form else "round")
 
-    /** The picture the app draws: its Shapes colour, form, seed and backdrop (plain: slit eyes, no mouth or glasses). */
-    val head: Head get() = Head(color, if (form in FORMS) form else "round", seed.coerceIn(1, 2147483647), tile)
+    /**
+     * The picture the app draws: a drawn theme's record (Robot, Dots, Orb, Pixel, Emoji), else its Shapes colour, form,
+     * seed and backdrop (plain: slit eyes, no mouth or glasses).
+     */
+    val head: Head get() = Head.themed(this) ?: Head(color, if (form in FORMS) form else "round", seed.coerceIn(1, 2147483647), tile)
+
+    /**
+     * `Head.plain` for a record (upstream `HeadRecord.plain`): a robot's own icon eyes, a Dots face's two tall lamp eyes,
+     * slits on a Shapes head; no mouth, cheeks or glasses. The saved record keeps its fields.
+     */
+    val plain: HeadRecord get() = copy(face = if (theme == "dots") "pill" else "visor", mouth = "none", blush = false, look = "slits", specs = "none", hat = "none")
 
     /** My Style applied to this bot: the style's look, this bot's colour, seed and glyph. */
     fun applyingStyle(style: HeadRecord): HeadRecord = style.copy(color = color, seed = seed, glyph = glyph, hat = "none").forSaving
@@ -108,6 +117,10 @@ data class HeadRecord(
         val RETIRED = mapOf("butter" to "peach", "lime" to "grass", "rose" to "pink", "caramel" to "cocoa")
         fun offered(colour: String): String = RETIRED[colour] ?: colour
         val PICKER_SHAPE_COLORS = SHAPE_COLORS.filter { it !in RETIRED }
+        /** The other themes' colours: the first eleven, less the retired ones (`pickerThemeColors`). */
+        val PICKER_THEME_COLORS = THEME_COLORS.filter { it !in RETIRED }
+        /** The themes Edit Head offers, in its order (upstream `offeredThemes` less Matrix, which this build doesn't draw). */
+        val OFFERED_THEMES = listOf("shape", "robot", "dots", "orb", "pixel", "glyph")
         val ANTENNAS = listOf("none", "bulb", "twin", "bolt", "ring")
         val EARS = listOf("none", "headset", "bolts", "fins")
         val MOUTHS = listOf("none", "smile", "open", "cat", "grille")
@@ -180,7 +193,7 @@ data class HeadRecord(
             return letters.take(2).joinToString("").ifEmpty { "✨" }
         }
 
-        private fun isEmoji(part: String): Boolean = part.codePoints().anyMatch { c ->
+        internal fun isEmoji(part: String): Boolean = part.codePoints().anyMatch { c ->
             c in 0x1F000..0x1FAFF || c in 0x2600..0x27BF || c in 0x2B00..0x2BFF || c in 0x2300..0x23FF || c in 0x2190..0x21FF ||
                 c in 0x25A0..0x25FF || c == 0x00A9 || c == 0x00AE || c == 0x203C || c == 0x2049 || c == 0x2122 || c == 0x2139 ||
                 c == 0x3030 || c == 0x303D || c == 0x3297 || c == 0x3299 || c == 0x2934 || c == 0x2935
@@ -335,7 +348,25 @@ object HeadLabels {
         "caramel" to "Cocoa", "cocoa" to "Cocoa", "slate" to "Slate",
     )
     val tiles = mapOf("dark" to "Dark", "light" to "Light", "color" to "Color", "none" to "None")
+    val themes = mapOf("robot" to "Robot", "persona" to "Character", "dots" to "Dots", "orb" to "Orb", "pixel" to "Pixel",
+        "glyph" to "Emoji", "shape" to "Shapes", "matrix" to "Matrix")
+    val shapes = mapOf("dome" to "HQ", "blob" to "Round", "puff" to "Block", "pebble" to "Wide", "shield" to "Bucket", "diamond" to "Hex",
+        "cat" to "Cat", "ghost" to "Ghost", "cloud" to "Cloud", "heart" to "Heart", "star" to "Star", "drop" to "Drop")
+    val visors = mapOf("band" to "Visor", "goggles" to "Goggles", "screen" to "Screen", "none" to "None")
+    val shells = mapOf("ink" to "Ink", "color" to "Color", "duo" to "Two-Tone", "chrome" to "Chrome")
+    val antennas = mapOf("none" to "None", "bulb" to "Bulb", "twin" to "Twin", "bolt" to "Bolt", "ring" to "Halo")
+    val ears = mapOf("none" to "None", "headset" to "Headset", "bolts" to "Bolts", "fins" to "Fins")
+    val patterns = mapOf("face" to "Face", "grid" to "Ripple", "bloom" to "Bloom", "ring" to "Ring", "spark" to "Spark", "wave" to "Voice")
 
-    /** A head in a few words for TalkBack ("Shapes, Teal, Hex"). */
-    fun summary(h: HeadRecord): String = listOfNotNull("Shapes", colors[h.color] ?: h.color, forms[h.form]).joinToString(", ")
+    /** A head in a few words for TalkBack ("Robot, Teal, Cat"): its theme, its colour and the theme's main part. */
+    fun summary(h: HeadRecord): String {
+        val part = when (h.theme) {
+            "robot" -> shapes[h.shape]
+            "dots" -> patterns[h.pattern]
+            "glyph" -> h.glyph
+            "shape" -> forms[h.form]
+            else -> null
+        }
+        return listOfNotNull(themes[h.theme] ?: h.theme, colors[h.color] ?: h.color, part).joinToString(", ")
+    }
 }

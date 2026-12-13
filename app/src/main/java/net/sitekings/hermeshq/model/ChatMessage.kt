@@ -24,12 +24,18 @@ data class ChatMessage(
     val unconfirmed: Boolean = false,
     /** Your photos and files from this phone until the stored row replaces them. Never cached (no local paths on disk). */
     @Transient val localAttachments: List<MessageAttachment> = emptyList(),
+    /** Tapbacks on this message (`message.react`, a row's `display_metadata.reactions`). */
+    val reactions: List<net.sitekings.hermeshq.chat.MessageReaction> = emptyList(),
+    /** A reply folded from several stored rows: the row its words are on, which a reaction targets. */
+    val reactionRow: Long? = null,
 ) {
     @Serializable
     enum class Role { USER, ASSISTANT, SYSTEM }
 
     val text: String get() = parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text }
     val hasTools: Boolean get() = parts.any { it is Part.Tool }
+    /** The stored row `message.react` names (upstream `reactionTarget`). */
+    val reactionTarget: Long? get() = reactionRow ?: rowId
 }
 
 @Serializable

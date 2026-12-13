@@ -67,6 +67,20 @@ android {
         }
     }
 
+    // "direct" = sideloaded builds with the self-updater; "play" = Google Play (Play forbids self-updates,
+    // so the updater and REQUEST_INSTALL_PACKAGES are removed; see src/play/AndroidManifest.xml).
+    flavorDimensions += "store"
+    productFlavors {
+        create("direct") {
+            dimension = "store"
+            buildConfigField("boolean", "SELF_UPDATE", "true")
+        }
+        create("play") {
+            dimension = "store"
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -81,7 +95,16 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
     }
+
+    // Settings › About › What's New reads the repository's CHANGELOG.md, copied into the assets at build time.
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/changelog"))
 }
+
+val copyChangelog by tasks.registering(Copy::class) {
+    from(rootProject.file("CHANGELOG.md"))
+    into(layout.buildDirectory.dir("generated/changelog"))
+}
+tasks.named("preBuild") { dependsOn(copyChangelog) }
 
 kotlin {
     compilerOptions {

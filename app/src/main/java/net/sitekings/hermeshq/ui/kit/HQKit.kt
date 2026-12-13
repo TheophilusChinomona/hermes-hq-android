@@ -75,7 +75,8 @@ object HQType {
 /** Tokens from spec 06 §2 that Material has no slot for. */
 object HQColors {
     val tint @Composable get() = MaterialTheme.colorScheme.primary
-    val tintText @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0xFF0A84FF) else Color(0xFF0040DD)
+    val tintText @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQSkinned.current) MaterialTheme.colorScheme.primary
+        else if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0xFF0A84FF) else Color(0xFF0040DD)
     val label @Composable get() = MaterialTheme.colorScheme.onSurface
     val label2 @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
     val label3 @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0x5CE6EDF3) else Color(0x5C1F2328)

@@ -74,6 +74,7 @@ internal fun rememberUpdatesUi(): Pair<UpdatesUiState, @Composable () -> Unit> {
 }
 
 internal fun LazyListScope.updatesGroup(ui: UpdatesUiState) {
+    if (!net.sitekings.hermeshq.BuildConfig.SELF_UPDATE) return // Play builds update through Google Play.
     val s = ui.status
     val offer = when (s) {
         is AppUpdates.Status.Available -> s.info

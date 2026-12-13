@@ -3,6 +3,7 @@ package net.sitekings.hermeshq.ui.menus
 import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -272,6 +273,12 @@ fun MessageHoldMenu(chat: ChatSession, m: ChatMessage, content: @Composable (onH
     val sender = if (kind == MessageActions.Kind.YOU) "You" else m.deliveryFrom ?: botName
     val time = ChatTime.time(m)?.let { "${ChatTime.dayName(it, System.currentTimeMillis() / 1000.0)} ${ChatTime.clock(it)}" } ?: ""
     val extras = if (kind == MessageActions.Kind.REPLY) slots.holdMenuItems(chat, m) else emptyList()
+    // Message Reactions (Settings, default Off): the six Tapbacks on top; Reply in Thread under Select Text.
+    val ctx = LocalContext.current
+    val reactionsOn by net.sitekings.hermeshq.settings.AppPrefs.get(ctx).messageReactions.collectAsState()
+    val canReact = !c.undelivered && reactionsOn && chat.canReact(m.id, true)
+    val canThread = sheets != null && !streaming && m.error == null && !m.pending &&
+        !net.sitekings.hermeshq.chat.ThreadLinks.get(ctx).isThread(chat.accountKey, chat.profile, chat.storedId)
 
     fun pick(item: MessageActions.Item) {
         open = false
@@ -292,6 +299,10 @@ fun MessageHoldMenu(chat: ChatSession, m: ChatMessage, content: @Composable (onH
         content { open = true }
         HQMenu(expanded = open, onDismissRequest = { open = false }) {
             HQMenuHeader(MessageActions.title(sender, null, null, time))
+            if (canReact) net.sitekings.hermeshq.ui.chat.ReactStrip(m.reactions.firstOrNull { it.isMine }?.emoji) { e ->
+                open = false
+                ui.run("Couldn’t React") { chat.react(m.id, e) }
+            }
             val tiles = MessageActions.tiles(kind, c).map { r ->
                 HQMenuTile(r.title, when (r.id) { MessageActions.Item.EDIT -> Icons.Outlined.Edit; MessageActions.Item.SHARE -> Icons.Rounded.Share; else -> Icons.Rounded.ContentCopy }, r.disabled) { pick(r.id) }
             }
@@ -311,6 +322,9 @@ fun MessageHoldMenu(chat: ChatSession, m: ChatMessage, content: @Composable (onH
                     },
                     enabled = !r.disabled, destructive = r.destructive,
                 ) { pick(r.id) }
+                if (r.id == MessageActions.Item.SELECT_TEXT && canThread) {
+                    HQMenuItem("Reply in Thread", Icons.AutoMirrored.Rounded.Reply, enabled = chat.online) { open = false; sheets?.threadFrom = m }
+                }
             }
         }
     }

@@ -64,7 +64,6 @@ import net.sitekings.hermeshq.ui.CodeBlock
 import net.sitekings.hermeshq.ui.LocalChatColors
 import net.sitekings.hermeshq.ui.MarkdownText
 import net.sitekings.hermeshq.ui.attachments.MessageAttachments
-import net.sitekings.hermeshq.ui.kit.BubbleShape
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.glass
@@ -110,6 +109,8 @@ class RowActions(
     val onActivity: (List<Part.Tool>) -> Unit,
     val onRetry: (ChatMessage) -> Unit,
     val onRegenerate: () -> Unit,
+    /** Your Tapback badge tapped (Message Reactions on): it comes off. */
+    val onRemoveReaction: ((ChatMessage) -> Unit)? = null,
 )
 
 /**
@@ -172,6 +173,8 @@ fun MessageRow(
                 is ArrayList<*> -> ActivityRow(b as List<Part.Tool>, actions)
             }
         }
+        ReactionChips(m, mine, net.sitekings.hermeshq.ui.menus.LocalBotName.current,
+            onTapMine = if (LocalChatLook.current.reactions) actions.onRemoveReaction?.let { f -> { f(m) } } else null)
         if (m.unconfirmed) Text("Couldn’t confirm delivery", fontSize = 12.sp, color = colors.attention, modifier = Modifier.padding(horizontal = 8.dp))
         m.error?.let { err ->
             Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -190,12 +193,15 @@ fun MessageRow(
 
 @Composable
 private fun Bubble(mine: Boolean, tail: Boolean, content: @Composable () -> Unit) {
-    val colors = LocalChatColors.current
+    // Chat Bubbles › Reply Bubbles off: a reply's words go the full width, straight on the page.
+    if (!mine && LocalChatLook.current.plainReplies) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) { content() }
+        return
+    }
     val max = (LocalConfiguration.current.screenWidthDp * if (mine) 0.80f else 0.88f).dp
     Box(
         Modifier.padding(vertical = 1.dp).widthIn(max = max)
-            .clip(BubbleShape(mine, tail))
-            .background(if (mine) colors.userBubble else colors.botBubble)
+            .bubbleFill(mine, lookBubbleShape(mine, tail))
             .padding(start = if (mine || !tail) 14.dp else 20.dp, end = if (mine && tail) 20.dp else 14.dp, top = 8.dp, bottom = 8.dp),
     ) { content() }
 }

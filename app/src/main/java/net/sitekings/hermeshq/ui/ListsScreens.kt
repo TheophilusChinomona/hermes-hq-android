@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -129,6 +130,9 @@ fun BotsScreen(
     val chatsPrefs = remember { net.sitekings.hermeshq.actions.BotChatsPrefs.get(context) }
     val chatsAll by chatsPrefs.all.collectAsState()
     val chatsOwn by chatsPrefs.own.collectAsState()
+    val looks = remember { net.sitekings.hermeshq.settings.AppearancePrefs.get(context) }
+    val density by looks.density.collectAsState()
+    val lineStyle by looks.chatsUnderStyle.collectAsState()
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
@@ -163,15 +167,16 @@ fun BotsScreen(
     @Composable
     fun botBlock(bot: Bot, isHidden: Boolean = false) {
         net.sitekings.hermeshq.ui.menus.BotRowMenu(model, bot, bot.profile in unread, actions) { menu ->
-            BotRow(bot, unread = !isHidden && bot.profile in unread, working = !isHidden && bot.profile in working, onClick = { onOpen(bot) }, onLongClick = menu)
+            BotRow(bot, unread = !isHidden && bot.profile in unread, working = !isHidden && bot.profile in working, density = density, onClick = { onOpen(bot) }, onLongClick = menu)
         }
         if (!isHidden) {
             val (under, more) = net.sitekings.hermeshq.actions.BotChatsUnder.pick(sessions.rows, bot.profile, chatsOwn[bot.profile] ?: chatsAll)
-            under.forEach { r -> ChatUnderRow(r, showPin = r.pinned && under.size > 1) { onOpenChat(r) } }
-            if (under.isNotEmpty() && more > 0) Text(
-                "$more more", style = HQType.subheadline, color = HQColors.tintText,
-                modifier = Modifier.padding(start = 78.dp).clip(RoundedCornerShape(8.dp)).clickable { onViewSessions(bot) }.padding(horizontal = 4.dp, vertical = 6.dp),
-            )
+            val tint = botLineTint(Head.forBot(bot))
+            under.forEachIndexed { i, r ->
+                BotChatRow(r, showPin = r.pinned && under.size > 1, density = density, style = lineStyle, tint = tint,
+                    first = i == 0, last = i == under.lastIndex && more == 0) { onOpenChat(r) }
+            }
+            if (under.isNotEmpty() && more > 0) BotChatsMoreRow(more, density, lineStyle, tint) { onViewSessions(bot) }
         }
     }
 
@@ -233,7 +238,7 @@ fun BotsScreen(
                     ) {
                         items(pinned, key = { "pin-" + it.profile }) { bot ->
                             net.sitekings.hermeshq.ui.menus.BotRowMenu(model, bot, bot.profile in unread, actions) { menu ->
-                                PinnedHead(bot, bot.profile in unread, bot.profile in working, menu) { onOpen(bot) }
+                                PinnedHead(bot, bot.profile in unread, bot.profile in working, density, menu) { onOpen(bot) }
                             }
                         }
                     }
@@ -285,29 +290,91 @@ private fun NewBotSheet(model: AppModel, onDismiss: () -> Unit) {
     )
 }
 
-/** [chats-under] One of a bot's chats under its row: indented to the bot's name, its title and time. */
+/** [chats-under] One of a bot's chats under its row (upstream `BotChatRowView`): beside the bot's line, its title and time. */
 @Composable
-private fun ChatUnderRow(r: SessionRow, showPin: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 78.dp, end = 20.dp, top = 5.dp, bottom = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (r.unread) { Box(Modifier.size(8.dp).clip(CircleShape).background(HQColors.tint)); Spacer(Modifier.width(6.dp)) }
-        if (showPin) { Icon(Icons.Outlined.PushPin, "Pinned", tint = HQColors.label2, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(4.dp)) }
-        Text(r.displayTitle, style = HQType.subheadline.copy(fontWeight = if (r.unread) FontWeight.SemiBold else FontWeight.Normal), color = HQColors.label,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(RosterRules.listTime((r.sortTime * 1000).toLong()), style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 8.dp))
+internal fun BotChatRow(
+    r: SessionRow, showPin: Boolean, density: net.sitekings.hermeshq.settings.ListDensity, style: net.sitekings.hermeshq.settings.BotChatsStyle,
+    tint: androidx.compose.ui.graphics.Color, first: Boolean, last: Boolean, onClick: () -> Unit,
+) {
+    val m = BotRowMetrics(density)
+    val status = when {
+        r.isActive -> ChatNodeStatus.WORKING
+        r.unread -> ChatNodeStatus.UNREAD
+        else -> ChatNodeStatus.QUIET
+    }
+    Box(Modifier.fillMaxWidth().tap(onClick = onClick)) {
+        BotChatsLine(style, tint, m.lineX, first, last, Modifier.matchParentSize(), status = status, orange = HQColors.orange)
+        Column {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = m.chatRow).padding(start = m.lineX + BotChatsMetrics.TEXT_GAP, end = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showPin) { Icon(Icons.Outlined.PushPin, "Pinned", tint = HQColors.label2, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(4.dp)) }
+                val type = if (density == net.sitekings.hermeshq.settings.ListDensity.COMPACT) HQType.subheadline else HQType.callout
+                Text(r.displayTitle, style = type.copy(fontWeight = if (r.unread) FontWeight.SemiBold else FontWeight.Normal), color = HQColors.label,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (r.unread) { Spacer(Modifier.width(6.dp)); Box(Modifier.size(8.dp).clip(CircleShape).background(HQColors.tint)) }
+                Text(RosterRules.listTime((r.sortTime * 1000).toLong()), style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 8.dp))
+            }
+            if (style == net.sitekings.hermeshq.settings.BotChatsStyle.DIVIDERS && !last) androidx.compose.material3.HorizontalDivider(
+                Modifier.padding(start = m.lineX + BotChatsMetrics.TEXT_GAP), thickness = 0.5.dp, color = HQColors.separator,
+            )
+            if (last) Spacer(Modifier.height(BotChatsMetrics.TAIL))
+        }
     }
 }
 
+/** "N more": the rest of the bot's chats, the line's tail beside it. */
 @Composable
-private fun PinnedHead(bot: Bot, unread: Boolean, working: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
+internal fun BotChatsMoreRow(
+    count: Int, density: net.sitekings.hermeshq.settings.ListDensity, style: net.sitekings.hermeshq.settings.BotChatsStyle,
+    tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit,
+) {
+    val m = BotRowMetrics(density)
+    Box(Modifier.fillMaxWidth().tap(onClick = onClick)) {
+        BotChatsLine(style, tint, m.lineX, first = false, last = true, modifier = Modifier.matchParentSize(), more = true)
+        Column {
+            Box(Modifier.fillMaxWidth().heightIn(min = m.chatRow).padding(start = m.lineX + BotChatsMetrics.TEXT_GAP), Alignment.CenterStart) {
+                Text("$count more", style = HQType.subheadline, color = HQColors.tintText)
+            }
+            Spacer(Modifier.height(BotChatsMetrics.TAIL))
+        }
+    }
+}
+
+/** A bot's line in its face's colour (ink and paper as the label's grey). */
+@Composable
+internal fun botLineTint(head: Head): androidx.compose.ui.graphics.Color =
+    Head.FILL[head.color]?.takeIf { head.color != "paper" }?.let { androidx.compose.ui.graphics.Color(it) } ?: HQColors.label2
+
+/**
+ * [density] A bot row's measures at a density (upstream `BotRowMetrics`, `Density.ios`): the face, the row's padding and
+ * height, and the chat rows under it, whose line runs down the face column's middle.
+ */
+internal class BotRowMetrics(val density: net.sitekings.hermeshq.settings.ListDensity) {
+    private fun d(standard: Float, compact: Float) = density.pick(standard, compact).dp
+    val leading = 18.dp
+    val face = d(46f, 34f)
+    val gap = d(12f, 10f)
+    val padV = d(8f, 5f)
+    val minHeight = d(66f, 46f)
+    val pinnedFace = d(56f, 44f)
+    val chatRow = d(34f, 28f)
+    val lineX get() = leading + face / 2
+}
+
+@Composable
+private fun PinnedHead(bot: Bot, unread: Boolean, working: Boolean, density: net.sitekings.hermeshq.settings.ListDensity, onLongClick: () -> Unit, onClick: () -> Unit) {
+    val m = BotRowMetrics(density)
+    val head = Head.forBot(bot)
     Column(
-        Modifier.width(74.dp).clip(RoundedCornerShape(16.dp)).combinedTap(onClick, onLongClick).padding(vertical = 6.dp),
+        Modifier.width(m.pinnedFace + 18.dp).clip(RoundedCornerShape(16.dp)).combinedTap(onClick, onLongClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
-            HeadView(Head.forBot(bot), 56.dp, working = working, profile = bot.profile)
+            Box(Modifier.workingArc(working, workingFaceShape(HeadGeometry.isRound(head), m.pinnedFace)).padding(WorkingArc.FACE_OUTSET)) {
+                HeadView(head, m.pinnedFace, working = working, profile = bot.profile)
+            }
             if (unread || working) Box(
                 Modifier.align(Alignment.TopEnd).size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(2.dp)
                     .clip(CircleShape).background(HQColors.tint),
@@ -320,30 +387,33 @@ private fun PinnedHead(bot: Bot, unread: Boolean, working: Boolean, onLongClick:
 
 /** A bot's row (iOS `BotRowViews`): 46 pt face, the name and time, two lines of the Bot Chat's newest message. */
 @Composable
-private fun BotRow(bot: Bot, unread: Boolean, working: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun BotRow(bot: Bot, unread: Boolean, working: Boolean, density: net.sitekings.hermeshq.settings.ListDensity, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val m = BotRowMetrics(density)
+    val compact = density == net.sitekings.hermeshq.settings.ListDensity.COMPACT
     val c = bot.canonical?.takeIf { it.holdsMessages }
     val preview = RosterRules.rowPreview(c?.preview).ifEmpty { bot.role?.takeIf { it.isNotBlank() } ?: "No messages yet" }
     val time = if (c != null) RosterRules.listTime(((c.lastActive ?: 0.0) * 1000).toLong()) else ""
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).combinedTap(onClick, onLongClick).padding(horizontal = 18.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().workingArc(working, RoundedCornerShape(WorkingArc.ROW_CORNER), WorkingArc.ROW_INSET_H, WorkingArc.ROW_INSET_V)
+            .clip(RoundedCornerShape(22.dp)).combinedTap(onClick, onLongClick).heightIn(min = m.minHeight).padding(horizontal = m.leading, vertical = m.padV),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            HeadView(Head.forBot(bot), 46.dp, working = working, profile = bot.profile)
+            HeadView(Head.forBot(bot), m.face, working = working, profile = bot.profile)
             if (unread) Box(
                 Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(13.dp).clip(CircleShape)
                     .background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape).background(HQColors.tint),
             )
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(m.gap))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(bot.name, style = HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(bot.name, style = if (compact) HQType.callout.copy(fontWeight = FontWeight.SemiBold) else HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (time.isNotEmpty()) Text(time, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 6.dp))
             }
             Text(
-                if (working) "Working…" else preview, style = HQType.subheadline,
-                color = if (working) HQColors.tint else HQColors.label2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                if (working) "Working…" else preview, style = if (compact) HQType.footnote else HQType.subheadline,
+                color = if (working) HQColors.tint else HQColors.label2, maxLines = if (compact || working) 1 else 2, overflow = TextOverflow.Ellipsis,
             )
         }
     }

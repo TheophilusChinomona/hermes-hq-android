@@ -111,7 +111,12 @@ internal sealed class SettingsRoute {
     data object Diagnostics : SettingsRoute()
     data object TabOrder : SettingsRoute()
     data object AppIcon : SettingsRoute()
+    data object Skins : SettingsRoute()
+    data object ChatTextSize : SettingsRoute()
+    data object ChatsUnderBots : SettingsRoute()
     data object Moa : SettingsRoute()
+    data object ChatBubbles : SettingsRoute()
+    data object Backgrounds : SettingsRoute()
     data class Section(val id: String) : SettingsRoute()
     data class Config(val page: ConfigPage) : SettingsRoute()
 }
@@ -179,6 +184,11 @@ fun SettingsScreen(model: AppModel, hooks: SettingsHooks = SettingsHooks(), onCl
         SettingsRoute.Diagnostics -> DiagnosticsPage(model, onBack = ::pop)
         SettingsRoute.TabOrder -> TabOrderPage(model, onBack = ::pop)
         SettingsRoute.AppIcon -> AppIconPage(onBack = ::pop)
+        SettingsRoute.Skins -> SkinsPage(onBack = ::pop)
+        SettingsRoute.ChatTextSize -> ChatTextSizePage(onBack = ::pop)
+        SettingsRoute.ChatsUnderBots -> ChatsUnderBotsPage(onBack = ::pop)
+        SettingsRoute.ChatBubbles -> ChatBubblesPage(onBack = ::pop)
+        SettingsRoute.Backgrounds -> BackgroundsPage(onBack = ::pop)
         SettingsRoute.Moa -> MixtureOfAgentsPage(model, botScope, onBack = ::pop, scopePicker = picker)
         SettingsRoute.Backup -> if (api != null && store != null) BackupResetPage(api, store, onBack = ::pop) else NotConnected("Backup & Reset", ::pop)
         SettingsRoute.Keys -> if (api != null) KeysScreen(api, onBack = ::pop) else NotConnected("Keys", ::pop)
@@ -423,7 +433,10 @@ internal object SettingsSearch {
     private fun entries(gateway: Boolean): List<Hit> {
         val app = listOf(
             Hit("Appearance", "App", SettingsRoute.Appearance), Hit("Light or Dark", "App › Appearance", SettingsRoute.Appearance),
-            Hit("Chat Text Size", "App › Appearance", SettingsRoute.Appearance), Hit("Send with Enter", "App › Appearance", SettingsRoute.Appearance),
+            Hit("Chat Text Size", "App › Appearance", SettingsRoute.ChatTextSize), Hit("Send with Enter", "App › Appearance", SettingsRoute.Appearance),
+            Hit("Theme", "App › Appearance", SettingsRoute.Skins), Hit("UI Scale", "App › Appearance", SettingsRoute.Appearance),
+            Hit("Density", "App › Appearance", SettingsRoute.Appearance), Hit("Working Ring", "App › Appearance", SettingsRoute.Appearance),
+            Hit("Chats Under Bots", "App › Appearance", SettingsRoute.ChatsUnderBots), Hit("Reset Appearance", "App › Appearance", SettingsRoute.Appearance),
             Hit("Chat", "App", SettingsRoute.Chat), Hit("Tool Calls", "App › Chat", SettingsRoute.ToolCalls),
             Hit("Message Reactions", "App › Chat", SettingsRoute.Chat), Hit("Text Direction", "App › Chat", SettingsRoute.Chat),
             Hit("Inline Embeds", "App › Chat", SettingsRoute.Chat), Hit("Largest Attachment", "App › Chat", SettingsRoute.Attachments),
@@ -434,6 +447,10 @@ internal object SettingsSearch {
             Hit("Power Saver", "App › Sounds & Haptics", SettingsRoute.Sounds), Hit("Device Access", "App", SettingsRoute.DeviceAccess),
             Hit("About", "Backup & About", SettingsRoute.About), Hit("Check for Updates", "About", SettingsRoute.About),
             Hit("Update Address", "About › Updates", SettingsRoute.About),
+            Hit("Chat Bubbles", "App › Appearance", SettingsRoute.ChatBubbles), Hit("Backgrounds", "App › Appearance", SettingsRoute.Backgrounds),
+            Hit("Thinking Bar", "App › Appearance", SettingsRoute.Appearance), Hit("Message Bar", "App › Chat", SettingsRoute.Chat),
+            Hit("Open Links In", "App › Chat", SettingsRoute.Chat), Hit("Swipe Left in a Bot’s Chat", "App › Chat", SettingsRoute.Chat),
+            Hit("Send While Replying", "App › Chat", SettingsRoute.Chat), Hit("Remember Flash Setting", "App › Chat › Camera", SettingsRoute.Chat),
         )
         if (!gateway) return app
         val hermes = listOf(

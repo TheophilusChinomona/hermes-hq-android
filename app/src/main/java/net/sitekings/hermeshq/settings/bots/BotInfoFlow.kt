@@ -51,6 +51,7 @@ import net.sitekings.hermeshq.model.Bot
 import net.sitekings.hermeshq.model.Head
 import net.sitekings.hermeshq.net.GatewayConnection
 import net.sitekings.hermeshq.net.obj
+import net.sitekings.hermeshq.notify.AlertPrefs
 import net.sitekings.hermeshq.settings.BarButton
 import net.sitekings.hermeshq.settings.BotSettingsScreen
 import net.sitekings.hermeshq.settings.ChoiceDialog
@@ -102,6 +103,10 @@ private sealed class BotRoute {
     data class Capabilities(val tab: CapabilityTab) : BotRoute()
     /** One of the bot's own model pages (Context Window, Fallback, Auxiliary, Subagents), `?profile=` scoped. */
     data class Config(val page: ConfigPage) : BotRoute()
+    /** Settings › Talk › Voice: the bot's own Text to Speech voice. */
+    data object Voice : BotRoute()
+    /** The Screen tile: the bot's screen, over Bot Info (closing it comes back here, upstream UX study #94). */
+    data object Screen : BotRoute()
 }
 
 /**
@@ -119,9 +124,12 @@ data class BotLifecycleHooks(
 
 /** Bot Info as a full-screen sheet over the Bots list (the row menu's Info, and the chat's). */
 @Composable
-fun BotInfoSheet(model: AppModel, profile: String, hooks: BotLifecycleHooks = BotLifecycleHooks(), onDismiss: () -> Unit) {
+fun BotInfoSheet(
+    model: AppModel, profile: String, hooks: BotLifecycleHooks = BotLifecycleHooks(), actions: BotInfoActions = BotInfoActions(),
+    onDismiss: () -> Unit,
+) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(SettingsColors.page)) { BotInfoFlow(model, profile, hooks, onDismiss) }
+        Column(Modifier.fillMaxSize().background(SettingsColors.page)) { BotInfoFlow(model, profile, hooks, actions, onDismiss) }
     }
 }
 
@@ -131,7 +139,9 @@ fun BotInfoSheet(model: AppModel, profile: String, hooks: BotLifecycleHooks = Bo
  * page open inside it, then calls [onClose].
  */
 @Composable
-fun BotInfoFlow(model: AppModel, profile: String, hooks: BotLifecycleHooks = BotLifecycleHooks(), onClose: () -> Unit) {
+fun BotInfoFlow(
+    model: AppModel, profile: String, hooks: BotLifecycleHooks = BotLifecycleHooks(), actions: BotInfoActions = BotInfoActions(), onClose: () -> Unit,
+) {
     val roster by model.roster.collectAsState()
     val bot = roster.bots.firstOrNull { it.profile == profile }
     val stack = remember { mutableStateListOf<BotRoute>() }
@@ -145,9 +155,9 @@ fun BotInfoFlow(model: AppModel, profile: String, hooks: BotLifecycleHooks = Bot
     }
     val lifecycle = if (hooks.isEmpty) rememberProfileLifecycle(model, onGone = onClose) else null
     val wired = lifecycle?.hooks ?: hooks
-    BackHandler(enabled = stack.isNotEmpty() && stack.last() !is BotRoute.Edit && stack.last() !is BotRoute.Head) { pop() }
+    BackHandler(enabled = stack.isNotEmpty() && stack.last().let { it !is BotRoute.Edit && it !is BotRoute.Head && it !is BotRoute.Screen }) { pop() }
     when (val top = stack.lastOrNull()) {
-        null -> BotInfoPage(model, bot, wired, tab, { tab = it }, onClose, open = { stack.add(it) })
+        null -> BotInfoPage(model, bot, wired, actions, tab, { tab = it }, onClose, open = { stack.add(it) })
         BotRoute.Edit -> EditBotPage(model, bot, headSaved, onClose = { headSaved = false; pop() }, onEditHead = { stack.add(BotRoute.Head) })
         BotRoute.Head -> EditHeadScreen(model, bot, onCancel = ::pop, onSaved = { headSaved = true; pop() })
         BotRoute.Settings -> BotSettingsScreen(model, profile, onClose = ::pop)
@@ -158,6 +168,15 @@ fun BotInfoFlow(model: AppModel, profile: String, hooks: BotLifecycleHooks = Bot
             if (store != null) ConfigPageScreen(top.page.title, store, top.page, footer = BotInfoWords.modelScope(bot.name, bot.isDefault), onBack = ::pop)
             else SettingsPage(top.page.title, ::pop) { item { SectionFooter("Not connected to your gateway.") } }
         }
+        BotRoute.Voice -> {
+            val conn = model.connection
+            val store = remember(conn, profile) { conn?.let { ConfigStore.over(SettingsApi(it, scopeQuery(profile)), scope) } }
+            if (store != null) {
+                val state by store.state.collectAsState()
+                ConfigPageScreen("Voice", store, BotVoice.page(state.config), footer = BotVoice.footer(bot.name, bot.isDefault || profile == "default"), onBack = ::pop)
+            } else SettingsPage("Voice", ::pop) { item { SectionFooter("Not connected to your gateway.") } }
+        }
+        BotRoute.Screen -> net.sitekings.hermeshq.screen.BotScreenPage(model.connection, profile, bot.name, onClose = ::pop)
     }
     lifecycle?.Dialogs()
 }
@@ -172,6 +191,7 @@ object BotInfoWords {
         if (isDefault) "Applies to $bot only, the same as Settings › Model. $CHAT_SWITCH_HINT" else "Applies to $bot only. $CHAT_SWITCH_HINT"
     fun instructionsFooter(bot: String) = "What $bot is told about who it is and how to work. Changes apply to its next chat."
     fun readTitle(unread: Boolean) = if (unread) "Mark Bot Chat as Read" else "Mark Bot Chat as Unread"
+    fun allChats(bot: String) = "All Chats with $bot"
     /** The role line only when it says something the name and About don't. */
     fun headerRole(name: String, role: String?, about: String?): String? =
         role?.trim()?.takeIf { it.isNotEmpty() && !it.equals(name, true) && it != about?.trim() }
@@ -199,7 +219,7 @@ private data class Failure(val title: String, val reason: String, val again: (()
 
 @Composable
 private fun BotInfoPage(
-    model: AppModel, bot: Bot, hooks: BotLifecycleHooks, tab: BotInfoTab, onTab: (BotInfoTab) -> Unit,
+    model: AppModel, bot: Bot, hooks: BotLifecycleHooks, actions: BotInfoActions, tab: BotInfoTab, onTab: (BotInfoTab) -> Unit,
     onClose: () -> Unit, open: (BotRoute) -> Unit,
 ) {
     val context = LocalContext.current
@@ -210,7 +230,12 @@ private fun BotInfoPage(
     val accounts by model.accounts.collectAsState()
     val sessions by model.sessions.collectAsState()
     val unreadBots by model.unreadBots.collectAsState()
+    val mutes by model.alertPrefs.muted.collectAsState()
+    val muteUntil = mutes[bot.profile]?.takeIf { it > System.currentTimeMillis() }
+    val unread = bot.profile in unreadBots
     var failure by remember { mutableStateOf<Failure?>(null) }
+    var pickMute by remember { mutableStateOf(false) }
+    var botConfig by remember(bot.profile) { mutableStateOf<JsonElement?>(null) }
     var pickSection by remember { mutableStateOf(false) }
     var newSection by remember { mutableStateOf(false) }
     var brain by remember(bot.profile) { mutableStateOf(BotModel(BotModel.fromRoster(bot), false)) }
@@ -228,6 +253,7 @@ private fun BotInfoPage(
         brain = BotModel.resolve(own, BotModel.fromRoster(bot), gateway)
         contextWindow = runCatching {
             val config = SettingsApi(conn, scopeQuery(bot.profile)).config()
+            botConfig = config
             ConfigPath.get(config, "model_context_length").asStr()?.toLongOrNull()?.takeIf { it > 0 }?.let { n -> if (n >= 1000) "${n / 1000}K" else "$n" } ?: "Automatic"
         }.getOrNull()
     }
@@ -256,10 +282,33 @@ private fun BotInfoPage(
                 BotInfoWords.headerRole(bot.name, bot.role, bot.description)?.let {
                     Text(it, style = HQType.subheadline, color = HQColors.label2, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp, vertical = 2.dp))
                 }
-                Text(
-                    if (online) "● Online" else "● Offline", style = HQType.footnote,
-                    color = if (online) HQColors.tint else HQColors.label2, modifier = Modifier.padding(top = 4.dp),
-                )
+                val ownRows = sessions.rows.filter { it.profile == bot.profile && !it.archived }
+                BotInfoStatus.line(
+                    working = ownRows.any { it.isActive }, lastActive = (ownRows.map { it.lastActive } + bot.rosterTime).maxOrNull(), online = online,
+                )?.let { line ->
+                    Text(
+                        "● ${line.text}", style = HQType.footnote, textAlign = TextAlign.Center,
+                        color = if (line.tone == BotInfoStatus.Tone.TINT) HQColors.tint else HQColors.label2, modifier = Modifier.padding(top = 4.dp, start = 32.dp, end = 32.dp),
+                    )
+                }
+            }
+        }
+        item(key = "tiles") {
+            val tiles = BotInfoTileRules.tiles(
+                talk = actions.onTalk != null, memo = actions.onMemo != null, screen = true, muted = muteUntil != null, online = online,
+            )
+            Box(Modifier.padding(top = 6.dp, bottom = 8.dp)) {
+                BotInfoTilesRow(tiles, net.sitekings.hermeshq.screen.ScreenKinds.kind(model.connection?.http?.account?.key), muteUntil != null) { id ->
+                    when (id) {
+                        BotInfoTileRules.Id.TALK -> actions.onTalk?.let { f -> onClose(); f(bot) }
+                        BotInfoTileRules.Id.MEMO -> actions.onMemo?.let { f -> onClose(); f(bot) }
+                        BotInfoTileRules.Id.SCREEN -> open(BotRoute.Screen)
+                        BotInfoTileRules.Id.MUTE -> {
+                            Haptics.selection(context)
+                            model.alertPrefs.setMuted(bot.profile, if (muteUntil == null) AlertPrefs.FOREVER else null)
+                        }
+                    }
+                }
             }
         }
         item(key = "tabs") {
@@ -308,11 +357,22 @@ private fun BotInfoPage(
                     recent.forEach { r ->
                         NavRow(r.displayTitle, RosterRules.listTime((r.lastActive * 1000).toLong())) { openChat(r.id, r.displayTitle) }
                     }
+                    actions.onAllChats?.takeIf { !bot.meta.hidden }?.let { f -> ActionRow(BotInfoWords.allChats(bot.name)) { onClose(); f(bot) } }
                     ActionRow("New Chat", enabled = online) { run("Couldn’t Start a Chat") { openChat(model.newChat(bot), "New Chat") } }
-                    if (bot.profile in unreadBots) ActionRow(BotInfoWords.readTitle(true)) { model.markRead(bot) }
+                    if (bot.canonical != null || unread) ActionRow(BotInfoWords.readTitle(unread)) {
+                        Haptics.selection(context)
+                        if (unread) model.markRead(bot) else model.markUnread(bot)
+                    }
                 }
             }
             BotInfoTab.SETTINGS -> {
+                botColourGroup(model.connection?.http?.account?.key, bot)
+                group("notifications", header = "Notifications", footer = BotMuteWords.SCOPE) {
+                    NavRow("Mute Notifications", BotMuteWords.value(muteUntil), chevron = false) { pickMute = true }
+                }
+                group("talk", header = "Talk", footer = BotVoice.footer(bot.name, isDefault)) {
+                    NavRow("Voice", BotVoice.value(botConfig), enabled = online) { open(BotRoute.Voice) }
+                }
                 group("organize", header = "Organize", footer = if (online) null else "You can change this bot again once its gateway is back.") {
                     SwitchRow("Pinned", bot.meta.pinned, enabled = online) { on ->
                         Haptics.selection(context)
@@ -338,6 +398,24 @@ private fun BotInfoPage(
     }
 
     failure?.let { f -> FailureAlert(f.title, f.reason, f.again) { failure = null } }
+    if (pickMute) {
+        val timed = muteUntil?.takeIf { BotMuteWords.choice(it) == null }
+        ChoiceDialog(
+            "Mute Notifications",
+            listOfNotNull(timed?.let { "timed" to BotMuteWords.value(it) }) + listOf("off" to "Off") + AlertPrefs.MuteChoice.entries.map { it.name to it.title },
+            if (timed != null) "timed" else BotMuteWords.choice(muteUntil),
+            onPick = { id ->
+                pickMute = false
+                Haptics.selection(context)
+                when (id) {
+                    "timed" -> Unit
+                    "off" -> model.alertPrefs.setMuted(bot.profile, null)
+                    else -> model.alertPrefs.setMuted(bot.profile, AlertPrefs.MuteChoice.valueOf(id).until())
+                }
+            },
+            onDismiss = { pickMute = false },
+        )
+    }
     if (pickSection) {
         val options = listOf("" to "Unassigned") + sections + ("\u0000new" to "New Section…")
         ChoiceDialog(

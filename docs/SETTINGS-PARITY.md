@@ -39,18 +39,18 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 
 | Row | Control | Storage | Android |
 |---|---|---|---|
-| Look cards (Native / Hermes look) | cards | `hqn.theme.desktopLook` | Missing (no Hermes desktop look on Android) |
+| Look cards (Native / Hermes look) | cards | `hqn.theme.desktopLook` | N/A (Android draws the native look only; there is no Hermes desktop look to switch to) |
 | Light or Dark | menu | `hqn.appearance` | Done (radio rows) |
-| Theme (skins) | nav | `hqn.theme.skin` | Missing (Android has one skin) |
+| Theme (skins) | nav | `hqn.theme.skin` | Partial (`AppearancePages.kt` SkinsPage, `ui/Skins.kt`: all 21 iOS skins with swatches, Light/Dark Only tags and one-look skins locking Light or Dark; each skin's palette maps onto the Material colours, so per-skin fonts and the iOS skins' finer chrome are not ported; Nous keeps HQ's own colours) |
 | High Contrast / Corners | toggle / slider | `hqn.theme.*` | N/A (Hermes look only) |
-| Text Size › UI Scale | seg | `hqn.theme.uiScale` | Partial (Android has Chat Text Size) |
-| Chats › Chat Bubbles / Backgrounds / Thinking Bar | nav / menu | `hqn.theme.bubble*`, `hqn.appBackground.*`, `hqn.thinkingDrive` | Missing |
-| Bots & Sessions › Density / Chats Under Bots / Working Ring | seg / nav / toggle | local | Missing |
+| Text Size › UI Scale | seg | `hqn.theme.uiScale` | Done (90/100/110/125/150 %, scales the whole UI through `LocalDensity`; Chat Text Size is its own page under it) |
+| Chats › Chat Bubbles / Backgrounds / Thinking Bar | nav / menu | `hqn.theme.bubble*`, `hqn.appBackground.*`, `hqn.thinkingDrive` | Partial (all stored and drawn in chats; the App Background is not yet drawn behind non-chat pages) |
+| Bots & Sessions › Density / Chats Under Bots / Working Ring | seg / nav / toggle | local | Done (`AppearancePrefs.kt`: Density standard/compact sizes the Bots and Sessions rows and faces; Chats Under Bots picks one of the nine iOS line styles, with a live preview, drawn by `ui/BotChatsLine.kt`; Working Ring (off by default) draws the travelling arc round a working bot's row, pinned face and session row, `ui/WorkingArc.kt`) |
 | Keyboard › Send with Enter | toggle | local | Done (Android-only row) |
 | App › Tabs | nav → Tab Order | `hqn.tabOrder.<account>` | Done (`TabOrder.kt`: the four main tabs, arrows to reorder, hide/add, Use Default; hidden tabs move to More) |
 | App › Top Edge | seg | `hqn.theme.topEdge` | N/A (no scroll-edge effect on Android) |
 | App › App Icon | nav | alternate icons | Done (`AppIcons.kt`: all 14 icons as activity-aliases). Partial: the iOS Look (System/Light/Dark) is N/A, because launchers draw the icon they are given |
-| Reset Appearance… | button | local | Missing (Backup & Reset › Reset App Settings covers it) |
+| Reset Appearance… | button | local | Done (confirm dialog; resets skin, UI Scale, density, Working Ring, Light or Dark and Chat Text Size; keeps the Chats Under Bots style, as iOS does) |
 
 ## Chat (ChatSettingsPage)
 
@@ -58,15 +58,15 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 |---|---|---|---|
 | Tool Calls (nav → Tool Call Style, After Reply) | nav | `hq.chat.toolCallStyle`, `…AfterReply` | Done |
 | File Changes | menu | `hq.chat.fileChanges` | Done |
-| Message Reactions | toggle | `hqn.reactions` (+ `display.message_reactions` per bot) | Partial (local only; the per-bot config write is not sent) |
+| Message Reactions | toggle | `hqn.reactions` (+ `display.message_reactions` per bot) | Done (Tapbacks on the hold menu via `message.react`, badges from stored rows; `display.message_reactions` written once per bot after the switch is used) |
 | Greeting on Empty Chats | toggle | `hqn.introSplash` | Done |
-| Message Bar | menu | `hqn.composerStyle` | Missing (the composer belongs to the chat agent) |
+| Message Bar | menu | `hqn.composerStyle` | Done |
 | Files Button in Chats | toggle | `hqn.fileBrowser` | Done |
 | Other Chats at the Top | toggle | `hqn.sessionStrip` | Done |
-| Open Links In | menu | `hqn.links.browser` | Missing |
-| Swipe Left in a Bot’s Chat | checkmarks | `hqn.chatSwipeLeft` | Missing (chat gestures belong to the chat agent) |
-| Camera › Remember Flash Setting | toggle | `hqn.camera.rememberFlash` | Missing |
-| Send While Replying (Auto / Steer / Queue) | choice | `hqn.sendWhileBusy` | Missing (the behaviour is in `chat/ChatActions.kt`; no settings row yet) |
+| Open Links In | menu | `hqn.links.browser` | Done (Custom Tab or the default browser) |
+| Swipe Left in a Bot’s Chat | checkmarks | `hqn.chatSwipeLeft` | Done (Chats / Side Question / Threads / Off; no Browser option on Android) |
+| Camera › Remember Flash Setting | toggle | `hqn.camera.rememberFlash` | Partial (stored; Android opens the system camera, which keeps its own flash) |
+| Send While Replying (Auto / Steer / Queue) | choice | `hqn.sendWhileBusy` | Done (Auto joins the running reply like Steer; no helper hand-off on Android) |
 | New Chat Asks for a Project | toggle | `hqn.newChatAsksProject` | Done |
 | Largest Attachment | stepper page | `hqn.attachmentLimitMb` | Done |
 | Side Button Bot | picker | `hqn.shortcutDefaultBot` | N/A (no side button / Shortcuts) |
@@ -118,8 +118,8 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Provider › Sign In (PKCE: start, poll, paste code, cancel) | sheet | `/api/providers/oauth/<id>/start`, `/poll/<session>`, `/submit`, `DELETE …/sessions/<id>` | Done |
 | Provider › Sign In (Nous device code) | sheet | the same routes, device-code flow | Done |
 | Provider › Sign Out / Disconnect | button | `DELETE /api/providers/oauth/<id>` | Done |
-| Provider › Show in Model Menus, rename | switch / text | app-local | Missing |
-| Providers › Add Provider (presets, custom endpoint editor), Select mode | chooser / form | `/api/providers/custom-endpoints` | Missing |
+| Provider › Show in Model Menus, rename | switch / text | app-local (`ProviderPrefs`); your own endpoint renames on the gateway | Done. Settings model menus honour it; the chat model sheet (`ui/chat/ChatSheetsUi.kt`, the chat agent's) still needs `ProviderPrefs.apply` |
+| Providers › Add Provider (presets, custom endpoint editor), Select mode | chooser / form | `/api/providers/custom-endpoints` (+ `/validate`, `DELETE /{id}`), `/api/env` | Done (`CustomProviders.kt`: Popular, On Your Network, Other Service…, Built Into Hermes; editor with Test Connection, key, default model, Connection mode, context window, Remove Provider) |
 | Provider › Sign In in Terminal | button | terminal | Missing (no terminal on Android; the "Add Account" command shows to copy instead) |
 | Keys (Tools, Providers; add, edit, delete, reveal) | rows | `/api/env`, `/api/env/reveal` | Done (masked; values never logged) |
 | Billing | read-only | `billing.state` | Done |
@@ -149,7 +149,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Reset to Defaults… | button | `/api/config/defaults` → `PUT` | Done |
 | Reset App Settings | button | local | Done (Android-only) |
 | About › Version, Hermes on Your Gateway, Support, Privacy Policy | info / link | `/api/status` | Done |
-| About › What’s New, Rate HQ, Open-Source Licenses | nav | bundled | Missing |
+| About › What’s New, Rate HQ, Open-Source Licenses | nav | bundled | Done (What’s New renders CHANGELOG.md, copied into the assets at build time; Rate HQ opens the GitHub page, as there is no Play listing; `AboutExtras.kt`) |
 | Troubleshooting › Diagnostics | nav | local only | Partial (`Diagnostics.kt`: App, Gateway and Recent errors sections, Copy Diagnostics with the address hashed and the text redacted. Android records no startup, stability, smoothness or field metrics, and there is no Share Logs) |
 | Troubleshooting › Send Performance Logs, Detailed Logging, Mark a Slow Moment | toggle / button | `/api/plugins/hermes-hq-push/logs` | Missing (Android has no log uploader) |
 
@@ -157,8 +157,8 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 
 | Section › Row | Control | Wire | Android |
 |---|---|---|---|
-| Header: face (opens Edit Head), name, role (only when it adds something), status line | header | roster | Done. Partial: the status line is Online/Offline, not the live working text |
-| Header tiles (Chat, Talk, Screen …) | tiles | — | Missing |
+| Header: face (opens Edit Head), name, role (only when it adds something), status line | header | roster, `sessions` | Done. The status line is live: Working… (tinted) while a chat runs, else Active now / N min / N hr / yesterday / N days ago; Offline when the gateway is down (`BotInfoStatus`). No presence "· Watch" link |
+| Header tiles (Talk, Memo, Screen, Mute) | tiles | — | Done (`BotInfoTilesRow`; Talk and Memo show only where the caller wires them, Screen opens the screen viewer, Mute toggles Always/Off) |
 | Tabs: About / Brain / Chats / Artifacts / Settings | seg | — | Done (Artifacts: Missing, as it has its own tab) |
 | About › About text, Handle | text | roster | Done |
 | About › Skills, Connectors | nav | capabilities | Done |
@@ -166,16 +166,17 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Brain › Provider | info | same | Done |
 | Brain › Context Window, Fallback Models, Auxiliary Models, Subagents | nav | per-bot config | Done |
 | Brain › Skills, Instructions (SOUL) | nav | capabilities, SOUL | Done |
-| Chats › Bot Chat, 3 recent, New Chat, Mark Bot Chat as Read | rows | `session.*` | Done. Partial: no "All Chats with <bot>" row and no "Mark as Unread" |
-| Settings › Notifications › Mute Notifications | menu | per-bot mutes | Missing (Android has no per-bot mute store) |
-| Settings › Talk › Voice | nav | per-bot voice | Missing (not in the voice agent's API yet) |
-| Settings › Bot colour | picker | `hqn.botMessageColour.*` | Missing |
+| Chats › Bot Chat, 3 recent, New Chat, Mark Bot Chat as Read | rows | `session.*`, unread store | Done, with "All Chats with <bot>" (the row menu's View Sessions) and Mark as Read / Mark as Unread |
+| Settings › Notifications › Mute Notifications | menu | `AlertPrefs` per-bot mutes (the row menu's store) | Done (Off, 1 Hour, 8 Hours, 1 Week, Always; a timed mute shows "Until …"). On this phone only, as on iOS |
+| Settings › Talk › Voice | nav | per-bot `tts.*`, `voice.auto_tts` | Done (`BotVoice`: the bot's own config page with only the chosen provider's keys) |
+| Settings › Bot colour | picker | `hqn.botMessageColour.*` | Done |
 | Settings › Organize › Pinned, Show in Bots, Section (+ New Section…) | toggle / menu | `profiles.configure` ui_meta | Done |
 | Settings › Organize › Duplicate Bot | button | Bot Profiles New (clone) | Done (`NewProfileSheet`, cloning this profile) |
 | Settings › Rename Bot… | button | `ProfilesController.rename` | Done (Android extra, through `RenameProfileDialog`) |
 | Settings › Delete Bot | destructive | `ProfilesController.delete` | Done (`DeleteProfileDialog`; not for the default bot) |
 | Footer "Bot ID <id> · <gateway>" | text | — | Done |
-| Edit Bot (title, description), Edit Head | sheet | `profiles.configure` | Done. Edit Head's other themes are Missing (blocked: `model/Head.kt` and `ui/HeadView.kt` are another agent's this round) |
+| Edit Bot (title, description), Edit Head | sheet | `profiles.configure` | Done. Edit Head's themes: Shapes, Robot, Dots, Orb, Pixel and Emoji are Done (`ui/heads/ThemeHeadSvg.kt` + `SvgMini.kt`, drawn plain with blink and look-about motion; theme grid, per-theme parts, colours, Antenna/Ears/Tile/Eyes/Remix; saved to the profile config). Matrix is Missing (its LED renderer is not ported; a Matrix head shows the default Shapes head and opens as Shapes) |
+| Bot Screen (row menu View / Watch Screen / Latest Screenshots, header tile) | page | `display.status`/`start`/`observe`, `/api/display/ws` (RFB 3.8), session messages | Done, view-only (`screen/`): live picture with pinch zoom, install / start / reconnect states, Latest Screenshots fallback. Missing: control (pointer, keys), Tight/JPEG encodings, Watch Browser |
 
 ## Look and feel
 

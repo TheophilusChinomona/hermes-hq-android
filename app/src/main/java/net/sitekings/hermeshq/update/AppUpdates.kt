@@ -75,7 +75,7 @@ object AppUpdates {
 
     /** Brings back the last offer (so the badge shows after a restart) while it is still newer than what's installed. */
     fun restore(context: Context) {
-        if (restored) return
+        if (!BuildConfig.SELF_UPDATE || restored) return
         restored = true
         val prefs = AppPrefs.get(context)
         val (feed, json) = prefs.updateLastOffer ?: return
@@ -88,6 +88,7 @@ object AppUpdates {
 
     /** On app foreground: one quiet check per [QUIET_INTERVAL_MS], errors kept to itself. */
     fun checkIfDue(context: Context) {
+        if (!BuildConfig.SELF_UPDATE) return
         val app = context.applicationContext
         restore(app)
         if (feedUrl(app).isEmpty()) return
@@ -98,12 +99,14 @@ object AppUpdates {
 
     /** Settings › About › Check for Updates. Runs on HQ's own scope, so leaving the page doesn't stop it. */
     fun checkNow(context: Context) {
+        if (!BuildConfig.SELF_UPDATE) return
         val app = context.applicationContext
         scope.launch { check(app, quiet = false) }
     }
 
     /** Download & Install, on HQ's own scope. */
     fun start(context: Context, info: UpdateInfo) {
+        if (!BuildConfig.SELF_UPDATE) return
         val app = context.applicationContext
         scope.launch { downloadAndInstall(app, info) }
     }

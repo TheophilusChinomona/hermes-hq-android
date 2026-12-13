@@ -81,10 +81,14 @@ fun ModelChooserScreen(
         }
     }
 
+    // [provider-off] Providers turned off in Settings › Providers are left out (the one in use stays), HQ's names shown.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val providerPrefs = remember(api) { ProviderPrefs.get(context, api.accountKey) }
+    val chosenProviders by providerPrefs.state.collectAsState()
     SettingsPage(title, onBack) {
         error?.let { item { FailureCard(it, onRetry = retry, onDismiss = { error = null }) } }
         note?.let { item { SectionFooter(it) } }
-        val list = providers
+        val list = providers?.let { ProviderPrefs.apply(it, chosenProviders, keep = selected?.provider) }
         when {
             list == null && loadError != null -> item { FailureCard("Couldn’t load models. $loadError", onRetry = { load() }) }
             list == null -> item { LoadingRow() }
