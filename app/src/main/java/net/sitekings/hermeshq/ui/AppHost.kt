@@ -192,13 +192,32 @@ private fun SignedIn(model: AppModel) {
         val head = bot?.let { Head.forBot(it) } ?: Head.default(top.profile)
         val botChat = top.botChat || top.title == BOT_CHAT_TITLE
         val botName = bot?.name ?: "Hermes"
+        // [new-chat-project] A project chat names its project under the title, before the model (iPhone's header);
+        // other chats name their bot there when the title is the chat's own.
+        val sessionsCenter = remember(model) { model.sessionsCenter(context) }
+        val projectsByProfile by sessionsCenter.projects.collectAsState()
+        val projectSettings by sessionsCenter.settings.collectAsState()
+        val sessionRows by model.sessions.collectAsState()
+        val chatCwd = state.model.cwd ?: sessionRows.rows.firstOrNull { it.id == top.storedId && it.profile == top.profile }?.cwd
+        val projectBadge = if (botChat) null else net.sitekings.hermeshq.sessions.SessionProjects.holder(chatCwd, top.profile, projectsByProfile)
+            ?.let { (key, project) ->
+                val look = projectSettings.projectLooks[key]
+                net.sitekings.hermeshq.ui.chat.ChatProjectBadge(
+                    project.label.trim(), emoji = look?.emoji,
+                    color = look?.color?.let { net.sitekings.hermeshq.ui.sessions.projectColor(key, it) },
+                )
+            }
+        val headerTitle = if (botChat) bot?.name ?: shownTitle else shownTitle
+        val headerSubtitle = if (projectBadge != null) null else bot?.name?.trim()?.takeIf { it.isNotEmpty() && it != headerTitle.trim() }
         val openHere: (String, String) -> Unit = { id, title -> stack.indexOf(top).takeIf { it >= 0 }?.let { stack[it] = ChatRoute(id, top.profile, title) } }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
           CompositionLocalProvider(LocalBotName provides botName, net.sitekings.hermeshq.ui.chat.LocalChatSheets provides sheets,
             net.sitekings.hermeshq.ui.chat.LocalChatSlots provides voiceSlots) { // [voice] LocalChatSlots
             net.sitekings.hermeshq.ui.chat.ChatHeader(
-                title = bot?.name ?: shownTitle,
+                title = headerTitle,
                 model = state.model.pill,
+                project = projectBadge,
+                subtitle = headerSubtitle,
                 head = { HeadView(head, 34.dp, profile = top.profile, liveWork = state.busy) },
                 unread = net.sitekings.hermeshq.ui.chat.unreadElsewhere(model, top.storedId, top.profile),
                 onBack = { stack.removeAt(stack.lastIndex) },

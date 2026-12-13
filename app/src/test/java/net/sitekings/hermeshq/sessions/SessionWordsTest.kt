@@ -158,6 +158,11 @@ class SessionWordsTest {
         assertEquals(listOf("Site 2", "site 10", "Home"), SessionProjects.menuEntries(by, listOf("a", "b")).map { it.label })
         assertEquals("/w/2", SessionProjects.key("/w/2/src", "a", by))
         assertEquals(SessionProjects.homeKey, SessionProjects.key("/w/20", "a", by))
+        // The chat header's project: the holder of the chat's folder, none for Home or another bot's project.
+        assertEquals("/w/2" to "Site 2", SessionProjects.holder("/w/2/src", "a", by)?.let { (k, p) -> k to p.label })
+        assertEquals(null, SessionProjects.holder("/w/20", "a", by))
+        assertEquals(null, SessionProjects.holder("/w/10", "a", by))
+        assertEquals(null, SessionProjects.holder(null, "a", by))
         val twins = SessionProjects.pathSuffixes(listOf(SessionProjectEntry("/a/x/site", "Site"), SessionProjectEntry("/b/x/site", "Site"), SessionProjectEntry("/c", "Other")))
         assertEquals(mapOf("/a/x/site" to "a/x/site", "/b/x/site" to "b/x/site"), twins)
         assertEquals("~/Projects/sales-playbook", SessionProject.autoFolder("Sales Playbook!"))

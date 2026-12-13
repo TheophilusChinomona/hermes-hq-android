@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
@@ -85,11 +86,18 @@ import net.sitekings.hermeshq.ui.kit.tap
  * The chat's top bar (the owner's screenshots): ‹ with the unread count, the bot capsule (head, name, and the model
  * "✳ Opus 4.5" under it) whose tap opens the title menu, the ⋯ on the right, and the status pill under it.
  */
+/** The open chat's project under its title, as on the iPhone: the project's emoji, else a folder in its colour. */
+data class ChatProjectBadge(val name: String, val emoji: String? = null, val color: Color? = null)
+
 @Composable
 fun ChatHeader(
     title: String, model: String, head: @Composable () -> Unit, unread: Int, onBack: () -> Unit,
     titleMenu: @Composable (expanded: Boolean, onDismiss: () -> Unit) -> Unit,
     more: @Composable () -> Unit, status: String?, statusColor: Color,
+    /** A project chat's project, shown before the model. */
+    project: ChatProjectBadge? = null,
+    /** Words before the model when there's no project (the bot's name when the title is the chat's). */
+    subtitle: String? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -108,17 +116,32 @@ fun ChatHeader(
                 Box {
                     Row(
                         Modifier.height(48.dp).widthIn(max = 250.dp).glass(CircleShape).tap(onClick = { menu = true })
-                            .padding(start = 6.dp, end = 18.dp).semantics { contentDescription = "$title, $model" },
+                            .padding(start = 6.dp, end = 18.dp)
+                            .semantics { contentDescription = listOfNotNull(title, project?.let { "Project: ${it.name}" }, subtitle, model.ifEmpty { null }).joinToString(", ") },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         head()
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(title, style = HQType.headline.copy(fontSize = 16.sp, lineHeight = 19.sp), color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (model.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.AutoAwesome, null, tint = HQColors.label2, modifier = Modifier.size(11.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text(model, style = HQType.caption1, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val lead = project?.name ?: subtitle?.takeIf { it.isNotBlank() }
+                            if (lead != null || model.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (project != null) {
+                                    if (!project.emoji.isNullOrEmpty()) Text(project.emoji + "\u2009", style = HQType.caption1)
+                                    else {
+                                        Icon(Icons.Rounded.Folder, null, tint = project.color ?: HQColors.label2, modifier = Modifier.size(11.dp))
+                                        Spacer(Modifier.width(2.dp))
+                                    }
+                                }
+                                if (lead != null) Text(
+                                    if (model.isNotEmpty()) "$lead · " else lead, style = HQType.caption1, color = HQColors.label2,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (model.isNotEmpty()) {
+                                    Icon(Icons.Rounded.AutoAwesome, null, tint = HQColors.label2, modifier = Modifier.size(11.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(model, style = HQType.caption1, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }

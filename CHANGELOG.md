@@ -8,6 +8,10 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Changed
+- A chat's header shows its title, and under it the project (its emoji, or a folder in its colour) before the model,
+  as on the iPhone ("📁 Website · ✦ Sonnet 4.5"). A chat outside a project names its bot there; the bot's own chat is unchanged.
+
 ## [0.4.5] - 2026-12-13
 
 ### Added

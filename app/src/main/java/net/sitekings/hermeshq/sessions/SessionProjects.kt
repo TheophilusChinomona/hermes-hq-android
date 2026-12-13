@@ -94,6 +94,14 @@ object SessionProjects {
         return key(project, profile)
     }
 
+    /** The project holding a chat's folder, with its key, for the chat's header; null when the chat is Home's. */
+    fun holder(cwd: String?, profile: String, projectsByProfile: Map<String, List<SessionProject>>): Pair<String, SessionProject>? {
+        val projects = projectsByProfile[profile]?.takeIf { it.isNotEmpty() } ?: return null
+        val id = SessionProject.owner(cwd, projects) ?: return null
+        val project = projects.firstOrNull { it.id == id }?.takeIf { it.label.isNotBlank() } ?: return null
+        return key(project, profile) to project
+    }
+
     /** Initials for a project's mark ("Sales Playbook" → "SP"). */
     fun initials(label: String): String? {
         val words = label.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
