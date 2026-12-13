@@ -315,14 +315,13 @@ class DemoGateway {
     private fun tasks(method: String, rest: String, body: JsonObject): Pair<Int, JsonElement> {
         val s = state
         val parts = rest.split('/').filter { it.isNotEmpty() }
-        if (parts.firstOrNull() == "goals") return 200 to buildJsonObject {
-            put("id", s.newId("goal")); put("rev", 1); put("title", body.str("title") ?: ""); put("why", body.str("why") ?: ""); put("status", "active")
-        }
+        if (parts.firstOrNull() == "goals") return goals(method, parts.getOrNull(1), body)
         val now = java.time.Instant.now().toString()
         return when (parts.getOrNull(1)) {
             null -> if (method == "GET") 200 to buildJsonObject {
                 put("rev", s.tasksRev); put("tasks", JsonArray(s.tasks.toList())); put("settings", s.taskSettings)
-                put("sections", JsonArray(emptyList())); put("goals", JsonArray(emptyList())); put("ideas", 0); put("unchanged", false)
+                put("sections", JsonArray(emptyList())); put("goals", JsonArray(s.goals.map(DemoGoals::json))); put("goal_bots", true)
+                put("ideas", 0); put("unchanged", false)
             } else {
                 val task = JsonObject(buildJsonObject {
                     put("id", s.newId("task")); put("rev", 1); put("status", "open"); put("who", "me"); put("created_at", now); put("created_by", "demo")
@@ -346,6 +345,34 @@ class DemoGateway {
                 200 to next
             }
         }
+    }
+
+    /** POST /goals, PATCH (rev-checked, 409 with the goal as it is) and DELETE /goals/{id}; a deleted goal's tasks keep no goal. */
+    private fun goals(method: String, id: String?, body: JsonObject): Pair<Int, JsonElement> {
+        val s = state
+        val now = java.time.Instant.now()
+        if (id == null) {
+            if (method != "POST") throw DemoRefusal(405, "Method not allowed")
+            val made = DemoGoals.create(s.newId("goal"), body, (s.goals.maxOfOrNull { it.position } ?: 0.0) + 1, now)
+            s.goals += made; s.tasksRev++
+            return 200 to DemoGoals.json(made)
+        }
+        val i = s.goals.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: throw DemoRefusal(404, "Goal not found")
+        s.tasksRev++
+        if (method == "DELETE") {
+            s.goals.removeAt(i)
+            s.tasks.replaceAll { t -> if (t.str("goal") == id) JsonObject(t - "goal" - "milestone") else t }
+            return ok()
+        }
+        val old = s.goals[i]
+        val rev = body.long("rev")
+        if (rev != null && rev.toInt() != old.rev) return 409 to buildJsonObject { put("detail", buildJsonObject { put("goal", DemoGoals.json(old)) }) }
+        val next = DemoGoals.patch(old, body, now)
+        s.goals[i] = next
+        // Milestones that went away leave their tasks under No Milestone.
+        val kept = next.milestones.map { it.id }.toSet()
+        s.tasks.replaceAll { t -> if (t.str("goal") == id && t.str("milestone")?.let { it !in kept } == true) JsonObject(t - "milestone") else t }
+        return 200 to DemoGoals.json(next)
     }
 
     private fun merged(base: JsonObject, patch: JsonObject): JsonObject = JsonObject(base + patch.mapValues { (k, v) ->

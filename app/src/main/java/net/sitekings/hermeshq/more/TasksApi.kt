@@ -21,7 +21,8 @@ import java.net.URLEncoder
  *   PATCH  /tasks/{id}                                       {rev, …fields} → task (409 {detail:{task}} on a stale rev)
  *   DELETE /tasks/{id}
  *   GET/PUT /tasks/settings · PUT /tasks/sections {sections:[…]} · GET /tasks/ideas · POST /tasks/ideas/{id}/add|dismiss
- *   POST   /goals {title, why?}
+ *   POST   /goals {title, why?, due?, color?, measure?, milestones?, lead?, helpers?, adds?, review?} → goal
+ *   PATCH  /goals/{id} {rev, …fields} → goal (409 {detail:{goal}} on a stale rev) · DELETE /goals/{id}
  * No value a person typed is logged.
  */
 class TasksApi(private val http: GatewayHttp) {
@@ -70,8 +71,17 @@ class TasksApi(private val http: GatewayHttp) {
         http.json("POST", "$BASE/ideas/${seg(id)}/${if (add) "add" else "dismiss"}", body = JsonObject(emptyMap()))
     }
 
-    suspend fun addGoal(title: String, why: String): TodoGoal? =
-        TodoGoal.from(http.json("POST", GOALS, body = JsonObject(mapOf("title" to JsonPrimitive(title), "why" to JsonPrimitive(why)))))
+    suspend fun createGoal(fields: Map<String, JsonElement>): Goal = goal(http.json("POST", GOALS, body = JsonObject(fields)))
+
+    /** One PATCH on [rev]; a 409 throws [GoalConflict] with the gateway's current goal. */
+    suspend fun patchGoal(id: String, rev: Int, fields: Map<String, JsonElement>): Goal {
+        val r = http.request("PATCH", "$GOALS/${seg(id)}", body = JsonObject(fields + ("rev" to JsonPrimitive(rev))))
+        if (r.ok) return goal(r.json())
+        if (r.status == 409) conflictGoal(r.json())?.let { throw GoalConflict(it) }
+        throw GatewayError("http-${r.status}", "Gateway HTTP ${r.status}", r.status, r.body)
+    }
+
+    suspend fun deleteGoal(id: String) { http.json("DELETE", "$GOALS/${seg(id)}") }
 
     companion object {
         const val BASE = "/api/plugins/hermes-hq-push/tasks"
@@ -82,6 +92,18 @@ class TasksApi(private val http: GatewayHttp) {
             val o = e.asObj()
             return TodoTask.from(o?.takeIf { it.containsKey("id") }) ?: TodoTask.from(o?.get("task"))
                 ?: throw GatewayError("shape", "The gateway sent a task this app can’t read.")
+        }
+
+        /** A route's goal answer: the goal itself, or `{goal: …}`. */
+        fun goal(e: JsonElement?): Goal {
+            val o = e.asObj()
+            return Goal.from(o?.takeIf { it.containsKey("id") }) ?: Goal.from(o?.get("goal")) ?: Goal.from(o?.get("detail").asObj()?.get("goal"))
+                ?: throw GatewayError("shape", "The gateway sent a goal this app can’t read.")
+        }
+
+        fun conflictGoal(e: JsonElement?): Goal? {
+            val o = e.asObj() ?: return null
+            return Goal.from(o["goal"]) ?: Goal.from(o["detail"].asObj()?.get("goal"))
         }
 
         /** A 409's current task: `{detail: {task}}` as FastAPI sends it, or bare `{task}`. */
@@ -99,12 +121,17 @@ object TaskEdits {
         "due" to { t: TodoTask -> t.due }, "section" to { t: TodoTask -> t.section }, "priority" to { t: TodoTask -> t.priority },
         "who" to { t: TodoTask -> t.who }, "bot" to { t: TodoTask -> t.bot }, "steps" to { t: TodoTask -> t.steps },
         "starts" to { t: TodoTask -> t.starts }, "position" to { t: TodoTask -> t.position },
+        "tags" to { t: TodoTask -> t.tags }, "goal" to { t: TodoTask -> t.goal }, "milestone" to { t: TodoTask -> t.milestone },
+        "chat" to { t: TodoTask -> t.chat },
     )
 
     /** True when the gateway's copy changed one of [fields] since [mine] was read. */
     fun clashes(mine: TodoTask, theirs: TodoTask, fields: Set<String>): Boolean =
         fields.any { k -> wire[k]?.let { f -> f(mine) != f(theirs) } ?: false }
 }
+
+/** A goal PATCH met a newer goal on the gateway. */
+class GoalConflict(val current: Goal) : Exception("This goal changed somewhere else.")
 
 /** The Tasks page's state for one gateway: the list painted at once, re-read on open and after every write. */
 class TasksStore(private val api: TasksApi, private val scope: CoroutineScope) {
@@ -113,7 +140,8 @@ class TasksStore(private val api: TasksApi, private val scope: CoroutineScope) {
         val tasks: List<TodoTask> = emptyList(),
         val sections: List<TodoUserSection> = emptyList(),
         val settings: TodoSettings = TodoSettings(),
-        val goals: List<TodoGoal>? = null,
+        val goals: List<Goal>? = null,
+        val goalBots: Boolean = false,
         val ideas: Int? = null,
         val rev: Int? = null,
         val error: String? = null,
@@ -131,7 +159,7 @@ class TasksStore(private val api: TasksApi, private val scope: CoroutineScope) {
             if (a.unchanged) return
             _state.value = _state.value.copy(
                 loaded = true, tasks = a.tasks ?: _state.value.tasks, sections = a.sections ?: _state.value.sections,
-                settings = a.settings ?: _state.value.settings, goals = a.goals, ideas = a.ideas, rev = a.rev, error = null,
+                settings = a.settings ?: _state.value.settings, goals = a.goals, goalBots = a.goals != null && a.goalBots, ideas = a.ideas, rev = a.rev, error = null,
             )
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             _state.value = _state.value.copy(error = MoreWire.reason(e))
@@ -139,6 +167,7 @@ class TasksStore(private val api: TasksApi, private val scope: CoroutineScope) {
     }
 
     fun clearNotice() { _state.value = _state.value.copy(notice = null) }
+    fun notice(words: String) { _state.value = _state.value.copy(notice = words) }
 
     private fun replace(t: TodoTask) {
         val list = _state.value.tasks
@@ -190,15 +219,108 @@ class TasksStore(private val api: TasksApi, private val scope: CoroutineScope) {
     suspend fun setSort(sort: String) = saveSetting("sort", JsonPrimitive(sort))
     suspend fun setIdeas(on: Boolean) = saveSetting("ideas", JsonPrimitive(on))
 
-    private suspend fun saveSetting(key: String, value: JsonElement): Boolean {
+    private suspend fun saveSetting(key: String, value: JsonElement): Boolean = saveSettings(mapOf(key to value))
+
+    /** Tasks Settings: the changed keys, shown at once, put back if the gateway refuses. */
+    suspend fun saveSettings(changes: Map<String, JsonElement>): Boolean {
         val before = _state.value.settings
-        _state.value = _state.value.copy(settings = before.with(key, value))
-        return write("Couldn’t save the setting.", { _state.value = _state.value.copy(settings = before) }) {
-            _state.value = _state.value.copy(settings = api.saveSettings(TodoSettings(JsonObject(mapOf(key to value)))))
+        _state.value = _state.value.copy(settings = TodoSettings(JsonObject(before.raw + changes)))
+        return write("Couldn’t save Tasks settings.", { _state.value = _state.value.copy(settings = before) }) {
+            val saved = api.saveSettings(TodoSettings(JsonObject(changes)))
+            _state.value = _state.value.copy(settings = TodoSettings(JsonObject(before.raw + changes + saved.raw)))
         }
     }
 
-    suspend fun addGoal(title: String, why: String) = write("Couldn’t add the goal.", {}) { api.addGoal(title.trim(), why.trim()) }
+    // ---- Goals (hermes-hq-push 0.9.65) ------------------------------------------------------------------------
+
+    fun goal(id: String): Goal? = _state.value.goals?.firstOrNull { it.id == id }
+
+    private fun putGoal(g: Goal) {
+        val list = _state.value.goals ?: emptyList()
+        _state.value = _state.value.copy(goals = if (list.any { it.id == g.id }) list.map { if (it.id == g.id) g else it } else list + g)
+    }
+
+    /** Adds a goal ([GoalWire.newGoal]'s body plus team fields): shown at once, then the gateway's. Null when it failed. */
+    suspend fun addGoal(fields: Map<String, JsonElement>): Goal? {
+        val localId = TodoIDs.local()
+        val stamp = java.time.Instant.now().toString()
+        val goals = _state.value.goals ?: emptyList()
+        var shown = GoalWire.applying(fields, Goal(id = localId, rev = 0, title = "", color = null,
+            position = System.currentTimeMillis() / 1000.0, createdAt = stamp, updatedAt = stamp))
+        if (shown.color == null) shown = shown.copy(color = GoalViews.nextColor(goals))
+        _state.value = _state.value.copy(goals = goals + shown)
+        return try {
+            var made = api.createGoal(GoalWire.createBody(fields))
+            val left = GoalWire.teamLeft(fields, made)
+            if (left.isNotEmpty()) runCatching { api.patchGoal(made.id, made.rev, left) }.getOrNull()?.let { made = it }
+            _state.value = _state.value.copy(goals = (_state.value.goals ?: emptyList()).filterNot { it.id == localId })
+            putGoal(made)
+            made
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            _state.value = _state.value.copy(goals = (_state.value.goals ?: emptyList()).filterNot { it.id == localId },
+                notice = "Couldn’t add the goal. ${MoreWire.reason(e)}")
+            null
+        }
+    }
+
+    /** Changes a goal's fields; shown at once. A 409 is sent again on the current rev when the other edit left these fields. */
+    suspend fun patchGoal(id: String, fields: Map<String, JsonElement>): Boolean {
+        val base = goal(id) ?: return false
+        if (TodoIDs.isLocal(id)) { _state.value = _state.value.copy(notice = "This goal is still being added. Try again in a moment."); return false }
+        val tasksBefore = _state.value.tasks
+        putGoal(GoalWire.applying(fields, base))
+        if (fields.containsKey("milestones")) releaseTasks(id, goal(id)?.milestones?.map { it.id }?.toSet())
+        return try {
+            putGoal(api.patchGoal(id, base.rev, fields)); true
+        } catch (e: CancellationException) { throw e } catch (c: GoalConflict) {
+            val r = GoalWire.resolve(base, c.current, fields)
+            val again = (r as? GoalWire.Resolution.Resend)?.let { runCatching { api.patchGoal(id, it.rev, fields) }.getOrNull() }
+            if (again != null) { putGoal(again); true } else {
+                putGoal(c.current); _state.value = _state.value.copy(tasks = tasksBefore, notice = "This goal changed somewhere else. Showing the latest.")
+                false
+            }
+        } catch (e: Exception) {
+            putGoal(base)
+            _state.value = _state.value.copy(tasks = tasksBefore, notice = "Couldn’t save the change. ${MoreWire.reason(e)}")
+            false
+        }
+    }
+
+    /** Deletes a goal; its tasks stay, with no goal (the gateway clears them too). */
+    suspend fun deleteGoal(id: String): Boolean {
+        val before = _state.value
+        _state.value = before.copy(goals = before.goals?.filterNot { it.id == id })
+        releaseTasks(id, null)
+        return try { api.deleteGoal(id); reload(); true } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            if ((e as? GatewayError)?.status == 404) return true
+            _state.value = before.copy(notice = "Couldn’t delete the goal. ${MoreWire.reason(e)}"); false
+        }
+    }
+
+    /** The goal's tasks lose a milestone not in [keeping]; with [keeping] null they lose the goal too (shown here only). */
+    private fun releaseTasks(goal: String, keeping: Set<String>?) {
+        _state.value = _state.value.copy(tasks = _state.value.tasks.map { t ->
+            when {
+                t.goal != goal -> t
+                keeping == null -> t.copy(goal = null, milestone = null)
+                t.milestone != null && t.milestone !in keeping -> t.copy(milestone = null)
+                else -> t
+            }
+        })
+    }
+
+    /** Puts a task in a goal (null: none), under one of its milestones or none. */
+    suspend fun setGoal(task: TodoTask, goal: String?, milestone: String?): Boolean {
+        val fields = GoalViews.assign(goal, milestone, _state.value.goals ?: emptyList())
+        val m = (fields["milestone"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return update(task, fields, task.copy(goal = goal, milestone = m))
+    }
+
+    suspend fun setTags(task: TodoTask, tags: List<String>): Boolean =
+        update(task, mapOf("tags" to JsonArray(tags.map(::JsonPrimitive))), task.copy(tags = tags))
+
+    /** Saves the task's own chat link. */
+    suspend fun setChat(task: TodoTask, chat: TodoChat): Boolean = update(task, mapOf("chat" to chat.json()), task.copy(chat = chat))
 
     fun api() = api
 

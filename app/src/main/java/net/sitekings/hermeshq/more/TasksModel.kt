@@ -51,6 +51,17 @@ data class TodoTask(
     /** The chat it came from (`source: {kind: "chat", profile, session_id}`), when it did. */
     val chatProfile: String? = null,
     val chatSession: String? = null,
+    /** The milestone of [goal] it sits under. */
+    val milestone: String? = null,
+    /** Its history, oldest first (hermes-hq-push 0.9.37). */
+    val log: List<TodoLogEntry> = emptyList(),
+    /** The task's own chat with its bot (`chat: {profile, session_id}`, 0.9.37). */
+    val chat: TodoChat? = null,
+    /** What its bot watches for before it reminds you. */
+    val watch: String = "",
+    /** Where it came from: "app" | "chat" | "reminders". */
+    val sourceKind: String? = null,
+    val sourceProfile: String? = null,
 ) {
     /** Where it sits in its list: its position, or when it was added on an older add-on. */
     val order: Double get() = if (position != 0.0) position else (TodoDates.moment(createdAt)?.epochSecond?.toDouble() ?: 0.0)
@@ -82,6 +93,10 @@ data class TodoTask(
                 starts = o.s("starts")?.ifEmpty { null }, goal = o.s("goal")?.ifEmpty { null },
                 chatProfile = o["source"].asObj()?.takeIf { it.s("kind") == "chat" }?.s("profile")?.ifEmpty { null },
                 chatSession = o["source"].asObj()?.takeIf { it.s("kind") == "chat" }?.s("session_id")?.ifEmpty { null },
+                milestone = o.s("milestone")?.ifEmpty { null }?.takeIf { o.s("goal")?.isNotEmpty() == true },
+                log = (o["log"] as? JsonArray)?.mapNotNull(TodoLogEntry::from) ?: emptyList(),
+                chat = TodoChat.from(o["chat"]), watch = o.s("watch") ?: "",
+                sourceKind = o["source"].asObj()?.s("kind"), sourceProfile = o["source"].asObj()?.s("profile")?.ifEmpty { null },
             )
         }
     }
@@ -114,25 +129,12 @@ data class TodoUserSection(
     }
 }
 
-/** A goal (upstream `Goal`, hermes-hq-push 0.9.65): what this app shows of it. */
-data class TodoGoal(
-    val id: String, val rev: Int, val title: String, val why: String, val status: String, val color: String?, val due: String?,
-    val position: Double, val milestones: List<TodoStep>,
-) {
-    val isActive: Boolean get() = status == "active"
-    val statusWord: String get() = when (status) { "paused" -> "Paused"; "achieved" -> "Achieved"; "let_go" -> "Let Go"; else -> "Active" }
-
+/** One line of a task's history: who ("you" or a profile), when, what. */
+data class TodoLogEntry(val at: String, val by: String, val text: String, val kind: String? = null) {
     companion object {
-        fun from(e: JsonElement?): TodoGoal? {
+        fun from(e: JsonElement?): TodoLogEntry? {
             val o = e.asObj() ?: return null
-            return TodoGoal(
-                o.s("id") ?: return null, o.i("rev") ?: 0, o.s("title") ?: "", o.s("why") ?: "", o.s("status") ?: "active",
-                o.s("color")?.ifEmpty { null }, o.s("due")?.ifEmpty { null }, o.d("position") ?: 0.0,
-                (o["milestones"] as? JsonArray)?.mapNotNull { m ->
-                    val mo = m.asObj() ?: return@mapNotNull null
-                    TodoStep(mo.s("id") ?: "", mo.s("title") ?: "", "me", mo.b("done") ?: (mo.s("done_at")?.isNotEmpty() == true))
-                } ?: emptyList(),
-            )
+            return TodoLogEntry(o.s("at") ?: "", o.s("by") ?: "you", o.s("text") ?: "", o.s("kind"))
         }
     }
 }
@@ -155,6 +157,15 @@ data class TodoSettings(val raw: JsonObject = JsonObject(emptyMap())) {
     val enabled: Boolean get() = raw.b("enabled") ?: true
     val ideas: Boolean get() = raw.b("ideas") ?: false
     val sort: String get() = raw.s("sort") ?: "smart"
+    /** "ask" | "auto" | "off": how a bot catches "I need to…" in a chat (Ask First is the default). */
+    val capture: String get() = raw.s("capture")?.takeIf { it in setOf("ask", "auto", "off") } ?: "ask"
+    /** Prep runs a day across every bot (0 is Never). */
+    val prepPerDay: Int get() = raw.i("prep_per_day") ?: 6
+    val quietStart: String get() = raw.s("quiet_start") ?: "22:00"
+    val quietEnd: String get() = raw.s("quiet_end") ?: "08:00"
+    val ideasBot: String get() = raw.s("ideas_bot")?.ifEmpty { null } ?: "default"
+    val ideasAt: String get() = raw.s("ideas_at") ?: "07:30"
+    val ideasMax: Int get() = raw.i("ideas_max") ?: 3
     /** False when this add-on predates Suggested Tasks (its settings carry no `ideas` key). */
     val hasIdeas: Boolean get() = raw.containsKey("ideas")
     fun with(key: String, value: JsonElement) = TodoSettings(JsonObject(raw + (key to value)))
@@ -163,7 +174,9 @@ data class TodoSettings(val raw: JsonObject = JsonObject(emptyMap())) {
 /** `GET /tasks`: the list, or `unchanged` when `?since=` matched the list's rev. */
 data class TodoListAnswer(
     val rev: Int, val tasks: List<TodoTask>?, val settings: TodoSettings?, val sections: List<TodoUserSection>?, val unchanged: Boolean,
-    val ideas: Int?, val goals: List<TodoGoal>?,
+    val ideas: Int?, val goals: List<Goal>?,
+    /** The add-on puts bots on goals (hermes-hq-push 0.9.66): a lead, helpers, the check-in. */
+    val goalBots: Boolean = false,
 ) {
     companion object {
         fun from(e: JsonElement?): TodoListAnswer? {
@@ -171,7 +184,7 @@ data class TodoListAnswer(
             return TodoListAnswer(
                 o.i("rev") ?: 0, (o["tasks"] as? JsonArray)?.mapNotNull(TodoTask::from), (o["settings"] as? JsonObject)?.let(::TodoSettings),
                 (o["sections"] as? JsonArray)?.mapNotNull(TodoUserSection::from), o.b("unchanged") ?: false, o.i("ideas"),
-                (o["goals"] as? JsonArray)?.mapNotNull(TodoGoal::from),
+                (o["goals"] as? JsonArray)?.mapNotNull(Goal::from), o.b("goal_bots") ?: false,
             )
         }
     }

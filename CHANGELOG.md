@@ -8,6 +8,16 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-13
+
+### Added
+- Goals and Tasks at iPhone depth. A goal's page shows its number with Update, its date and what is left, its bots,
+  pace, milestones with their tasks, and Pause, Resume, Mark Achieved, Let It Go and Delete; New Goal and Edit Goal
+  set the why, date, number, colour, bots and check-in, and the lead is asked for a plan in the goal's own chat. A
+  task's page messages its bot in the task's own chat and sets its goal and tags; History, the Completed Logbook and
+  Tasks Settings (Catch Tasks in Chats, Getting Tasks Ready, Suggested Tasks) are in, and Today leads with a Goals
+  shelf. The demo has a goal with milestones and a team.
+
 ### Changed
 - The chat header is the iPhone's size: a 44-point capsule up to two thirds of the screen wide, the title 15 point over a
   12-point line, centred. The bot's face shows only in its own chat and in group chats, so a long title and its
