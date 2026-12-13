@@ -438,6 +438,8 @@ fun ChatScreen(
         } // [/voice]
     }
 
+    if (sheets.usage) net.sitekings.hermeshq.ui.chat.UsageLimitsSheet(chat) { sheets.usage = false }
+    if (sheets.prices) net.sitekings.hermeshq.ui.chat.ModelPricesSheet(chat) { sheets.prices = false }
     if (sheets.shelf) {
         val liveSteps = if (state.busy) state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.parts?.filterIsInstance<Part.Tool>()?.filter { it.toolName !in SILENT_TOOLS } else null
         ActivityShelfSheet(chatActivity, liveSteps, onSteps = { sheets.shelf = false; sheets.steps = it }) { sheets.shelf = false }

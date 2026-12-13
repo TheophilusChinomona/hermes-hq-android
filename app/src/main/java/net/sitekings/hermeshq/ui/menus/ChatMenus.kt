@@ -70,6 +70,11 @@ import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQMenuTile
 import net.sitekings.hermeshq.ui.kit.HQMenuTiles
 import net.sitekings.hermeshq.ui.kit.HQSubmenu
+import net.sitekings.hermeshq.chat.ModelPricesModel
+import net.sitekings.hermeshq.chat.ModelsDevCache
+import net.sitekings.hermeshq.chat.UsageLimitsModel
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.outlined.Paid
 import net.sitekings.hermeshq.ui.chat.SelectTextSheet
 import net.sitekings.hermeshq.ui.chat.WorkspaceKind
 import java.io.File
@@ -193,6 +198,12 @@ fun ChatMoreMenu(
                 }
             }
             HQMenuItem("Prompts", Icons.Outlined.LibraryBooks) { open = false; sheets?.prompts = true }
+            if (chat.runtimeId != null && sheets != null) {
+                // Usage & Limits and Model Prices read the gateway: offline they are dimmed.
+                val catalog = chat.usageCatalog
+                HQMenuItem("Usage & Limits", Icons.Rounded.Speed, enabled = !offline, subtitle = if (offline) "Offline" else UsageLimitsModel.menuSubtitle(catalog, state.model.provider)) { open = false; sheets.usage = true }
+                HQMenuItem("Model Prices", Icons.Outlined.Paid, enabled = !offline, subtitle = if (offline) "Offline" else ModelPricesModel.menuSubtitle(catalog, state.model.model, state.model.provider, ModelsDevCache.stored(ctx.cacheDir))) { open = false; sheets.prices = true }
+            }
             slots.moreMenuItems(chat).forEach { extra -> HQMenuItem(extra.title, extra.icon, enabled = !extra.disabled) { open = false; extra.onClick() } }
             if (botChat) HQMenuItem("Chats with $botName", Icons.Outlined.Forum) { open = false; sheets?.botChats = true }
             if (!botChat) HQMenuItem("Rename…", Icons.Rounded.EditNote, enabled = !offline) { open = false; renaming = true }

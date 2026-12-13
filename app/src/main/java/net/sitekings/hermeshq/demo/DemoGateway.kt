@@ -391,7 +391,9 @@ class DemoGateway {
                 (p.str("cwd") ?: p.str("path"))?.let { c.cwd = it }
                 buildJsonObject { put("ok", true); put("cwd", c.cwd ?: HOME) }
             }
-            "session.usage" -> buildJsonObject { put("calls", 3); put("input", 1_240); put("output", 386); put("total", 1_626) }
+            "session.usage" -> DemoUsage.sessionUsage()
+            "billing.state" -> DemoUsage.billingState()
+            "slash.exec" -> if (p.str("command")?.trim()?.removePrefix("/") == "usage") DemoUsage.usageReport() else throw RpcError(-32601, NOT_AVAILABLE)
             "session.foreign.list" -> buildJsonObject { put("sessions", JsonArray(emptyList())) }
             "prompt.submit" -> submit(p)
             "session.interrupt" -> interrupt(chatOf(p))
@@ -399,7 +401,7 @@ class DemoGateway {
             "config.get" -> buildJsonObject { put("key", p.str("key") ?: ""); put("value", "medium") }
             "config.set" -> buildJsonObject { put("ok", true); p["value"]?.let { put("value", it) } }
             "commands.catalog" -> buildJsonObject { put("commands", JsonArray(emptyList())) }
-            "model.options" -> HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS)
+            "model.options" -> DemoUsage.modelOptions(HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS).asObj()!!, System.currentTimeMillis())
             "mcp.servers.list", "mcp.servers.status" -> buildJsonObject { put("servers", JsonArray(emptyList())) }
             "plugins.manage" -> if (p.str("action") == "list") buildJsonObject {
                 put("plugins", buildJsonArray {

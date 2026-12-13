@@ -1023,6 +1023,12 @@ class ChatSession(
     /** The model picker's catalog: `model.options` for this chat (providers with their models). */
     suspend fun modelOptions(): JsonElement = sessionCall("model.options", 30_000) { }
 
+    /** The last catalog ⋯ › Usage & Limits or Model Prices read: the ⋯ rows' subtitles come from it. */
+    @Volatile var usageCatalog: List<CatalogProvider>? = null
+
+    /** `model.options` as the usage and price pages read it. */
+    suspend fun readCatalog(): List<CatalogProvider> = CatalogProvider.list(modelOptions()).also { usageCatalog = it }
+
     sealed class SwitchResult {
         data object Done : SwitchResult()
         data class Confirm(val message: String) : SwitchResult()

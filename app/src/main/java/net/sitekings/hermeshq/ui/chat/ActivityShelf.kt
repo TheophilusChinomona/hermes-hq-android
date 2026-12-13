@@ -315,7 +315,7 @@ private fun ColumnScope.HelperPage(activity: ChatActivity, state: ChatActivity.S
 // ---- Small parts ---------------------------------------------------------------------------------------------------
 
 @Composable
-private fun ShelfGroup(header: String, trailing: String? = null, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun ShelfGroup(header: String, trailing: String? = null, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 18.dp, bottom = 6.dp)) {
         Text(header, style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label2, modifier = Modifier.weight(1f))
         if (trailing != null) Text(trailing, style = HQType.subheadline, color = HQColors.label3)
