@@ -8,6 +8,14 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Shopping, Travel and Proactive deck cards in chats, as on the iPhone. Product cards show photos, prices and ratings
+  with Buy, Notify Me and a product page (Why It Fits, Where to Buy, Details); an order card shows the items, charges,
+  total, shipping and payment with Cancel and Pay. Flight and hotel cards open a page with Book, Watch Fare or Rate
+  and Open Site. A bot's deck of suggested tasks shows one card at a time with Hide (and Undo) and Start. Draft cards'
+  conversation preview now skips greetings and quoted lines. The demo gateway has an "Offsite trip and gear" chat
+  with one of each.
+
 ## [0.4.4] - 2026-12-13
 
 ### Added
