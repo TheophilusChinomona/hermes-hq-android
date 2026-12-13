@@ -1,0 +1,612 @@
+package net.sitekings.hermeshq.demo
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import net.sitekings.hermeshq.BuildConfig
+import net.sitekings.hermeshq.net.GatewayAccount
+import net.sitekings.hermeshq.net.GatewayError
+import net.sitekings.hermeshq.net.HermesJson
+import net.sitekings.hermeshq.net.SavedCookie
+import net.sitekings.hermeshq.net.arr
+import net.sitekings.hermeshq.net.asObj
+import net.sitekings.hermeshq.net.bool
+import net.sitekings.hermeshq.net.long
+import net.sitekings.hermeshq.net.obj
+import net.sitekings.hermeshq.net.str
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.Buffer
+import okio.ByteString
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * The built-in demo gateway (Google Play review, and anyone without a Hermes): answers the app's REST calls through an
+ * OkHttp [interceptor] and its `/api/ws` JSON-RPC through an in-process [sockets] factory, from invented data in
+ * [DemoState]. Nothing leaves the phone. The screens run unchanged above it; what can't work offline (voice, terminal,
+ * the computer's screen, files) answers "Not available in the demo".
+ */
+class DemoGateway {
+    private val lock = Any()
+    internal val state = DemoState(System.currentTimeMillis() / 1000.0)
+    private val open = CopyOnWriteArraySet<DemoSocket>()
+    /** Each chat's turn counter: a stop or a new turn makes the old turn's scheduled frames stale. */
+    private val turns = HashMap<String, Int>()
+
+    /** Answers every request of the demo account's client; it never calls `proceed`, so nothing reaches the network. */
+    val interceptor: Interceptor = object : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response = answer(chain.request())
+    }
+
+    /** The demo `/api/ws`: an in-process socket that speaks the gateway's JSON-RPC. */
+    val sockets: WebSocket.Factory = object : WebSocket.Factory {
+        override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket =
+            DemoSocket(request, listener).also { open += it; it.start() }
+    }
+
+    init {
+        // Scout is at work when the demo opens; its reply lands a little later, as a real turn would.
+        later(SCOUT_FINISH_MS) { finish(DemoState.SCOUT_CHAT, 0, DemoState.SCOUT_REPLY) }
+    }
+
+    // ---- REST ----------------------------------------------------------------------------------------------------
+
+    private fun answer(request: Request): Response {
+        val path = "/" + request.url.pathSegments.joinToString("/")
+        val body = request.body?.takeIf { it.contentType()?.subtype == "json" }?.let { b ->
+            runCatching { Buffer().also { b.writeTo(it) }.readUtf8() }.getOrNull()?.let { runCatching { HermesJson.parseToJsonElement(it).asObj() }.getOrNull() }
+        }
+        val (status, json) = try {
+            rest(request.method, path, { request.url.queryParameter(it) }, body ?: JsonObject(emptyMap()))
+        } catch (e: DemoRefusal) {
+            e.status to buildJsonObject { put("detail", e.message) }
+        }
+        return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message(if (status in 200..299) "OK" else "Demo")
+            .body(json.toString().toResponseBody(JSON)).build()
+    }
+
+    private class DemoRefusal(val status: Int, override val message: String) : Exception(message)
+
+    private fun ok() = 200 to buildJsonObject { put("ok", true) }
+    private fun notAvailable(): Nothing = throw DemoRefusal(503, NOT_AVAILABLE)
+    private fun chatOr404(id: String) = state.chats[id] ?: throw DemoRefusal(404, "Session not found")
+
+    internal fun rest(method: String, path: String, q: (String) -> String?, body: JsonObject): Pair<Int, JsonElement> = synchronized(lock) {
+        val s = state
+        val profile = q("profile")
+        val bot = s.bots[profile ?: "default"] ?: s.bots.getValue("default")
+        val segments = path.split('/').filter { it.isNotEmpty() }
+        when {
+            path == "/api/status" -> 200 to STATUS
+            path == "/api/auth/me" -> 200 to buildJsonObject { put("user", USERNAME); put("username", USERNAME); put("provider", "basic") }
+            path == "/api/auth/ws-ticket" -> 200 to buildJsonObject { put("ticket", "demo-ticket") }
+            path == "/auth/logout" -> ok()
+            NOT_OFFLINE.any { path.startsWith(it) } || (path.startsWith("/api/fs/") && path != "/api/fs/default-cwd") ||
+                (path.startsWith("/api/files") && method != "GET") || path.endsWith("/export/download") || path.endsWith("/setup-command") -> notAvailable()
+            path == "/api/fs/default-cwd" -> 200 to buildJsonObject { put("path", HOME); put("cwd", HOME) }
+            path == "/api/files" -> 200 to buildJsonObject { put("path", "$HOME/uploads") }
+
+            // Sessions
+            path == "/api/profiles/sessions/sidebar" -> {
+                val visible = s.chats.values.filter { !it.archived }.sortedByDescending { it.lastActive }
+                fun slice(rows: List<DemoChat>) = buildJsonObject { put("sessions", JsonArray(rows.map(s::sessionRow))); put("total", rows.size) }
+                200 to buildJsonObject {
+                    put("recents", slice(visible.filter { it.source != "cron" }))
+                    put("cron", slice(visible.filter { it.source == "cron" }))
+                    put("messaging", slice(emptyList()))
+                }
+            }
+            path == "/api/profiles/sessions" -> {
+                val archived = q("archived")
+                val rows = s.chats.values.filter { c ->
+                    (profile == null || profile == "all" || c.profile == profile) &&
+                        when (archived) { "only" -> c.archived; "include" -> true; else -> !c.archived }
+                }.sortedByDescending { it.lastActive }
+                200 to buildJsonObject { put("sessions", JsonArray(rows.map(s::sessionRow))); put("total", rows.size) }
+            }
+            path == "/api/sessions/search" -> {
+                val words = q("q").orEmpty().trim().lowercase()
+                val hits = s.chats.values.filter { c -> (profile == null || c.profile == profile) && words.isNotEmpty() &&
+                    c.spoken.any { it.text("content").orEmpty().lowercase().contains(words) } }
+                200 to buildJsonObject {
+                    put("results", JsonArray(hits.map { c ->
+                        val line = c.spoken.first { it.text("content").orEmpty().lowercase().contains(words) }.text("content").orEmpty()
+                        buildJsonObject {
+                            put("session_id", c.id); put("profile", c.profile); c.title?.let { put("title", it) }
+                            put("snippet", line.take(120)); put("source", c.source); put("last_active", c.lastActive); put("session_started", c.startedAt)
+                        }
+                    }))
+                }
+            }
+            segments.size == 4 && segments[0] == "api" && segments[1] == "sessions" && segments[3] == "messages" -> {
+                val c = chatOr404(segments[2])
+                val limit = q("limit")?.toIntOrNull()?.coerceIn(1, 500) ?: 100
+                val offset = q("offset")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val all = c.rows
+                val end = (all.size - offset).coerceAtLeast(0)
+                val page = all.subList((end - limit).coerceAtLeast(0), end)
+                200 to buildJsonObject {
+                    put("session_id", c.id); put("profile", c.profile); put("messages", JsonArray(page.toList()))
+                    put("pagination", buildJsonObject {
+                        put("limit", limit); put("offset", offset); put("order", "latest"); put("returned", page.size)
+                        put("has_more", offset + page.size < all.size); put("next_offset", offset + page.size); put("total", all.size)
+                    })
+                }
+            }
+            segments.size == 3 && segments[0] == "api" && segments[1] == "sessions" -> {
+                val c = chatOr404(segments[2])
+                when (method) {
+                    "DELETE" -> { s.chats.remove(c.id); ok() }
+                    "GET" -> 200 to s.sessionRow(c)
+                    else -> {
+                        body.str("title")?.let { c.title = it }
+                        body.bool("pinned")?.let { c.pinned = it }
+                        body.bool("archived")?.let { c.archived = it }
+                        body.bool("unread")?.let { c.unread = it }
+                        if (body["last_read_at"] != null) c.unread = false
+                        200 to s.sessionRow(c)
+                    }
+                }
+            }
+
+            // Bots
+            path == "/api/profiles" && method == "GET" -> 200 to profilesList()
+            path == "/api/profiles/active" -> 200 to buildJsonObject { put("current", "default") }
+            segments.size == 4 && segments[1] == "profiles" && segments[3] == "soul" -> {
+                val b = s.bots[segments[2]] ?: throw DemoRefusal(404, "Unknown profile")
+                if (method == "GET") 200 to buildJsonObject { put("content", b.soul); put("exists", true) }
+                else { body.str("content")?.let { b.soul = it }; ok() }
+            }
+
+            // Settings
+            path == "/api/config" -> when (method) {
+                "GET" -> 200 to s.config
+                else -> { body.obj("config")?.let { s.config = merged(s.config, it) }; ok() }
+            }
+            path == "/api/config/schema" -> 200 to HermesJson.parseToJsonElement(DemoState.SCHEMA)
+            path == "/api/config/defaults" -> 200 to HermesJson.parseToJsonElement(DemoState.CONFIG)
+            path == "/api/env" -> if (method == "GET") 200 to HermesJson.parseToJsonElement(DemoState.ENV) else ok()
+            path == "/api/model/info" -> 200 to buildJsonObject {
+                put("model", bot.model); put("provider", bot.provider)
+                put("auto_context_length", 200_000); put("config_context_length", 0); put("effective_context_length", 200_000)
+            }
+            path == "/api/model/options" -> 200 to JsonObject(
+                HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS).asObj()!! + ("model" to JsonPrimitive(bot.model)) + ("provider" to JsonPrimitive(bot.provider))
+            )
+            path == "/api/model/set" -> {
+                body.str("model")?.let { bot.model = it }
+                body.str("provider")?.let { bot.provider = it }
+                200 to buildJsonObject { put("ok", true); put("model", bot.model); put("provider", bot.provider) }
+            }
+            path == "/api/model/auxiliary" -> 200 to buildJsonObject {
+                put("main", buildJsonObject { put("model", bot.model); put("provider", bot.provider) }); put("tasks", JsonArray(emptyList()))
+            }
+            path == "/api/model/moa" && method == "GET" -> 200 to MOA
+            path == "/api/tools/toolsets" -> 200 to HermesJson.parseToJsonElement(DemoState.TOOLSETS)
+            path == "/api/skills" && method == "GET" -> 200 to HermesJson.parseToJsonElement(DemoState.SKILLS)
+            path == "/api/skills/hub/official" -> 200 to buildJsonObject { put("skills", JsonArray(emptyList())) }
+
+            // Jobs
+            path == "/api/cron/jobs" && method == "GET" ->
+                200 to JsonArray(s.jobs.filter { profile == null || profile == "all" || it.str("profile") == profile })
+            path == "/api/cron/jobs" && method == "POST" -> {
+                val job = buildJsonObject {
+                    put("id", s.newId("job")); put("profile", profile ?: "default"); put("enabled", true); put("state", "scheduled")
+                    put("deliver", "local")
+                    body.forEach { (k, v) -> if (k !in setOf("id", "profile")) put(k, v) }
+                }
+                s.jobs += job
+                200 to job
+            }
+            path == "/api/cron/delivery-targets" -> 200 to buildJsonObject { put("targets", JsonArray(emptyList())) }
+            segments.size >= 4 && segments[1] == "cron" && segments[2] == "jobs" -> {
+                val i = s.jobs.indexOfFirst { it.str("id") == segments[3] }.takeIf { it >= 0 } ?: throw DemoRefusal(404, "Job not found")
+                val job = s.jobs[i]
+                fun store(next: JsonObject): Pair<Int, JsonElement> { s.jobs[i] = next; return 200 to next }
+                when (segments.getOrNull(4)) {
+                    null -> when (method) {
+                        "GET" -> 200 to job
+                        "DELETE" -> { s.jobs.removeAt(i); ok() }
+                        else -> store(JsonObject(job + (body.obj("updates") ?: body)))
+                    }
+                    "runs" -> 200 to buildJsonObject { put("runs", JsonArray(emptyList())) }
+                    "pause" -> store(JsonObject(job + mapOf("enabled" to JsonPrimitive(false), "state" to JsonPrimitive("paused"))))
+                    "resume" -> store(JsonObject(job + mapOf("enabled" to JsonPrimitive(true), "state" to JsonPrimitive("scheduled"))))
+                    "trigger" -> store(JsonObject(job + mapOf("last_run_at" to JsonPrimitive(java.time.OffsetDateTime.now().toString()), "last_status" to JsonPrimitive("ok"))))
+                    else -> notAvailable()
+                }
+            }
+
+            // The Hermes HQ add-on
+            path == "$PUSH/status" -> 200 to buildJsonObject { put("ok", true); put("pluginVersion", net.sitekings.hermeshq.settings.PluginWatch.WANTED_VERSION) }
+            path == "$PUSH/sessions/working" -> 200 to buildJsonObject {
+                put("sessions", JsonArray(s.chats.values.filter { it.running }.map { c ->
+                    buildJsonObject { put("id", c.id); put("profile", c.profile); put("status", "running"); put("kind", "turn") }
+                }))
+            }
+            path == "$PUSH/serve/working" -> 200 to buildJsonObject { put("sessions", JsonArray(emptyList())) }
+            path.startsWith("$PUSH/tasks") || path.startsWith("$PUSH/goals") -> tasks(method, path.removePrefix(PUSH), body)
+
+            method == "GET" -> 200 to JsonObject(emptyMap())
+            else -> ok()
+        }
+    }
+
+    private fun tasks(method: String, rest: String, body: JsonObject): Pair<Int, JsonElement> {
+        val s = state
+        val parts = rest.split('/').filter { it.isNotEmpty() }
+        if (parts.firstOrNull() == "goals") return 200 to buildJsonObject {
+            put("id", s.newId("goal")); put("rev", 1); put("title", body.str("title") ?: ""); put("why", body.str("why") ?: ""); put("status", "active")
+        }
+        val now = java.time.Instant.now().toString()
+        return when (parts.getOrNull(1)) {
+            null -> if (method == "GET") 200 to buildJsonObject {
+                put("rev", s.tasksRev); put("tasks", JsonArray(s.tasks.toList())); put("settings", s.taskSettings)
+                put("sections", JsonArray(emptyList())); put("goals", JsonArray(emptyList())); put("ideas", 0); put("unchanged", false)
+            } else {
+                val task = JsonObject(buildJsonObject {
+                    put("id", s.newId("task")); put("rev", 1); put("status", "open"); put("who", "me"); put("created_at", now); put("created_by", "demo")
+                    put("position", s.tasks.size + 1.0)
+                } + body.filterKeys { it !in setOf("id", "rev") })
+                s.tasks += task; s.tasksRev++
+                200 to task
+            }
+            "settings" -> { if (method != "GET") s.taskSettings = JsonObject(s.taskSettings + body); 200 to s.taskSettings }
+            "sections" -> 200 to buildJsonObject { put("sections", body.arr("sections") ?: JsonArray(emptyList())) }
+            "ideas" -> 200 to buildJsonObject { put("on", false); put("ideas", JsonArray(emptyList())); put("looking", false) }
+            else -> {
+                val i = s.tasks.indexOfFirst { it.str("id") == parts[1] }.takeIf { it >= 0 } ?: throw DemoRefusal(404, "Task not found")
+                s.tasksRev++
+                if (method == "DELETE") { s.tasks.removeAt(i); return ok() }
+                val old = s.tasks[i]
+                val status = body.str("status")
+                val next = JsonObject(old + body.filterKeys { it != "rev" } + mapOf("rev" to JsonPrimitive((old.long("rev") ?: 0) + 1), "updated_at" to JsonPrimitive(now)) +
+                    (if (status == "done" && old.str("status") != "done") mapOf("done_at" to JsonPrimitive(now)) else emptyMap()))
+                s.tasks[i] = next
+                200 to next
+            }
+        }
+    }
+
+    private fun merged(base: JsonObject, patch: JsonObject): JsonObject = JsonObject(base + patch.mapValues { (k, v) ->
+        val old = base[k]
+        if (old is JsonObject && v is JsonObject) merged(old, v) else v
+    })
+
+    private fun profilesList() = buildJsonObject {
+        put("active", "default")
+        put("profiles", JsonArray(state.bots.values.map(state::profileRow)))
+    }
+
+    // ---- JSON-RPC ------------------------------------------------------------------------------------------------
+
+    internal class RpcError(val code: Int, override val message: String) : Exception(message)
+
+    private fun runtime(storedId: String) = "rt-$storedId"
+    private fun chatOf(p: JsonObject): DemoChat {
+        val id = p.str("session_id")?.removePrefix("rt-") ?: throw RpcError(4001, "session_id is required")
+        return state.chats[id] ?: throw RpcError(4001, "Session not found")
+    }
+
+    private fun info(c: DemoChat) = buildJsonObject {
+        val b = state.bots[c.profile]
+        put("model", b?.model ?: "claude-sonnet-4.5"); put("provider", b?.provider ?: "anthropic"); put("cwd", c.cwd ?: HOME)
+        put("title", c.title?.let { JsonPrimitive(it) } ?: JsonNull); put("running", c.running); put("stored_session_id", c.id)
+        put("profile_name", c.profile); put("tools", JsonObject(emptyMap())); put("skills", JsonObject(emptyMap()))
+        put("mcp_servers", JsonArray(emptyList())); put("lazy", true)
+    }
+
+    private fun snapshot(c: DemoChat) = buildJsonObject {
+        put("session_id", runtime(c.id)); put("resumed", c.id); put("session_key", c.id); put("stored_session_id", c.id)
+        put("messages", JsonArray(emptyList())); put("messages_omitted", true); put("message_count", c.spoken.size)
+        put("status", if (c.running) "running" else "idle"); put("running", c.running)
+        if (c.running) put("inflight", buildJsonObject { put("user", c.prompt ?: ""); put("assistant", c.partial) }) else put("inflight", JsonNull)
+        put("info", info(c))
+    }
+
+    /** One method call; unknown methods answer -32601 "Not available in the demo." */
+    internal fun rpc(method: String, p: JsonObject): JsonElement = synchronized(lock) {
+        val s = state
+        when (method) {
+            "ping", "gateway.ping", "clarify.lock", "prompt.cancel", "session.close", "reload.mcp", "mcp.servers.remove",
+            "projects.create", "projects.delete", "session.save" -> buildJsonObject { put("ok", true) }
+            "client.capabilities" -> buildJsonObject { put("server_requests", true); put("declines_not_shown", false) }
+            "profiles.list" -> profilesList()
+            "profiles.configure" -> configure(p)
+            "profiles.get_asset" -> buildJsonObject { put("name", p.str("name") ?: ""); put("data", JsonNull) }
+            "projects.tree" -> s.projects(p.str("profile") ?: "default")
+            "session.events.since" -> buildJsonObject {
+                put("events", JsonArray(emptyList())); put("truncated", false); put("epoch", EPOCH); put("open_requests", JsonArray(emptyList()))
+            }
+            "session.active_list" -> buildJsonObject {
+                put("sessions", JsonArray(s.chats.values.filter { it.running }.map { c ->
+                    buildJsonObject {
+                        put("session_id", runtime(c.id)); put("stored_session_id", c.id); put("session_key", c.id)
+                        put("profile", c.profile); put("status", "running"); put("running", true)
+                    }
+                }))
+            }
+            "session.resume", "session.activate" -> snapshot(chatOf(p))
+            "session.info", "session.status" -> info(chatOf(p))
+            "session.list" -> {
+                val rows = s.chats.values.filter { it.profile == (p.str("profile") ?: "default") }.sortedByDescending { it.lastActive }
+                buildJsonObject { put("sessions", JsonArray(rows.map(s::sessionRow))); put("total", rows.size) }
+            }
+            "session.create" -> {
+                val profile = p.str("profile")?.takeIf { it in s.bots } ?: "default"
+                val c = DemoChat(s.newId("demo-chat"), profile, p.str("title"), s.now(), s.now(), cwd = p.str("cwd"))
+                p.arr("messages")?.forEach { e ->
+                    val m = e.asObj() ?: return@forEach
+                    s.append(c, m.str("role") ?: "user", m.str("content") ?: "", mapOf("display_kind" to JsonPrimitive("hidden")))
+                }
+                s.chats[c.id] = c
+                snapshot(c)
+            }
+            "session.title" -> {
+                val c = chatOf(p)
+                p.str("title")?.trim()?.takeIf { it.isNotEmpty() }?.let { c.title = it }
+                buildJsonObject { put("title", c.title ?: "") }
+            }
+            "session.archive" -> { chatOf(p).archived = p.bool("archived") ?: true; buildJsonObject { put("ok", true) } }
+            "session.set_hidden" -> { chatOf(p).archived = p.bool("hidden") ?: true; buildJsonObject { put("ok", true) } }
+            "session.delete" -> { s.chats.remove(chatOf(p).id); buildJsonObject { put("ok", true) } }
+            "session.workspace.move" -> {
+                val c = chatOf(p)
+                (p.str("cwd") ?: p.str("path"))?.let { c.cwd = it }
+                buildJsonObject { put("ok", true); put("cwd", c.cwd ?: HOME) }
+            }
+            "session.usage" -> buildJsonObject { put("calls", 3); put("input", 1_240); put("output", 386); put("total", 1_626) }
+            "session.foreign.list" -> buildJsonObject { put("sessions", JsonArray(emptyList())) }
+            "prompt.submit" -> submit(p)
+            "session.interrupt" -> interrupt(chatOf(p))
+            "message.react" -> react(chatOf(p), p)
+            "config.get" -> buildJsonObject { put("key", p.str("key") ?: ""); put("value", "medium") }
+            "config.set" -> buildJsonObject { put("ok", true); p["value"]?.let { put("value", it) } }
+            "commands.catalog" -> buildJsonObject { put("commands", JsonArray(emptyList())) }
+            "model.options" -> HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS)
+            "mcp.servers.list", "mcp.servers.status" -> buildJsonObject { put("servers", JsonArray(emptyList())) }
+            "plugins.manage" -> if (p.str("action") == "list") buildJsonObject {
+                put("plugins", buildJsonArray {
+                    add(buildJsonObject {
+                        put("name", net.sitekings.hermeshq.settings.PluginWatch.PUSH); put("status", "enabled")
+                        put("version", net.sitekings.hermeshq.settings.PluginWatch.WANTED_VERSION); put("update_available", false)
+                    })
+                })
+            } else throw RpcError(-32601, NOT_AVAILABLE)
+            "vault.list" -> buildJsonObject { put("items", JsonArray(emptyList())); put("entries", JsonArray(emptyList())) }
+            "vault.sources" -> buildJsonObject { put("sources", JsonArray(emptyList())) }
+            "subagent.roster" -> buildJsonObject { put("sessions", JsonArray(emptyList())) }
+            "delegation.status" -> buildJsonObject { put("delegations", JsonArray(emptyList())); put("active", JsonArray(emptyList())) }
+            "display.status" -> buildJsonObject { put("supported", false); put("installed", false); put("running", false); put("missing", JsonArray(emptyList())) }
+            else -> throw RpcError(-32601, NOT_AVAILABLE)
+        }
+    }
+
+    private fun configure(p: JsonObject): JsonObject {
+        val b = state.bots[p.str("name") ?: ""] ?: throw RpcError(4004, "Unknown profile")
+        val revisions = HashMap<String, Int>()
+        p.obj("ui_meta")?.forEach { (key, value) ->
+            if (value is JsonNull) b.uiMeta.remove(key) else b.uiMeta[key] = value
+            b.revisions[key] = (b.revisions[key] ?: 0) + 1
+            revisions[key] = b.revisions.getValue(key)
+        }
+        p.str("description")?.let { b.description = it; (b.uiMeta["hermes-bots"] as? JsonObject)?.let { m -> b.uiMeta["hermes-bots"] = JsonObject(m + ("description" to JsonPrimitive(it))) } }
+        return buildJsonObject {
+            put("ok", true)
+            put("applied", buildJsonObject {
+                if (p.obj("ui_meta") != null) { put("ui_meta", true); put("ui_meta_revisions", JsonObject(revisions.mapValues { JsonPrimitive(it.value) })) }
+                if (p.str("description") != null) put("description", true)
+            })
+        }
+    }
+
+    private fun submit(p: JsonObject): JsonObject {
+        val c = chatOf(p)
+        if (c.running) throw RpcError(4009, "A reply is still running in this chat.")
+        val text = p.str("text")?.trim().orEmpty()
+        if (text.isEmpty()) throw RpcError(4000, "text is required")
+        val user = state.append(c, "user", text)
+        if (c.title.isNullOrBlank()) c.title = text.lineSequence().first().take(40)
+        c.unread = false
+        c.running = true; c.partial = ""; c.prompt = text
+        val turn = (turns[c.id] ?: 0) + 1
+        turns[c.id] = turn
+        stream(c.id, turn, REPLY)
+        return buildJsonObject { put("status", "streaming"); put("user_row_id", user.long("row_id") ?: 0) }
+    }
+
+    /** The canned reply, a few words at a time after a short think, as the gateway streams a turn. */
+    private fun stream(chatId: String, turn: Int, text: String) {
+        val rid = runtime(chatId)
+        var at = THINK_MS
+        later(at) { if (live(chatId, turn)) emit("message.start", rid) }
+        Regex("""\S+\s*""").findAll(text).forEach { m ->
+            at += WORD_MS
+            later(at) {
+                val go = synchronized(lock) { live(chatId, turn).also { if (it) state.chats[chatId]?.let { c -> c.partial += m.value } } }
+                if (go) emit("message.delta", rid, buildJsonObject { put("text", m.value) })
+            }
+        }
+        later(at + WORD_MS) { finish(chatId, turn, text) }
+    }
+
+    private fun live(chatId: String, turn: Int): Boolean = synchronized(lock) { state.chats[chatId]?.running == true && (turns[chatId] ?: 0) == turn }
+
+    private fun finish(chatId: String, turn: Int, text: String) {
+        val row = synchronized(lock) {
+            if (!live(chatId, turn)) return
+            val c = state.chats.getValue(chatId)
+            c.running = false; c.partial = ""
+            state.append(c, "assistant", text)
+        }
+        emit("message.complete", runtime(chatId), buildJsonObject { put("text", text); put("row_id", row.long("row_id") ?: 0) })
+        emit("sessions.changed", "")
+    }
+
+    private fun interrupt(c: DemoChat): JsonObject {
+        if (!c.running) return buildJsonObject { put("status", "idle") }
+        turns[c.id] = (turns[c.id] ?: 0) + 1
+        val said = c.partial.trim()
+        c.running = false; c.partial = ""
+        val row = if (said.isNotEmpty()) state.append(c, "assistant", said) else null
+        later(0) {
+            emit("message.complete", runtime(c.id), buildJsonObject { put("text", said); row?.long("row_id")?.let { put("row_id", it) } })
+            emit("sessions.changed", "")
+        }
+        return buildJsonObject { put("status", "interrupted") }
+    }
+
+    private fun react(c: DemoChat, p: JsonObject): JsonObject {
+        val target = p.long("row_id")
+        val i = if (target != null) c.rows.indexOfFirst { it.long("row_id") == target }
+        else c.rows.indexOfLast { it.str("role") == (p.str("newest_role") ?: "assistant") && it["display_kind"] == null }
+        if (i < 0) throw RpcError(4004, "Message not found")
+        val row = c.rows[i]
+        val author = p.str("author") ?: "user"
+        val others = (row["reactions"] as? JsonArray)?.filter { it.asObj()?.str("author") != author } ?: emptyList()
+        val emoji = p.str("emoji")
+        val next = JsonArray(others + listOfNotNull(emoji?.let { e -> buildJsonObject { put("emoji", e); put("author", author); put("at", state.now()) } }))
+        c.rows[i] = JsonObject(row + ("reactions" to next))
+        return buildJsonObject { put("reactions", next); put("row_id", row.long("row_id") ?: 0) }
+    }
+
+    private fun emit(type: String, sessionId: String, payload: JsonObject = JsonObject(emptyMap())) {
+        val frame = buildJsonObject {
+            put("jsonrpc", "2.0"); put("method", "event")
+            put("params", buildJsonObject { put("type", type); put("session_id", sessionId); put("payload", payload) })
+        }.toString()
+        open.forEach { it.deliver(frame) }
+    }
+
+    private fun receive(socket: DemoSocket, text: String) {
+        val frame = runCatching { HermesJson.parseToJsonElement(text).asObj() }.getOrNull() ?: return
+        val method = frame.str("method") ?: return // answers to server requests: the demo never asks any
+        val id = frame["id"] ?: return
+        later(0) {
+            val answer = buildJsonObject {
+                put("jsonrpc", "2.0"); put("id", id)
+                try {
+                    put("result", rpc(method, frame.obj("params") ?: JsonObject(emptyMap())))
+                } catch (e: RpcError) {
+                    put("error", buildJsonObject { put("code", e.code); put("message", e.message) })
+                }
+            }
+            socket.deliver(answer.toString())
+        }
+    }
+
+    /** The in-process `/api/ws`: frames go to [receive]; answers and events come back on the demo thread, in order. */
+    private inner class DemoSocket(private val request: Request, private val listener: WebSocketListener) : WebSocket {
+        @Volatile private var closed = false
+
+        fun start() {
+            later(OPEN_MS) {
+                if (closed) return@later
+                listener.onOpen(this, Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(101).message("Switching Protocols").build())
+                deliver(READY)
+            }
+        }
+
+        fun deliver(text: String) = later(0) { if (!closed) listener.onMessage(this, text) }
+
+        override fun request(): Request = request
+        override fun queueSize(): Long = 0
+        override fun send(text: String): Boolean { if (closed) return false; receive(this, text); return true }
+        override fun send(bytes: ByteString): Boolean = !closed
+        override fun close(code: Int, reason: String?): Boolean {
+            if (closed) return false
+            closed = true
+            open.remove(this)
+            later(0) { listener.onClosed(this, code, reason ?: "") }
+            return true
+        }
+        override fun cancel() { close(1006, "cancelled") }
+    }
+
+    companion object {
+        /** The demo's address: `demo.hq` (or `https://demo.hq`) typed on the sign-in screen, never a real host. */
+        const val HOST = "demo.hq"
+        const val URL = "https://$HOST"
+        const val LABEL = "HQ Demo"
+        /** What the typed sign-in expects; the password comes from the build (`HQ_DEMO_PASSWORD`). */
+        const val REVIEW_USERNAME = "googlereview"
+        private const val USERNAME = "demo"
+        const val NOT_AVAILABLE = "Not available in the demo."
+        const val NOT_AVAILABLE_TITLE = "Not Available in the Demo"
+        const val REPLY = "This is the HQ demo — connect your own Hermes gateway to chat with real bots."
+        private const val EPOCH = "hq-demo"
+        private const val HOME = "/home/demo"
+        private const val PUSH = "/api/plugins/hermes-hq-push"
+        private const val OPEN_MS = 40L
+        private const val THINK_MS = 700L
+        private const val WORD_MS = 60L
+        private const val SCOUT_FINISH_MS = 45_000L
+        private val JSON = "application/json".toMediaType()
+
+        /** Routes that need the real computer: voice, files, the terminal, the screen, maintenance and sign-ins. */
+        private val NOT_OFFLINE = listOf(
+            "/api/audio/", "$PUSH/terminal", "/api/display/", "/api/ops/", "/api/hermes/update", "/api/gateway/restart",
+            "/api/profiles/import", "/api/providers/oauth/", "/api/messaging/telegram/onboarding", "/api/git/",
+        )
+
+        private val STATUS = buildJsonObject {
+            put("version", "0.21.5"); put("release_date", "2026.10.01"); put("auth_required", true)
+            put("auth_providers", buildJsonArray { add(JsonPrimitive("basic")) }); put("auth_flows", buildJsonArray { add(JsonPrimitive("password")) })
+            put("desktop_contract", 8)
+        }
+
+        private val READY = buildJsonObject {
+            put("jsonrpc", "2.0"); put("method", "event")
+            put("params", buildJsonObject {
+                put("type", "gateway.ready")
+                put("payload", buildJsonObject { put("heartbeat", true); put("change_events", true); put("replay_epoch", EPOCH) })
+            })
+        }.toString()
+
+        private val MOA = HermesJson.parseToJsonElement(
+            """{"default_preset":"default","active_preset":"default","enabled":false,
+               "presets":{"default":{"enabled":false,"reference_models":[{"provider":"anthropic","model":"claude-sonnet-4.5","enabled":true}],
+               "aggregator":{"provider":"anthropic","model":"claude-sonnet-4.5"},"degraded_reference_policy":"loud","fanout":"user_turn"}},
+               "reference_models":[{"provider":"anthropic","model":"claude-sonnet-4.5","enabled":true}],
+               "aggregator":{"provider":"anthropic","model":"claude-sonnet-4.5"},"degraded_reference_policy":"loud","fanout":"user_turn"}"""
+        )
+
+        /** One daemon thread runs every demo gateway's frames and timers, in order. */
+        private val clock = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "hq-demo-gateway").apply { isDaemon = true } }
+        private fun later(ms: Long, work: () -> Unit) { clock.schedule(work, ms, TimeUnit.MILLISECONDS) }
+
+        /** `demo.hq` or `https://demo.hq`, as typed. */
+        fun isDemoAddress(typed: String): Boolean {
+            val t = typed.trim().lowercase().trimEnd('/')
+            return t == HOST || t == URL
+        }
+
+        /** The demo account: labelled "HQ Demo", signed in by a stand-in cookie only the demo gateway reads. */
+        fun account(): GatewayAccount = GatewayAccount(
+            url = URL, username = USERNAME, label = LABEL, provider = "demo",
+            cookies = listOf(SavedCookie(name = "hq_demo", value = "demo", domain = HOST, path = "/")),
+        )
+
+        /** The typed demo sign-in: [REVIEW_USERNAME] and the build's demo password. No password built in: refused. */
+        fun signIn(username: String, password: String, expected: String = BuildConfig.DEMO_PASSWORD): GatewayAccount {
+            val matches = expected.isNotEmpty() && username.trim() == REVIEW_USERNAME &&
+                MessageDigest.isEqual(password.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
+            if (!matches) throw GatewayError("bad-credentials", "That username or password isn’t right.")
+            return account()
+        }
+    }
+}

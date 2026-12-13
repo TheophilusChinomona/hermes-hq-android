@@ -128,6 +128,14 @@ fun SignInScreen(model: AppModel, prefill: GatewayAccount?, reason: String?, onC
         }
     }
 
+    fun tryDemo() {
+        if (busy) return
+        busy = true; error = null
+        scope.launch {
+            try { model.signInDemo() } catch (e: Exception) { fail(e) }
+        }
+    }
+
     Surface(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
@@ -176,6 +184,12 @@ fun SignInScreen(model: AppModel, prefill: GatewayAccount?, reason: String?, onC
             }
             if (busy) CircularProgressIndicator(Modifier.size(28.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+            Spacer(Modifier.height(4.dp))
+            HQCapsuleButton("Try the Demo", prominent = false, enabled = !busy, onClick = ::tryDemo)
+            Text(
+                SignInCopy.DEMO_NOTE,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
             if (onCancel != null) TextButton(onClick = onCancel) { Text("Cancel") }
             Spacer(Modifier.height(24.dp))
             Text(
@@ -189,6 +203,7 @@ fun SignInScreen(model: AppModel, prefill: GatewayAccount?, reason: String?, onC
 /** The form's words, from upstream App/SignIn/SignInDriving.swift (SignInCopy), with "this phone" for the device. */
 object SignInCopy {
     private const val DEVICE = "This phone"
+    const val DEMO_NOTE = "No Hermes yet? Try HQ with invented bots. The demo runs on this phone and sends nothing anywhere."
     private val messages = mapOf(
         "auth-rejected" to "Hermes didn’t accept that username or password.",
         "bad-credentials" to "Hermes didn’t accept that username or password.",

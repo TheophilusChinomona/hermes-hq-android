@@ -180,7 +180,13 @@ class GatewayHttp(
     @Volatile var account: GatewayAccount = account
         private set
     val jar = AccountCookieJar(account.cookies)
-    val client: OkHttpClient = HttpBase.client.newBuilder().cookieJar(if (account.isNous) CookieJar.NO_COOKIES else jar).build()
+    /** The demo account's in-process gateway: every request and socket of this client is answered by it, offline. */
+    private val demo: net.sitekings.hermeshq.demo.DemoGateway? = if (account.isDemo) net.sitekings.hermeshq.demo.DemoGateway() else null
+    val isDemo: Boolean get() = demo != null
+    val client: OkHttpClient = HttpBase.client.newBuilder().cookieJar(if (account.isNous) CookieJar.NO_COOKIES else jar)
+        .apply { demo?.let { addInterceptor(it.interceptor) } }.build()
+    /** Where the `/api/ws` JSON-RPC socket is dialled: the shared client, or the demo gateway's in-process socket. */
+    val sockets: okhttp3.WebSocket.Factory = demo?.sockets ?: client
     private val refreshLock = Mutex()
     @Volatile var rejected = false
         private set

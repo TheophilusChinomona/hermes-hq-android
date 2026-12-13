@@ -99,6 +99,9 @@ for v in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
 done
 [[ -f "$ANDROID_KEYSTORE_PATH" ]] || { echo "The release keystore named in $PROPS doesn't exist." >&2; exit 1; }
 
+# Demo sign-in password for Google Play review (not committed; see docs/play/review-access.md).
+DEMO_PW_FILE="${HQ_DEMO_PASSWORD_FILE:-$HOME/private_keys/hq-demo-review-password.txt}"
+if [[ -z "${HQ_DEMO_PASSWORD:-}" && -f "$DEMO_PW_FILE" ]]; then HQ_DEMO_PASSWORD="$(tr -d '\r\n' < "$DEMO_PW_FILE")"; export HQ_DEMO_PASSWORD; fi
 cd "$ROOT"
 # --no-daemon: the signing values leave with this build instead of staying in a background Gradle process.
 ./gradlew -q --no-daemon assembleDirectRelease \

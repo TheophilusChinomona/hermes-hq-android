@@ -143,7 +143,7 @@ class GatewayConnection(
         val closed = kotlinx.coroutines.CompletableDeferred<Pair<Int, Long?>>()
         val url = GatewayAddress.socketUrl(http.baseUrl, defaultProfile(), ticket)
         val s = RpcSocket(
-            http = http.client,
+            http = http.sockets,
             url = url,
             scope = scope,
             onEvent = ::onLiveEvent,

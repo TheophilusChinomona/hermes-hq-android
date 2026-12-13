@@ -8,6 +8,14 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
+### Added
+- Demo mode: Try the Demo on the sign-in screen opens "HQ Demo", a built-in gateway with seven invented bots, chats,
+  sessions, projects, jobs and tasks. It runs on the phone and sends nothing over the network. Store reviewers can
+  also sign in at `demo.hq` as `googlereview` with the password set at build time (`HQ_DEMO_PASSWORD`). Voice,
+  Terminal, View Screen, file browsing and other features that need a real computer say "Not Available in the Demo".
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

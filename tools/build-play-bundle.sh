@@ -20,6 +20,9 @@ export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
 for v in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
   [[ -n "${!v}" ]] || { echo "The release key properties are missing a value ($v)." >&2; exit 1; }
 done
+# Demo sign-in password for Google Play review (not committed; see docs/play/review-access.md).
+DEMO_PW_FILE="${HQ_DEMO_PASSWORD_FILE:-$HOME/private_keys/hq-demo-review-password.txt}"
+if [[ -z "${HQ_DEMO_PASSWORD:-}" && -f "$DEMO_PW_FILE" ]]; then HQ_DEMO_PASSWORD="$(tr -d '\r\n' < "$DEMO_PW_FILE")"; export HQ_DEMO_PASSWORD; fi
 cd "$ROOT"
 ./gradlew -q --no-daemon bundlePlayRelease -PversionCode="$VERSION_CODE"
 AAB="$ROOT/app/build/outputs/bundle/playRelease/app-play-release.aab"

@@ -63,6 +63,9 @@ data class VoiceNotice(
         val speechToTextOff = VoiceNotice(Tone.WARNING, "Voice Unavailable",
             "Speech to Text is off on your gateway. Turn it on in Settings › Voice › Speech to Text, then try again.", action = Action.VOICE_SETTINGS)
         fun talkEngine(detail: String?) = VoiceNotice(Tone.ERROR, "Voice Didn’t Start", "Couldn’t start microphone recording.", detail, Action.RETRY_TALK)
+        /** The built-in demo has no computer to listen or speak. */
+        val notInDemo = VoiceNotice(Tone.INFO, "Not Available in the Demo",
+            "Voice needs your own Hermes gateway to hear you and speak replies. Connect one to talk with your bots.")
         val talkNotOnScreen = VoiceNotice(Tone.INFO, "Voice Didn’t Start",
             "Talk starts while $APP is on screen, then keeps going when you leave. Tap Talk to start again.")
         fun phoneVoice(reason: String) = VoiceNotice(Tone.INFO, "Using This Phone’s Voice",

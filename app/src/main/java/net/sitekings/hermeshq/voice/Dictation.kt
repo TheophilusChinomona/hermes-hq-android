@@ -36,6 +36,7 @@ object Dictation {
     fun start(context: Context, chat: ChatSession, conn: GatewayConnection, deliver: (String) -> Unit) {
         val scope = "${chat.profile}/${chat.storedId}"
         cancel()
+        if (conn.http.isDemo) { VoiceNotices.post(scope, VoiceNotice.notInDemo); return }
         if (!VoiceAudio.micAllowed(context)) { VoiceNotices.post(scope, VoiceNotice.dictationMicOff); return }
         Talk.endForAnotherMicrophone()
         MemoPlayer.stop()

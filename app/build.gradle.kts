@@ -15,6 +15,9 @@ val hasReleaseSigning = listOf(releaseKeystore, releaseKeystorePassword, release
 
 // Self-update feed (Settings › About › Updates): -PhqUpdateFeed=<url> or HQ_UPDATE_FEED; empty means not set up.
 val hqUpdateFeed: String = (findProperty("hqUpdateFeed") as String?) ?: System.getenv("HQ_UPDATE_FEED") ?: ""
+// Demo sign-in (Google Play review): -PHQ_DEMO_PASSWORD=<password> or HQ_DEMO_PASSWORD. Empty means a typed demo.hq
+// sign-in is always refused and only the Try the Demo button opens the demo. Never commit the value.
+val hqDemoPassword: String = (findProperty("HQ_DEMO_PASSWORD") as String?) ?: System.getenv("HQ_DEMO_PASSWORD") ?: ""
 // One source for the version name: hqVersionName in gradle.properties. tools/publish-update.sh passes a rising
 // -PversionCode; debug builds keep 1.
 val hqVersionName: String = (findProperty("hqVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() }
@@ -42,6 +45,7 @@ android {
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = hqVersionName
         buildConfigField("String", "UPDATE_FEED_URL", "\"" + hqUpdateFeed.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
+        buildConfigField("String", "DEMO_PASSWORD", "\"" + hqDemoPassword.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

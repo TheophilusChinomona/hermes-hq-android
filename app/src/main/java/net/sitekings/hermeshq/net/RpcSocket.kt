@@ -20,7 +20,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -36,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
  * Pending calls fail at once on close; the caller decides whether to retry.
  */
 class RpcSocket(
-    private val http: OkHttpClient,
+    private val http: WebSocket.Factory,
     private val url: String,
     private val scope: CoroutineScope,
     private val onEvent: (GatewayEvent) -> Unit,

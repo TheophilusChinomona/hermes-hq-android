@@ -38,6 +38,7 @@ object SignIn {
 
     /** Public probe: no query, no cookies, 5 s (spec 01 §8). */
     suspend fun probe(typed: String): ProbeResult {
+        if (net.sitekings.hermeshq.demo.DemoGateway.isDemoAddress(typed)) return ProbeResult(true, password = true)
         val url = runCatching { GatewayAddress.validated(GatewayAddress.normalizeTyped(typed)) }.getOrNull() ?: return ProbeResult(false)
         if (GatewayAddress.isTailnetOnly(url) && !GatewayAddress.tailscaleUp()) return ProbeResult(false)
         return runCatching {
@@ -68,6 +69,7 @@ object SignIn {
 
     /** Typed password sign-in: providers → password-login → me (spec 01 §4). Never retried. */
     suspend fun password(typedUrl: String, username: String, password: String): GatewayAccount {
+        if (net.sitekings.hermeshq.demo.DemoGateway.isDemoAddress(typedUrl)) return net.sitekings.hermeshq.demo.DemoGateway.signIn(username, password)
         val url = GatewayAddress.validated(GatewayAddress.normalizeTyped(typedUrl))
         admit(url)
         val jar = AccountCookieJar(emptyList())
@@ -167,6 +169,7 @@ object SignIn {
 
     /** Step 1–5: status, PKCE, loopback listener, authorize URL. The caller opens [NousAttempt.authorizeUrl] in a Custom Tab. */
     suspend fun startNous(typedUrl: String): NousAttempt = withContext(Dispatchers.IO) {
+        if (net.sitekings.hermeshq.demo.DemoGateway.isDemoAddress(typedUrl)) throw GatewayError("nous-unavailable")
         val url = GatewayAddress.validated(GatewayAddress.normalizeTyped(typedUrl))
         admit(url)
         val status = HttpBase.send(HttpBase.plain(15), Request.Builder().url(GatewayAddress.endpoint(url, "/api/status")).header("Accept", "application/json").build(), 1L shl 20)

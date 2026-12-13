@@ -196,6 +196,8 @@ object Marketplace {
 /** Reading the catalog (the public docs site, no gateway credentials sent) and installing a pick on one bot. */
 class MarketplaceApi(private val conn: GatewayConnection?, private val client: OkHttpClient) {
     suspend fun catalog(): List<Marketplace.Entry> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // The demo sends nothing anywhere, the public catalog included.
+        if (conn?.http?.isDemo == true) throw GatewayError("demo", net.sitekings.hermeshq.demo.DemoGateway.NOT_AVAILABLE)
         val c = client.newBuilder().callTimeout(60, TimeUnit.SECONDS).build()
         c.newCall(Request.Builder().url(Marketplace.CATALOG_URL).build()).execute().use { r ->
             if (!r.isSuccessful) throw GatewayError("http-${r.code}", "The plugin catalog didn’t load (HTTP ${r.code}).")

@@ -159,8 +159,27 @@ class AppModel(private val context: Context) {
 
     suspend fun signInPassword(url: String, username: String, password: String) {
         val account = SignIn.password(url, username, password)
+        if (account.isDemo) prepareDemo(account)
         saveAccount(account, makeCurrent = true)
         begin(makeHttp(account))
+    }
+
+    /** Try the Demo: the built-in demo gateway, answered in-process with invented bots; nothing leaves the phone. */
+    suspend fun signInDemo() {
+        val account = net.sitekings.hermeshq.demo.DemoGateway.account()
+        prepareDemo(account)
+        saveAccount(account, makeCurrent = true)
+        begin(makeHttp(account))
+    }
+
+    /** What the demo keeps on the phone, as a real gateway's chats would: a thread under Atlas's reply, two bots with news. */
+    private fun prepareDemo(account: GatewayAccount) {
+        val seed = net.sitekings.hermeshq.demo.DemoState
+        net.sitekings.hermeshq.chat.ThreadLinks.get(context).add(account.key, net.sitekings.hermeshq.chat.BotThreadLink(
+            seed.THREAD_CHAT, "default", seed.ATLAS_CHAT, System.currentTimeMillis() / 1000.0 - 3300, anchorRow = seed.ANCHOR_ROW,
+        ))
+        val bots = parseRoster(buildJsonObject { put("profiles", kotlinx.serialization.json.JsonArray(seed.UNREAD_BOTS.map { buildJsonObject { put("name", it) } })) })
+        bots.forEach { unread.markUnread(account.key, it) }
     }
 
     suspend fun startNous(url: String): SignIn.NousAttempt = SignIn.startNous(url)

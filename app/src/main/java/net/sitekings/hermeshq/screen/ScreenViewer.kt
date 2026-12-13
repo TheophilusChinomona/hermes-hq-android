@@ -110,6 +110,11 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
         if (closed) return
         work?.cancel()
         dropSocket()
+        if (conn.http.isDemo) {
+            phase = ScreenPhase.Ended(net.sitekings.hermeshq.demo.DemoGateway.NOT_AVAILABLE_TITLE,
+                "View Screen shows the computer running Hermes. Connect your own gateway to see it.")
+            return
+        }
         phase = ScreenPhase.Connecting
         work = scope.launch {
             var unavailable = false

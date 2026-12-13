@@ -53,6 +53,8 @@ data class GatewayAccount(
     val displayHost: String get() = label?.takeIf { it.isNotBlank() } ?: url.substringAfter("://").substringBefore('/')
     val displayUser: String get() = if (username.startsWith("nous:")) "Nous account" else username
     val signedIn: Boolean get() = !rejected && (nous != null || cookies.isNotEmpty())
+    /** The built-in demo gateway (answered in-process, never over the network). */
+    val isDemo: Boolean get() = url == net.sitekings.hermeshq.demo.DemoGateway.URL
 
     companion object {
         fun accountKey(url: String, username: String): String = url.lowercase().trimEnd('/') + "\n" + username

@@ -106,6 +106,13 @@ fun TerminalScreen(model: AppModel, onBack: () -> Unit) {
         MorePage("Terminal", onBack) { PageState("Not Connected", "Terminal opens once this gateway is connected.") }
         return
     }
+    if (http.isDemo) {
+        MorePage("Terminal", onBack) {
+            PageState(net.sitekings.hermeshq.demo.DemoGateway.NOT_AVAILABLE_TITLE,
+                "Terminal runs a shell on the computer with Hermes. Connect your own gateway to use it.", Icons.Filled.Terminal)
+        }
+        return
+    }
     val context = LocalContext.current
     val account = http.account
     val prefs = remember { context.getSharedPreferences("more", Context.MODE_PRIVATE) }

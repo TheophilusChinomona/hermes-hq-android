@@ -106,6 +106,7 @@ object Talk {
     /** Starts a conversation in [chat] (§5.1). The caller has already asked for the microphone permission. */
     fun start(context: Context, chat: ChatSession, conn: GatewayConnection, requests: RequestCenter?, name: String) {
         val scope = "${chat.profile}/${chat.storedId}"
+        if (conn.http.isDemo) { VoiceNotices.post(scope, VoiceNotice.notInDemo); return }
         if (!onScreen) { VoiceNotices.post(scope, VoiceNotice.talkNotOnScreen); return }
         if (!VoiceAudio.micAllowed(context)) { VoiceNotices.post(scope, VoiceNotice.talkMicOff(name)); return }
         live?.let { finish(it, TalkEnd.Replaced) }
