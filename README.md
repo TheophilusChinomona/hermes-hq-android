@@ -48,6 +48,25 @@ The debug APK is `app/build/outputs/apk/debug/app-debug.apk` (application id `ne
 Release builds are signed only from `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
 `ANDROID_KEY_PASSWORD`. Without them the release build refuses to sign.
 
+## Updating without ADB
+
+The release app (`net.sitekings.hermeshq`) updates itself from a folder of signed builds.
+
+- **One time on the phone:** install the release build, then allow *Install unknown apps* for HQ (HQ asks and opens
+  the page the first time). The release app installs beside the debug app (`.debug`); uninstall the debug one after
+  signing in to the release app.
+- **Then:** Settings › About › Check for Updates. HQ also checks quietly at most every 12 hours and badges About when a
+  newer version is ready. Before installing, it checks the download's size and SHA-256, the package name, a higher
+  version code, and that it is signed with the same key as the installed app.
+- **Release flow:** bump `hqVersionName` in `gradle.properties`, move the `Unreleased` notes in `CHANGELOG.md` into a new
+  `## [x.y.z] - date` section, then run `tools/publish-update.sh <folder> --feed-base <URL the folder is served at>`.
+  It builds a signed release (key read from `~/private_keys/hq-android-release.properties`), copies
+  `hq-<versionCode>.apk` and writes `update.json` (that section as its notes), keeping the last 3 APKs. It refuses a
+  version with no changelog section or one the folder already offers.
+- The feed address is built in from `--feed-base` (or `-PhqUpdateFeed` / `HQ_UPDATE_FEED`) and can be changed in
+  Settings › About › Updates › Update Address. It must be https, or http on a private LAN address or `.local` name.
+- Uploading the folder to its host is not wired yet; see the marked hook in `tools/publish-update.sh`.
+
 ## Tests
 
 ```bash

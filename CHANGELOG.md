@@ -8,8 +8,14 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
 ### Added
 - Release signing with a dedicated HQ key, so updates install over the previous version.
+- Updates without ADB: Settings › About › Updates checks an update feed (an Update Address you can change),
+  shows the new version's notes, and downloads and installs it after checking its size, SHA-256, version and
+  signing key. A quiet check runs at most every 12 hours and badges About, Settings and More.
+  `tools/publish-update.sh` builds a signed release and writes the APK and `update.json` to a folder.
 
 ### Changed
 - More › GitHub opens this app's repository (dmkjr/hermes-hq-android) instead of the iOS app's.
