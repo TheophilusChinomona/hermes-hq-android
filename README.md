@@ -14,6 +14,7 @@ their jobs, tasks, projects and computer, all against the Hermes you run yoursel
 <sub>HQ is an independent app. It is not affiliated with, endorsed by or sponsored by Nous Research, the makers of Hermes Agent.</sub>
 
 [![Google Play — public beta](https://img.shields.io/badge/Google_Play-public_beta-01875F?logo=googleplay&logoColor=white)](https://play.google.com/apps/testing/net.sitekings.hermeshq)
+[![Download APK](https://img.shields.io/github/v/release/dmkjr/hermes-hq-android?label=Download%20APK&logo=android&logoColor=white&color=3DDC84)](https://github.com/dmkjr/hermes-hq-android/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 <br>
 ![Android 9+](https://img.shields.io/badge/Android-9%2B_(API_28)-3DDC84?logo=android&logoColor=white)
