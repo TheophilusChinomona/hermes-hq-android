@@ -8,6 +8,12 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Group chats your Hermes gateway runs (made in Hermes Desktop, on the iPhone or here) show under the bots in Bots, as
+  on the iPhone. Open one to read it, send to every bot at once, see who is replying and Stop them; Group Info renames
+  it, changes its bots and shows its Activity, and Delete Group Chat removes it. Bots › + › New Group Chat makes one with
+  2 to 6 bots. The demo gateway has a "Launch crew" group whose bots answer.
+
 ## [0.4.2] - 2026-12-13
 
 ### Added
