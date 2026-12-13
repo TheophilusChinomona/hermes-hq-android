@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-13
+
 ### Added
 - Chat power features from the iPhone app: an activity pill above the composer opens a shelf with the reply's steps,
   helpers (live output, Steer, Stop), background commands (Stop Task) and teammates the bot waits on; /btw asks a side
