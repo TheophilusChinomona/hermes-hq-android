@@ -8,6 +8,10 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Fixed
+- Shift+Enter (or Enter, when Enter doesn't send) inside a list now carries the list on: under "- milk" the new line
+  starts "- ", under "3. Ship it" it starts "4. ", and a checklist line starts "- [ ] ". Enter on an empty item ends the list.
+
 ## [0.4.4] - 2026-12-13
 
 ### Added

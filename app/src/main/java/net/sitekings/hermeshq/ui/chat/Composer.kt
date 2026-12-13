@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.chat.ChatSession
 import net.sitekings.hermeshq.chat.CommandsCatalog
+import net.sitekings.hermeshq.chat.ListContinuation
 import net.sitekings.hermeshq.chat.SendMode
 import net.sitekings.hermeshq.chat.SlashCatalog
 import net.sitekings.hermeshq.ui.LocalHQDark
@@ -193,6 +194,15 @@ fun ChatComposer(
                                 if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && !e.isShiftPressed && (sendOnEnter || e.isCtrlPressed)) {
                                     if (canSend) onSend(if (e.isCtrlPressed && busy) (if (defaultMode == SendMode.QUEUE) SendMode.STEER else SendMode.QUEUE) else defaultMode)
                                     true
+                                } else if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && !e.isCtrlPressed && state.field.composition == null) {
+                                    // A new line inside a list carries the list on ("- ", "2. ", "- [ ] "); an empty item ends it.
+                                    val f = state.field
+                                    val edit = ListContinuation.newline(f.text, f.selection.start, f.selection.end)
+                                    if (edit != null) {
+                                        val text = f.text.substring(0, edit.start) + edit.text + f.text.substring(edit.end)
+                                        state.field = TextFieldValue(text, TextRange(edit.start + edit.text.length))
+                                        true
+                                    } else false
                                 } else false
                             },
                     )
