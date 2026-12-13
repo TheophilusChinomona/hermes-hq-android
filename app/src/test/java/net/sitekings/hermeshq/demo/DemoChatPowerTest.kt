@@ -1,7 +1,8 @@
 package net.sitekings.hermeshq.demo
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -28,16 +29,20 @@ import java.nio.file.Files
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class DemoChatPowerTest {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // A ChatSession is confined to one thread in the app (Main.immediate); here it gets one thread too, so its
+    // read-modify-write state copies can't race (the side rows were lost now and then on Default's pool).
+    private val chatThread = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "demo-power").apply { isDaemon = true } }
+        .asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + chatThread)
 
-    @After fun tearDown() { scope.cancel() }
+    @After fun tearDown() { scope.cancel(); chatThread.close() }
 
     private fun connected(): GatewayConnection =
         GatewayConnection(GatewayHttp(DemoGateway.account(), onAccountChanged = {}, onRejected = {}), scope, defaultProfile = { "default" }).also { it.start() }
 
     private suspend fun opened(conn: GatewayConnection, id: String, profile: String): ChatSession {
         val chat = ChatSession(id, profile, profile, conn, TranscriptCache(Files.createTempDirectory("demo-power").toFile()), scope)
-        chat.open()
+        withContext(chatThread) { chat.open() }
         withTimeout(10_000) { chat.state.first { !it.loading && chat.runtimeId != null } }
         return chat
     }
@@ -72,8 +77,10 @@ class DemoChatPowerTest {
         val conn = connected()
         assertTrue(conn.awaitReady(10_000))
         val chat = opened(conn, DemoState.ATLAS_CHAT, "default")
-        chat.send("/btw where do the screenshots go?")
-        chat.send("/bg check the site's links")
+        withContext(chatThread) {
+            chat.send("/btw where do the screenshots go?")
+            chat.send("/bg check the site's links")
+        }
         val rows = withTimeout(15_000) {
             // Both results in and both start rows gone: the start row leaves a moment after its result lands.
             chat.state.first { s -> s.messages.count { SideTaskRow.isSideRow(it) } == 2 && s.messages.none { it.text.contains("will show here") } }.messages.filter { SideTaskRow.isSideRow(it) }
