@@ -37,30 +37,38 @@ val LocalChatColors = staticCompositionLocalOf {
     ChatColors(Color.Blue, Color.White, Color.LightGray, Color.Black, Color.LightGray, Color(0xFFE8860C), Color.Red, Color(0xFF2E7D32), Color.Gray)
 }
 
-/** HQ's own palette (spec 06 §2, "Nous" skin): the same colours as the iOS app, not the wallpaper's. */
+/**
+ * HQ's own palette ("Nous" skin), in iOS's system colours as the iPhone app draws them: true black (dark) and white
+ * (light) pages, #1C1C1E / #F2F2F7 raised surfaces, system blue (#0A84FF dark, #007AFF light) as the accent and
+ * iOS's secondary label grey for detail text.
+ */
 private val LightHQ = lightColorScheme(
-    primary = Color(0xFF0053FD), onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCE6FF), onPrimaryContainer = Color(0xFF0040DD),
-    secondary = Color(0xFF0053FD), onSecondary = Color.White,
-    secondaryContainer = Color(0x1F767680), onSecondaryContainer = Color(0xF01F2328),
-    background = Color(0xFFFEFEFE), onBackground = Color(0xF01F2328),
-    surface = Color(0xFFFEFEFE), onSurface = Color(0xF01F2328),
-    surfaceVariant = Color(0xFFF2F2F7), onSurfaceVariant = Color(0xBD1F2328),
+    primary = Color(0xFF007AFF), onPrimary = Color.White,
+    primaryContainer = Color(0xFFDDEBFF), onPrimaryContainer = Color(0xFF0060DF),
+    secondary = Color(0xFF007AFF), onSecondary = Color.White,
+    secondaryContainer = Color(0x1F767680), onSecondaryContainer = Color.Black,
+    tertiary = Color(0xFF007AFF), onTertiary = Color.White,
+    background = Color.White, onBackground = Color.Black,
+    surface = Color.White, onSurface = Color.Black,
+    surfaceVariant = Color(0xFFF2F2F7), onSurfaceVariant = Color(0x993C3C43),
     surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF7F7F9), surfaceContainer = Color(0xFFF2F2F7),
-    surfaceContainerHigh = Color(0xFFEDEDF1), surfaceContainerHighest = Color(0xFFE9E9EB),
+    surfaceContainerHigh = Color(0xFFEBEBF0), surfaceContainerHighest = Color(0xFFE5E5EA),
+    surfaceTint = Color.Transparent,
     outline = Color(0xFFC6C6C8), outlineVariant = Color(0x4A3C3C43),
-    error = Color(0xFFD70015), onError = Color.White,
+    error = Color(0xFFFF3B30), onError = Color.White,
 )
 private val DarkHQ = darkColorScheme(
-    primary = Color(0xFF4A84FE), onPrimary = Color.White,
-    primaryContainer = Color(0xFF1B2F5C), onPrimaryContainer = Color(0xFF0A84FF),
-    secondary = Color(0xFF4A84FE), onSecondary = Color.White,
-    secondaryContainer = Color(0x3D767680), onSecondaryContainer = Color(0xF0E6EDF3),
-    background = Color(0xFF0D1015), onBackground = Color(0xF0E6EDF3),
-    surface = Color(0xFF0D1015), onSurface = Color(0xF0E6EDF3),
-    surfaceVariant = Color(0xFF1C1C1E), onSurfaceVariant = Color(0xBDE6EDF3),
-    surfaceContainerLowest = Color(0xFF0D1015), surfaceContainerLow = Color(0xFF15171C), surfaceContainer = Color(0xFF1C1C1E),
-    surfaceContainerHigh = Color(0xFF26282C), surfaceContainerHighest = Color(0xFF2C2C2E),
+    primary = Color(0xFF0A84FF), onPrimary = Color.White,
+    primaryContainer = Color(0xFF0B2A4D), onPrimaryContainer = Color(0xFF409CFF),
+    secondary = Color(0xFF0A84FF), onSecondary = Color.White,
+    secondaryContainer = Color(0x3D767680), onSecondaryContainer = Color.White,
+    tertiary = Color(0xFF0A84FF), onTertiary = Color.White,
+    background = Color.Black, onBackground = Color.White,
+    surface = Color.Black, onSurface = Color.White,
+    surfaceVariant = Color(0xFF1C1C1E), onSurfaceVariant = Color(0xFF8E8E93),
+    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF111112), surfaceContainer = Color(0xFF1C1C1E),
+    surfaceContainerHigh = Color(0xFF2C2C2E), surfaceContainerHighest = Color(0xFF3A3A3C),
+    surfaceTint = Color.Transparent,
     outline = Color(0xFF38383A), outlineVariant = Color(0x99545458),
     error = Color(0xFFFF453A), onError = Color.White,
 )
@@ -100,6 +108,7 @@ private val hqShapes = androidx.compose.material3.Shapes(
     extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(38.dp),
 )
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HermesTheme(content: @Composable () -> Unit) {
     // Settings › Appearance (System, Light, Dark).
@@ -118,9 +127,9 @@ fun HermesTheme(content: @Composable () -> Unit) {
     val dark = skin.drawsDark(wantsDark)
     val scheme = SkinCatalog.scheme(skin, dark, if (dark) DarkHQ else LightHQ)
     val chat = ChatColors(
-        userBubble = if (skin.id != SkinCatalog.DEFAULT_ID) scheme.primary else if (dark) Color(0xFF3863BF) else Color(0xFF0053FD),
+        userBubble = scheme.primary,
         onUserBubble = scheme.onPrimary,
-        botBubble = if (skin.id != SkinCatalog.DEFAULT_ID) scheme.surfaceContainerHigh else if (dark) Color(0xFF26282C) else Color(0xFFE9E9EB),
+        botBubble = if (skin.id != SkinCatalog.DEFAULT_ID) scheme.surfaceContainerHigh else if (dark) Color(0xFF262628) else Color(0xFFE9E9EB),
         onBotBubble = scheme.onSurface,
         codeBackground = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
         attention = if (dark) Color(0xFFFF9F0A) else Color(0xFFC93400),
@@ -131,9 +140,19 @@ fun HermesTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, typography = hqTypography(), shapes = hqShapes) {
         val base = androidx.compose.ui.platform.LocalDensity.current
         val density = if (uiScale == 100) base else androidx.compose.ui.unit.Density(base.density * uiScale / 100f, base.fontScale)
+        // iOS press feedback: plain clickables grey while held (IosPress); Material's own buttons keep a faint ripple.
+        val press = if (dark) Color(0x2BFFFFFF) else Color(0x1F000000)
         androidx.compose.runtime.CompositionLocalProvider(
             LocalChatColors provides chat, LocalHQDark provides dark, LocalHQSkinned provides (skin.id != SkinCatalog.DEFAULT_ID),
-            androidx.compose.ui.platform.LocalDensity provides density, content = content,
+            androidx.compose.ui.platform.LocalDensity provides density,
+            androidx.compose.foundation.LocalIndication provides net.sitekings.hermeshq.ui.kit.IosPress(press),
+            // Words drawn outside a Surface read in the page's ink, not Compose's default black.
+            androidx.compose.material3.LocalContentColor provides scheme.onBackground,
+            androidx.compose.material3.LocalRippleConfiguration provides androidx.compose.material3.RippleConfiguration(
+                color = scheme.onSurface,
+                rippleAlpha = androidx.compose.material.ripple.RippleAlpha(0.08f, 0.08f, 0.04f, 0.12f),
+            ),
+            content = content,
         )
     }
 }

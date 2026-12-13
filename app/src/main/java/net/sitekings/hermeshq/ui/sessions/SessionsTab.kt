@@ -297,6 +297,7 @@ fun SessionsTab(
     }
 
     val searchesHere = searching && place != SessionsPlace.OtherApps
+    val sessionsList = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(Modifier.fillMaxSize().testTag("sessions.screen")) {
         when (val p = place) {
             SessionsPlace.OtherApps -> PageBar("Other Apps") { place = SessionsPlace.List }
@@ -324,7 +325,7 @@ fun SessionsTab(
                     }
                 }
             } else {
-                LargeTitleHeader("Sessions") {
+                LargeTitleHeader("Sessions", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(sessionsList)) {
                     Box {
                         HeaderCapsule(
                             filterLabel = SessionFilterWords.buttonLabel(filterState),
@@ -395,7 +396,7 @@ fun SessionsTab(
                     val detail = prefs.shownDetail
                     val showBot = botFilter == null && bots.size > 1
                     val byProject = prefs.groupBy == SessionGroupBy.PROJECT || place is SessionsPlace.Project
-                    LazyColumn(Modifier.fillMaxSize().testTag("sessions.list"), contentPadding = PaddingValues(bottom = TabBarClearance)) {
+                    LazyColumn(Modifier.fillMaxSize().testTag("sessions.list"), state = sessionsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
                         // The list keeps its first visible row in place; this fixed top row keeps a list at the top at
                         // the top when Needs You or Working appears above Pinned.
                         item("top") { Spacer(Modifier.fillMaxWidth().height(1.dp)) }

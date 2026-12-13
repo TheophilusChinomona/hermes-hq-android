@@ -103,12 +103,12 @@ internal fun KanbanNewTaskPage(model: AppModel, store: KanbanStore, initialStart
         }
         error?.let { Text(it, color = colors.danger, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(
+            net.sitekings.hermeshq.ui.kit.HQField(
                 title, { title = it }, placeholder = { Text("What needs doing?") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
-            OutlinedTextField(
+            net.sitekings.hermeshq.ui.kit.HQField(
                 details, { details = it }, placeholder = { Text("Details (optional)") }, minLines = 3,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 modifier = Modifier.fillMaxWidth(),
@@ -120,24 +120,19 @@ internal fun KanbanNewTaskPage(model: AppModel, store: KanbanStore, initialStart
             }
             if (assignee.isEmpty()) Text("The task waits until you assign it.", fontSize = 13.sp, color = colors.secondaryText)
             Label("Start In")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("triage", "ready").forEachIndexed { i, s ->
-                    SegmentedButton(selected = start == s, onClick = { start = s }, shape = SegmentedButtonDefaults.itemShape(i, 2)) {
-                        Text(KanbanModel.label(s))
-                    }
-                }
-            }
+            val starts = listOf("triage", "ready")
+            net.sitekings.hermeshq.ui.kit.HQSegments(starts.map { KanbanModel.label(it) }, starts.indexOf(start).coerceAtLeast(0), { start = starts[it] }, Modifier.fillMaxWidth())
             Text(KanbanModel.statusHelp[start] ?: "", fontSize = 13.sp, color = colors.secondaryText)
             Text(
                 if (more) "More Options ▴" else "More Options ▾", color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable { more = !more }.padding(vertical = 8.dp),
             )
             if (more) {
-                OutlinedTextField(
+                net.sitekings.hermeshq.ui.kit.HQField(
                     priority, { priority = it.filter(Char::isDigit).take(2) }, label = { Text("Priority (0–10)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                net.sitekings.hermeshq.ui.kit.HQField(
                     skills, { skills = it }, label = { Text("Skills (comma separated)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
                     modifier = Modifier.fillMaxWidth(),

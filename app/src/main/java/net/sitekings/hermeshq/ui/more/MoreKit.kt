@@ -166,18 +166,19 @@ object MoreGlyphs {
     }
 }
 
-/** A page pushed on More's stack: a round Back, the page's title beside it, its actions on the right. */
+/**
+ * A page pushed on More's stack, as iOS 26 draws one: the round glass Back, the inline title centred, its actions in
+ * glass on the right, over the grouped page (cards on #F2F2F7 in light, #1C1C1E cards on black in dark).
+ */
 @Composable
 fun MorePage(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlassCircleButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", onClick = onBack)
-            Spacer(Modifier.width(14.dp))
-            Text(title, style = HQType.title3.copy(fontSize = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp)), color = HQColors.label,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+    net.sitekings.hermeshq.ui.kit.GroupedColors {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            net.sitekings.hermeshq.ui.kit.GlassNavBar(title, onBack) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+            }
+            content()
         }
-        content()
     }
 }
 

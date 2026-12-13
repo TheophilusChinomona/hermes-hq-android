@@ -260,6 +260,7 @@ internal fun TaskEditor(
             confirmButton = { TextButton(onClick = { time = LocalTime.of(state.hour, state.minute); pickTime = false }) { Text("Done") } },
             dismissButton = { TextButton(onClick = { time = null; pickTime = false }) { Text("No Time") } },
             text = { TimePicker(state) },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(32.dp), containerColor = net.sitekings.hermeshq.ui.kit.HQMenuColors.plate, tonalElevation = 0.dp,
         )
     }
     if (confirmDelete && task != null) {

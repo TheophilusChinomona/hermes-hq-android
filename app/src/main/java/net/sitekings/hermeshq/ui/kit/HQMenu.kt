@@ -245,7 +245,7 @@ private fun MenuRowLayout(
 ) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 42.dp)
-            .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = androidx.compose.material3.ripple(color = HQColors.label), onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = net.sitekings.hermeshq.ui.kit.IosPress(net.sitekings.hermeshq.ui.kit.HQPressColor), onClick = onClick)
             .semantics { role = Role.Button }
             .alpha(if (enabled) 1f else 0.35f)
             .padding(horizontal = HQMenuMetrics.padH, vertical = HQMenuMetrics.rowPadV),
@@ -365,7 +365,7 @@ fun HQMenuTiles(tiles: List<HQMenuTile>) {
         tiles.forEach { t ->
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = !t.disabled, interactionSource = remember { MutableInteractionSource() }, indication = androidx.compose.material3.ripple(color = HQColors.label), onClick = t.onClick)
+                    .clickable(enabled = !t.disabled, interactionSource = remember { MutableInteractionSource() }, indication = net.sitekings.hermeshq.ui.kit.IosPress(net.sitekings.hermeshq.ui.kit.HQPressColor), onClick = t.onClick)
                     .alpha(if (t.disabled) 0.35f else 1f).padding(vertical = 8.dp)
                     .semantics { role = Role.Button },
                 horizontalAlignment = Alignment.CenterHorizontally,

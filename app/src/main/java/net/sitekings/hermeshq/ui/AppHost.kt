@@ -323,12 +323,12 @@ private fun LinkBanner(model: AppModel) {
     )
 }
 
-/** A page opened from More: a round Back over the page. */
+/** A page opened from More: iOS's "‹ More" glass back capsule over the page (which draws its own large title). */
 @Composable
-private fun MorePageFrame(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+private fun MorePageFrame(@Suppress("UNUSED_PARAMETER") title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlassCircleButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", onClick = onBack)
+            net.sitekings.hermeshq.ui.kit.GlassBackButton("More", onBack)
         }
         Box(Modifier.weight(1f)) { content() }
     }

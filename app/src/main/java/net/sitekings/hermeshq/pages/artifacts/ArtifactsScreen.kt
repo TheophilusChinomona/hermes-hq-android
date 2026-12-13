@@ -174,6 +174,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
         null -> {}
     }
 
+    val artifactsList = rememberLazyListState()
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             val pill: @Composable () -> Unit = { if (profiles.size >= 2) ScopePill(model, profiles, if (scopeValid) scopeName else "all") { scopeName = it } }
@@ -182,7 +183,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
                     searching = !searching; if (!searching) query = ""
                 }
             }
-            if (showTitle) net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Artifacts") { pill(); searchButton() }
+            if (showTitle) net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Artifacts", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(artifactsList)) { pill(); searchButton() }
             else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) { pill(); searchButton() }
             SegmentBar(segment) { segment = it }
             if (searching) SearchField(query, { query = it }, "Search artifacts")
@@ -193,7 +194,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
             ) {
                 val shown = matching.filter { segment.kind == null || it.kind == segment.kind }
                 when {
-                    shown.isNotEmpty() -> ArtifactList(model, shown, segment, store, ::open, ::showInChat, ::copy) { segment = Segment.IMAGES }
+                    shown.isNotEmpty() -> ArtifactList(model, shown, segment, store, ::open, ::showInChat, ::copy, artifactsList) { segment = Segment.IMAGES }
                     !state.loaded || (state.refreshing && state.all.isEmpty()) -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                     state.error != null && state.all.isEmpty() -> ErrorState("Couldn’t Load Artifacts. ${state.error}") {
                         store.refresh(profiles, model::ownerName, force = true)
@@ -226,16 +227,13 @@ private fun openExternal(context: android.content.Context, href: String): Boolea
     false
 }
 
-/** iOS's segmented control: a grey capsule track, the chosen segment a lifted capsule. */
+/** iOS's segmented control: a glass capsule, the chosen segment filled with the tint. */
 @Composable
 private fun SegmentBar(segment: Segment, pick: (Segment) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(CircleShape).background(HQColors.fill3).padding(3.dp)) {
-        Segment.entries.forEach { s ->
-            Box(Modifier.weight(1f).height(36.dp).clip(CircleShape).background(if (s == segment) HQColors.glass else Color.Transparent).tap { pick(s) }, Alignment.Center) {
-                Text(s.label, style = HQType.subheadline.copy(fontWeight = if (s == segment) FontWeight.SemiBold else FontWeight.Normal), color = HQColors.label, maxLines = 1)
-            }
-        }
-    }
+    net.sitekings.hermeshq.ui.kit.HQSegments(
+        Segment.entries.map { it.label }, Segment.entries.indexOf(segment), { pick(Segment.entries[it]) },
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), prominent = true,
+    )
 }
 
 @Composable
@@ -264,13 +262,13 @@ private fun ArtifactList(
     open: (ArtifactRecord) -> Unit,
     showInChat: (ArtifactRecord) -> Unit,
     copy: (String) -> Unit,
+    list: androidx.compose.foundation.lazy.LazyListState,
     showAllImages: () -> Unit,
 ) {
     val images = shown.filter { it.kind == ArtifactKind.IMAGE }
     val rows = shown.filter { it.kind != ArtifactKind.IMAGE }
     val gridImages = if (segment == Segment.ALL) images.take(24) else images
     var limit by remember(segment) { mutableStateOf(100) }
-    val list = rememberLazyListState()
     val nearEnd by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 10 } }
     LaunchedEffect(nearEnd, rows.size) { if (nearEnd && limit < rows.size) limit += 100 }
     val days = remember(rows, limit) { groupByDay(rows.take(limit)) }
@@ -460,17 +458,11 @@ private fun TextViewer(store: ArtifactsStore, r: ArtifactRecord, back: () -> Uni
         }
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text("‹ Back", fontSize = 16.sp) }
-            Text(r.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            TextButton(onClick = showInChat) { Text("Chat") }
-        }
+        net.sitekings.hermeshq.ui.kit.GlassNavBar(r.label, onBack = back) { net.sitekings.hermeshq.ui.more.GlassTextButton("Chat", onClick = showInChat) }
         if (markdown) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                listOf(false to "Preview", true to "Source").forEachIndexed { i, (isSource, label) ->
-                    SegmentedButton(selected = source == isSource, onClick = { source = isSource }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
-                }
-            }
+            net.sitekings.hermeshq.ui.kit.HQSegments(
+                listOf("Preview", "Source"), if (source) 1 else 0, { source = it == 1 }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
         }
         val result = loaded
         when {

@@ -560,7 +560,7 @@ private fun ClarifyDock(c: Ask.Clarify, rc: RequestCenter) {
                 }
             }
         }
-        OutlinedTextField(
+        net.sitekings.hermeshq.ui.kit.HQField(
             typed, { typed = it; if (!q.multi && it.isNotBlank()) picks = emptySet() }, Modifier.fillMaxWidth(),
             placeholder = { Text(if (q.choices.isEmpty()) "Your answer" else "Something else") },
         )
@@ -586,12 +586,12 @@ private fun ValueSheet(v: Ask.Value, answer: (String) -> Unit) {
     DockCard {
         Text(v.title, fontWeight = FontWeight.SemiBold)
         if (v.prompt.isNotBlank()) Text(v.prompt, fontSize = 14.sp, color = LocalChatColors.current.secondaryText)
-        if (v.isLogin) OutlinedTextField(
+        if (v.isLogin) net.sitekings.hermeshq.ui.kit.HQField(
             identifier, { identifier = it }, Modifier.fillMaxWidth().padding(top = 6.dp), singleLine = true,
             label = { Text("Email or username") }, placeholder = { Text("you@example.com") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
         )
-        OutlinedTextField(
+        net.sitekings.hermeshq.ui.kit.HQField(
             value, { value = it }, Modifier.fillMaxWidth().padding(top = 6.dp), singleLine = true,
             label = if (v.isLogin) ({ Text("Password") }) else null,
             visualTransformation = if (v.isCode) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),

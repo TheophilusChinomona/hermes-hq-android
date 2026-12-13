@@ -666,8 +666,8 @@ private fun AddKeyDialog(provider: String, placeholder: String, onDismiss: () ->
         title = { Text("$provider API Key") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(label, { label = it }, singleLine = true, placeholder = { Text("Label (e.g. Backup API Key)") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
+                net.sitekings.hermeshq.ui.kit.HQField(label, { label = it }, singleLine = true, placeholder = { Text("Label (e.g. Backup API Key)") }, modifier = Modifier.fillMaxWidth())
+                net.sitekings.hermeshq.ui.kit.HQField(
                     key, { key = it }, singleLine = true, placeholder = { Text(placeholder) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
@@ -692,7 +692,7 @@ private fun AddAccountDialog(providerId: String, name: String, host: String, onD
         title = { Text("Add $name Account") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(label, { label = it }, singleLine = true, placeholder = { Text("Nickname (e.g. Work, Personal)") }, modifier = Modifier.fillMaxWidth())
+                net.sitekings.hermeshq.ui.kit.HQField(label, { label = it }, singleLine = true, placeholder = { Text("Nickname (e.g. Work, Personal)") }, modifier = Modifier.fillMaxWidth())
                 Text(command, style = HQType.body, color = HQColors.label)
                 if (onTerminal != null) {
                     Text("Sign In in Terminal", style = HQType.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = HQColors.tint,
@@ -800,7 +800,7 @@ private fun OAuthSignInSheet(
                     group("step2", header = "Step 2 · Finish Sign-In",
                         footer = "If the browser redirects back to $host automatically, this sheet finishes on its own. Otherwise paste the callback URL or authorization code above.") {
                         // A pasted code is a credential: masked, sent once, never logged.
-                        OutlinedTextField(
+                        net.sitekings.hermeshq.ui.kit.HQField(
                             pasted, { pasted = it }, singleLine = true, placeholder = { Text("Paste callback URL or code") },
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

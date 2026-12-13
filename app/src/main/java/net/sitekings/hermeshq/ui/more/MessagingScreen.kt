@@ -270,16 +270,16 @@ internal data class MoreDialog(val title: String, val body: String, val action: 
 
 @Composable
 internal fun MoreConfirm(d: MoreDialog, dismiss: () -> Unit) {
-    AlertDialog(
+    net.sitekings.hermeshq.ui.kit.HQAlertDialog(
         onDismissRequest = dismiss,
         title = { Text(d.title) },
         text = { Text(d.body) },
         confirmButton = {
-            TextButton({ dismiss(); d.onConfirm?.invoke() }) {
-                Text(d.action ?: "OK", color = if (d.destructive) HQColors.red else HQColors.tint, fontWeight = FontWeight.SemiBold)
+            net.sitekings.hermeshq.ui.kit.HQAlertButton({ dismiss(); d.onConfirm?.invoke() }) {
+                Text(d.action ?: "OK", color = if (d.destructive) HQColors.red else HQColors.tintText, fontWeight = FontWeight.SemiBold)
             }
         },
-        dismissButton = if (d.action != null) ({ TextButton(dismiss) { Text("Cancel") } }) else null,
+        dismissButton = if (d.action != null) ({ net.sitekings.hermeshq.ui.kit.HQAlertButton(dismiss) { Text("Cancel") } }) else null,
     )
 }
 

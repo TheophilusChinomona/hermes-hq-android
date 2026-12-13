@@ -186,7 +186,7 @@ internal fun BotInfoTilesRow(tiles: List<BotInfoTileRules.Tile>, screenKind: Scr
             Column(
                 Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(SettingsColors.card)
                     .clickable(enabled = !t.disabled, interactionSource = remember { MutableInteractionSource() },
-                        indication = androidx.compose.material3.ripple(color = HQColors.label)) { onTap(t.id) }
+                        indication = net.sitekings.hermeshq.ui.kit.IosPress(net.sitekings.hermeshq.ui.kit.HQPressColor)) { onTap(t.id) }
                     .alpha(if (t.disabled) 0.35f else 1f).padding(vertical = 10.dp)
                     .semantics { role = Role.Button; t.value?.let { stateDescription = it } },
                 horizontalAlignment = Alignment.CenterHorizontally,

@@ -78,8 +78,8 @@ internal fun JobDetailScreen(
     val jobState = JobWords.jobState(job)
     val scriptOnly = JobWords.jobIsScriptOnly(job)
 
-    Column(Modifier.fillMaxSize()) {
-        JobsPageBar("", onBack) { TextButton(onClick = onEdit) { Text("Edit") } }
+    net.sitekings.hermeshq.ui.kit.GroupedColors { Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        JobsPageBar("", onBack) { net.sitekings.hermeshq.ui.more.GlassTextButton("Edit", onClick = onEdit) }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             item("header") {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -183,7 +183,7 @@ internal fun JobDetailScreen(
                 ) { Text("Delete Job", color = colors.danger, fontSize = 16.sp) }
             }
         }
-    }
+    } }
 }
 
 @Composable

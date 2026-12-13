@@ -138,14 +138,14 @@ internal fun JobEditorScreen(
             if (scriptOnly) {
                 Text(JobEditor.SCRIPT_NOTE, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             } else {
-                OutlinedTextField(
+                net.sitekings.hermeshq.ui.kit.HQField(
                     form.prompt, { form = form.copy(prompt = it) }, enabled = !saving, minLines = 3,
                     placeholder = { Text(JobEditor.PROMPT_PLACEHOLDER) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
             }
             EditorHeader("Name", trailing = "Optional")
-            OutlinedTextField(
+            net.sitekings.hermeshq.ui.kit.HQField(
                 form.name, { form = form.copy(name = it) }, enabled = !saving, singleLine = true,
                 placeholder = { Text(JobEditor.suggestedName(form) ?: JobEditor.NAME_PLACEHOLDER) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -221,14 +221,14 @@ private fun BotPicker(bots: List<Bot>, profile: String, enabled: Boolean, onPick
 private fun ScheduleControls(form: JobForm, saving: Boolean, uses24Hour: Boolean, onChange: (JobForm) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         JobFrequency.entries.forEach { f ->
-            FilterChip(selected = form.frequency == f, onClick = { onChange(JobEditor.setFrequency(form, f)) }, enabled = !saving, label = { Text(f.title) })
+            net.sitekings.hermeshq.ui.kit.HQChip(f.title, selected = form.frequency == f) { if (!saving) onChange(JobEditor.setFrequency(form, f)) }
         }
     }
     val fields = JobEditor.fields(form)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         when (form.frequency) {
             JobFrequency.CUSTOM -> {
-                OutlinedTextField(
+                net.sitekings.hermeshq.ui.kit.HQField(
                     form.schedule, { onChange(form.copy(schedule = it)) }, enabled = !saving, singleLine = true,
                     label = { Text("Custom Schedule") }, placeholder = { Text(JobSchedule.CUSTOM_PLACEHOLDER) },
                     modifier = Modifier.fillMaxWidth(),
@@ -243,7 +243,7 @@ private fun ScheduleControls(form: JobForm, saving: Boolean, uses24Hour: Boolean
                 if (form.frequency == JobFrequency.WEEKLY) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(1, 2, 3, 4, 5, 6, 0).forEach { d ->
-                            FilterChip(selected = d in fields.weekdays, onClick = { onChange(JobEditor.toggleWeekday(form, d)) }, enabled = !saving, label = { Text(JobWords.shortDays[d]) })
+                            net.sitekings.hermeshq.ui.kit.HQChip(JobWords.shortDays[d], selected = d in fields.weekdays) { if (!saving) onChange(JobEditor.toggleWeekday(form, d)) }
                         }
                     }
                 }

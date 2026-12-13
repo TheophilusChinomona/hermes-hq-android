@@ -299,7 +299,7 @@ fun TextEditDialog(
         text = {
             Column {
                 help?.let { Text(it, fontSize = 14.sp, color = LocalChatColors.current.secondaryText, modifier = Modifier.padding(bottom = 8.dp)) }
-                OutlinedTextField(
+                net.sitekings.hermeshq.ui.kit.HQField(
                     value = text, onValueChange = { text = it }, singleLine = !multiline,
                     minLines = if (multiline) 4 else 1, maxLines = if (multiline) 12 else 1,
                     placeholder = placeholder?.let { { Text(it) } },

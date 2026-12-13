@@ -180,8 +180,9 @@ fun BotsScreen(
         }
     }
 
+    val botsList = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
-        LargeTitleHeader("Bots") {
+        LargeTitleHeader("Bots", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(botsList)) {
             Row(Modifier.height(44.dp).glass(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     CapsuleButton(Icons.AutoMirrored.Rounded.Sort, "Filter", active = activity != BotActivity.ALL) { filterOpen = true }
@@ -229,7 +230,7 @@ fun BotsScreen(
             roster.loading && roster.bots.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
             roster.bots.isEmpty() && roster.error != null -> ErrorState(roster.error!!) { model.refreshRoster() }
             roster.bots.isEmpty() -> EmptyState("No Bots Yet", "Create a Hermes profile on your computer and it shows up here.")
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = TabBarClearance)) {
+            else -> LazyColumn(Modifier.fillMaxSize(), state = botsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
                 if (roster.error != null) item { StaleCard(roster.error!!) { model.refreshRoster() } }
                 if (pinned.isNotEmpty() && pinnedLook == PinnedLook.FACES) item("pinned") {
                     LazyRow(

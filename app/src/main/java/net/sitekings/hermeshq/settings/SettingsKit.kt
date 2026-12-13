@@ -255,8 +255,8 @@ fun LazyListScope.card(key: String? = null, header: String? = null, footer: Stri
 }
 
 /**
- * The settings alert (in place of Material's AlertDialog): a centred rounded glass card, as iOS alerts and menus are,
- * with the title, the body, then the buttons on the trailing edge.
+ * The settings alert (in place of Material's AlertDialog): iOS 26's alert ([net.sitekings.hermeshq.ui.kit.HQAlertDialog]),
+ * a centred rounded plate with the title, the body and its buttons as capsules side by side.
  */
 @Composable
 fun HQAlert(
@@ -266,22 +266,18 @@ fun HQAlert(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
 ) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismissRequest, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(
-            Modifier.padding(horizontal = 28.dp).widthIn(max = 340.dp).fillMaxWidth().clip(RoundedCornerShape(CARD_CORNER))
-                .background(HQColors.glass.compositeOver(androidx.compose.material3.MaterialTheme.colorScheme.surface))
-                .padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 8.dp),
-        ) {
-            title?.let {
-                androidx.compose.material3.ProvideTextStyle(HQType.headline.copy(color = HQColors.label)) { Box(Modifier.padding(end = 8.dp, bottom = 8.dp)) { it() } }
-            }
-            text?.let {
-                androidx.compose.material3.ProvideTextStyle(HQType.subheadline.copy(color = HQColors.label)) { Box(Modifier.weight(1f, fill = false).padding(end = 8.dp)) { it() } }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                dismissButton?.invoke()
-                confirmButton()
-            }
-        }
+    net.sitekings.hermeshq.ui.kit.HQAlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = { AlertCapsule(confirmButton) },
+        dismissButton = dismissButton?.let { d -> { AlertCapsule(d) } },
+        title = title, text = text,
+    )
+}
+
+/** A caller's button (a TextButton) set in the alert's grey capsule, as iOS 26 draws an alert's buttons. */
+@Composable
+private fun AlertCapsule(button: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(HQColors.fill3), contentAlignment = Alignment.Center) {
+        button()
     }
 }

@@ -172,11 +172,14 @@ fun MoreHub(model: AppModel, toolRows: List<String>, open: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     fun browse(url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
-    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentPadding = PaddingValues(bottom = TabBarClearance)) {
-        item {
-            if (searching) SearchBar(query, { query = it }) { searching = false; query = "" }
-            else LargeTitleHeader("More") { GlassCircleButton(Icons.Filled.Search, "Search More") { searching = true } }
-        }
+    val hubList = androidx.compose.foundation.lazy.rememberLazyListState()
+    net.sitekings.hermeshq.ui.kit.GroupedColors {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    if (searching) SearchBar(query, { query = it }) { searching = false; query = "" }
+    else LargeTitleHeader("More", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(hubList)) {
+        GlassCircleButton(Icons.Filled.Search, "Search More") { searching = true }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = hubList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
         if (searching) {
             val hits = searchRows(sections, query)
             if (query.isNotBlank()) item {
@@ -208,6 +211,8 @@ fun MoreHub(model: AppModel, toolRows: List<String>, open: (String) -> Unit) {
                 LinkPill("Discord", Icons.Filled.Forum) { browse(MoreLinks.DISCORD) }
             }
         }
+    }
+    }
     }
 }
 

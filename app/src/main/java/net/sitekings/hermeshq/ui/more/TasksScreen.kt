@@ -175,7 +175,7 @@ fun TasksScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
         TasksRoute.Goals -> GoalsPage(store, ::pop)
     }
     st.notice?.let { n ->
-        AlertDialog(onDismissRequest = store::clearNotice, confirmButton = { TextButton(onClick = store::clearNotice) { Text("OK") } },
+        net.sitekings.hermeshq.ui.kit.HQAlertDialog(onDismissRequest = store::clearNotice, confirmButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onClick = store::clearNotice) { Text("OK") } },
             title = { Text("Tasks") }, text = { Text(n) })
     }
 }
@@ -585,7 +585,7 @@ private fun GoalRow(g: TodoGoal, open: Int) {
 @Composable
 internal fun NameDialog(title: String, start: String, confirm: String, dismiss: () -> Unit, done: (String) -> Unit) {
     var text by remember { mutableStateOf(start) }
-    AlertDialog(
+    net.sitekings.hermeshq.ui.kit.HQAlertDialog(
         onDismissRequest = dismiss, title = { Text(title) },
         text = {
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(HQColors.fill3).padding(12.dp)) {
@@ -593,17 +593,17 @@ internal fun NameDialog(title: String, start: String, confirm: String, dismiss: 
                 BasicTextField(text, { text = it }, singleLine = true, textStyle = HQType.body.copy(color = HQColors.label), cursorBrush = SolidColor(HQColors.tint), modifier = Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { TextButton(onClick = { done(text) }, enabled = text.isNotBlank()) { Text(confirm) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+        confirmButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onClick = { done(text) }, enabled = text.isNotBlank()) { Text(confirm) } },
+        dismissButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onClick = dismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
 internal fun ConfirmDialog(title: String, body: String, confirm: String, dismiss: () -> Unit, done: () -> Unit) {
-    AlertDialog(
+    net.sitekings.hermeshq.ui.kit.HQAlertDialog(
         onDismissRequest = dismiss, title = { Text(title) }, text = { Text(body) },
-        confirmButton = { TextButton(onClick = done) { Text(confirm, color = HQColors.red) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+        confirmButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onClick = done) { Text(confirm, color = HQColors.red) } },
+        dismissButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onClick = dismiss) { Text("Cancel") } },
     )
 }
 

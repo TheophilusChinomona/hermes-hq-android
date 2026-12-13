@@ -437,16 +437,6 @@ private fun swatch(c: String): Color = when (c) {
 internal fun Segmented(title: String?, options: List<String>, labels: Map<String, String>, selected: String, onPick: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
         title?.let { Text(it, style = HQType.body, color = HQColors.label, modifier = Modifier.padding(bottom = 6.dp)) }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(HQColors.fill3).padding(2.dp)) {
-            options.forEach { o ->
-                val on = o == selected
-                Box(
-                    Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp))
-                        .background(if (on) SettingsColors.card else Color.Transparent)
-                        .clickable { onPick(o) }.semantics { this.selected = on },
-                    Alignment.Center,
-                ) { Text(labels[o] ?: o, style = if (on) HQType.headline else HQType.subheadline, color = HQColors.label, maxLines = 1) }
-            }
-        }
+        net.sitekings.hermeshq.ui.kit.HQSegments(options.map { labels[it] ?: it }, options.indexOf(selected), { onPick(options[it]) }, Modifier.fillMaxWidth())
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -186,29 +187,29 @@ internal fun HQAlert(
 
 data class AlertButton(val label: String, val bold: Boolean = false, val destructive: Boolean = false, val enabled: Boolean = true, val onClick: () -> Unit)
 
-/** The alert's card on its own (screenshots draw it without a window). */
+/** The alert's card on its own (screenshots draw it without a window): iOS 26's rounded plate with capsule buttons. */
 @Composable
 internal fun AlertCard(title: String, message: String?, buttons: List<AlertButton>, content: (@Composable ColumnScope.() -> Unit)? = null) {
-    Column(Modifier.width(290.dp).clip(RoundedCornerShape(16.dp)).background(if (LocalHQDark.current) Color(0xF22C2C2E) else Color(0xF7F5F5F7))) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 19.dp, bottom = 15.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, style = HQType.headline, color = HQColors.label, textAlign = TextAlign.Center)
-            message?.let {
-                Spacer(Modifier.height(4.dp))
-                Text(it, style = HQType.footnote, color = HQColors.label, textAlign = TextAlign.Center)
-            }
-            content?.let { Spacer(Modifier.height(12.dp)); it() }
+    val shape = RoundedCornerShape(32.dp)
+    Column(
+        Modifier.padding(horizontal = 36.dp).width(300.dp).shadow(24.dp, shape).clip(shape).background(net.sitekings.hermeshq.ui.kit.HQMenuColors.plate)
+            .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = HQType.headline, color = HQColors.label, textAlign = TextAlign.Center)
+        message?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, style = HQType.subheadline, color = HQColors.label, textAlign = TextAlign.Center)
         }
-        HorizontalDivider(thickness = 0.5.dp, color = HQColors.separator)
+        content?.let { Spacer(Modifier.height(12.dp)); it() }
+        Spacer(Modifier.height(18.dp))
         if (buttons.size == 2) {
-            Row(Modifier.fillMaxWidth().height(44.dp)) {
-                AlertButtonView(buttons[0], Modifier.weight(1f).fillMaxHeight())
-                Box(Modifier.width(0.5.dp).height(44.dp).background(HQColors.separator))
-                AlertButtonView(buttons[1], Modifier.weight(1f).fillMaxHeight())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                buttons.forEach { AlertButtonView(it, Modifier.weight(1f)) }
             }
         } else {
-            buttons.forEachIndexed { i, b ->
-                if (i > 0) HorizontalDivider(thickness = 0.5.dp, color = HQColors.separator)
-                AlertButtonView(b, Modifier.fillMaxWidth().height(44.dp))
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                buttons.forEach { AlertButtonView(it, Modifier.fillMaxWidth()) }
             }
         }
     }
@@ -216,10 +217,14 @@ internal fun AlertCard(title: String, message: String?, buttons: List<AlertButto
 
 @Composable
 private fun AlertButtonView(b: AlertButton, modifier: Modifier) {
-    Box(modifier.tap(enabled = b.enabled, onClick = b.onClick), Alignment.Center) {
+    Box(
+        modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(HQColors.fill3).tap(enabled = b.enabled, onClick = b.onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        Alignment.Center,
+    ) {
         Text(
-            b.label, style = HQType.body.copy(fontWeight = if (b.bold) FontWeight.SemiBold else FontWeight.Normal),
-            color = when { !b.enabled -> HQColors.label3; b.destructive -> HQColors.red; else -> HQColors.tintText },
+            b.label, style = (if (b.bold) HQType.headline else HQType.body).copy(textAlign = TextAlign.Center),
+            color = when { !b.enabled -> HQColors.label3; b.destructive -> HQColors.red; b.bold -> HQColors.tintText; else -> HQColors.label },
         )
     }
 }
@@ -264,23 +269,7 @@ internal fun ErrorText(text: String) {
     Text(text, style = HQType.footnote, color = HQColors.red, modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp))
 }
 
-/** A segmented control (iOS): equal segments in a grey capsule, the chosen one raised white. */
+/** A segmented control (iOS): equal segments in a grey capsule, the chosen one raised. */
 @Composable
-internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(34.dp).clip(RoundedCornerShape(9.dp)).background(HQColors.fill3).padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        options.forEachIndexed { i, label ->
-            val on = i == selected
-            Box(
-                Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(7.dp))
-                    .background(if (on) (if (LocalHQDark.current) Color(0xFF636366) else Color.White) else Color.Transparent)
-                    .tap { onSelect(i) },
-                Alignment.Center,
-            ) {
-                Text(label, style = HQType.footnote.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium), color = HQColors.label, maxLines = 1)
-            }
-        }
-    }
-}
+internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) =
+    net.sitekings.hermeshq.ui.kit.HQSegments(options, selected, onSelect, Modifier.fillMaxWidth().padding(horizontal = 16.dp))

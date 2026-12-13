@@ -240,7 +240,7 @@ private fun KanbanBoardPage(
     }
 
     Column(Modifier.fillMaxSize()) {
-        net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Kanban") {
+        net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Kanban", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(list)) {
             net.sitekings.hermeshq.ui.kit.GlassActions(
                 androidx.compose.material.icons.Icons.Outlined.Info to ("About Kanban" to { showHelp = true }),
                 androidx.compose.material.icons.Icons.Rounded.Add to ("New Task" to { newTask(if (status == "ready") "ready" else "triage") }),
@@ -534,7 +534,7 @@ private fun RenameBoardDialog(meta: KanbanBoardMeta, dismiss: () -> Unit, save: 
     HQAlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Rename Board") },
-        text = { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }) },
+        text = { net.sitekings.hermeshq.ui.kit.HQField(name, { name = it }, singleLine = true, label = { Text("Name") }) },
         confirmButton = { HQAlertButton(onClick = { save(name) }, enabled = name.isNotBlank()) { Text("Rename") } },
         dismissButton = { HQAlertButton(onClick = dismiss) { Text("Cancel") } },
     )

@@ -1,4 +1,5 @@
 package net.sitekings.hermeshq.pages.kanban
+import androidx.compose.material.icons.rounded.MoreHoriz
 import net.sitekings.hermeshq.ui.kit.HQMenu
 import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQMenuDivider
@@ -153,11 +154,9 @@ internal fun KanbanTaskPage(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text("‹ Back", fontSize = 16.sp) }
-            Text("Task", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        net.sitekings.hermeshq.ui.kit.GlassNavBar("Task", onBack = back) {
             Box {
-                TextButton(onClick = { menu = true }, enabled = detail != null) { Text("⋯", fontSize = 20.sp) }
+                net.sitekings.hermeshq.ui.kit.GlassCircleButton(androidx.compose.material.icons.Icons.Rounded.MoreHoriz, "More") { if (detail != null) menu = true }
                 val t = detail?.task
                 HQMenu(expanded = menu && t != null, onDismissRequest = { menu = false }) {
                     if (t != null) {
@@ -290,7 +289,7 @@ private fun TaskBody(
             Group {
                 val draft = editing
                 if (draft != null) {
-                    OutlinedTextField(draft, { editing = it }, minLines = 8, modifier = Modifier.fillMaxWidth().padding(12.dp))
+                    net.sitekings.hermeshq.ui.kit.HQField(draft, { editing = it }, minLines = 8, modifier = Modifier.fillMaxWidth().padding(12.dp))
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { editing = null }) { Text("Cancel") }
                         TextButton(onClick = {
@@ -350,7 +349,7 @@ private fun TaskBody(
             onDismissRequest = { otherPriority = false },
             title = { Text("Priority") },
             text = {
-                OutlinedTextField(text, { text = it.filter(Char::isDigit).take(4) }, singleLine = true,
+                net.sitekings.hermeshq.ui.kit.HQField(text, { text = it.filter(Char::isDigit).take(4) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), label = { Text("Higher goes first") })
             },
             confirmButton = {
@@ -390,9 +389,10 @@ private fun LazyListScope.history(
         Column {
             Header("History")
             if (tabs.size > 1) {
-                SecondaryScrollableTabRow(selectedTabIndex = tabs.indexOfFirst { it.first == shown }, edgePadding = 16.dp) {
-                    tabs.forEach { (key, label) -> Tab(selected = key == shown, onClick = { setTab(key) }, text = { Text(label) }) }
-                }
+                net.sitekings.hermeshq.ui.kit.HQSegments(
+                    tabs.map { it.second }, tabs.indexOfFirst { it.first == shown }.coerceAtLeast(0), { setTab(tabs[it].first) },
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
         }
     }
@@ -405,7 +405,7 @@ private fun LazyListScope.history(
                 val runningNow = t.status == "running"
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
+                        net.sitekings.hermeshq.ui.kit.HQField(
                             comment, setComment, modifier = Modifier.weight(1f),
                             placeholder = { Text(if (runningNow) "Message the bot working on this" else "Add a comment") },
                         )

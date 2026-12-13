@@ -2,6 +2,8 @@ package net.sitekings.hermeshq.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -282,14 +284,12 @@ private fun SoulEditorScreen(api: SettingsApi, name: String, onClose: () -> Unit
         }
     }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            navigationIcon = { TextButton(onClick = { back() }) { Text("‹ Back", fontSize = 16.sp) } },
-            title = { Text("Instructions") },
-            actions = { TextButton(onClick = { save() }, enabled = changed && !saving) { Text(if (saving) "Saving…" else "Save") } },
-        )
-    }) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad)) {
+    // iOS's edit page: Back · Instructions · Save, over the grouped page.
+    Column(Modifier.fillMaxSize().background(SettingsColors.page)) {
+        net.sitekings.hermeshq.ui.kit.GlassNavBar("Instructions", onBack = { back() }) {
+            BarButton(if (saving) "Saving…" else "Save", enabled = changed && !saving, prominent = true) { save() }
+        }
+        Column(Modifier.fillMaxSize()) {
             saveError?.let { FailureCard(it, onRetry = { save() }, onDismiss = { saveError = null }) }
             when {
                 unsupported -> SectionFooter("Your gateway’s Hermes can’t edit instructions from here yet.")
@@ -297,11 +297,15 @@ private fun SoulEditorScreen(api: SettingsApi, name: String, onClose: () -> Unit
                 original == null -> LoadingRow()
                 else -> {
                     SectionFooter("What $name is told about who it is and how to work. Changes apply to its next chat.")
-                    OutlinedTextField(
-                        value = text, onValueChange = { text = it }, enabled = !saving,
-                        placeholder = { Text("This bot has no instructions yet. What you write here tells the bot who it is.") },
-                        modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                    SettingsCard(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Box(Modifier.fillMaxSize().padding(16.dp)) {
+                            if (text.isEmpty()) Text("This bot has no instructions yet. What you write here tells the bot who it is.", style = net.sitekings.hermeshq.ui.kit.HQType.body, color = net.sitekings.hermeshq.ui.kit.HQColors.label3)
+                            androidx.compose.foundation.text.BasicTextField(
+                                text, { text = it }, enabled = !saving, textStyle = net.sitekings.hermeshq.ui.kit.HQType.body.copy(color = net.sitekings.hermeshq.ui.kit.HQColors.label),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(net.sitekings.hermeshq.ui.kit.HQColors.tint), modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
                 }
             }
         }

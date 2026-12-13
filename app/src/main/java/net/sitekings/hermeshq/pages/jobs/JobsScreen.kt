@@ -212,7 +212,8 @@ private fun JobsList(
 
     Column(Modifier.fillMaxSize()) {
         var searching by remember { mutableStateOf(false) }
-        net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Jobs") {
+        val jobsList = androidx.compose.foundation.lazy.rememberLazyListState()
+        net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Jobs", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(jobsList)) {
             if (bots.size >= 2) { ScopePill(bots, state.scope, onPick = { store.setScope(it) }); Spacer(Modifier.width(8.dp)) }
             net.sitekings.hermeshq.ui.kit.GlassActions(
                 androidx.compose.material.icons.Icons.Rounded.Search to ("Search" to { searching = !searching; if (!searching) query = "" }),
@@ -226,7 +227,7 @@ private fun JobsList(
             state.jobs.isEmpty() -> EmptyState("No Jobs", "Jobs run a prompt${scopeBot?.let { " for ${it.name}" } ?: ""} on a schedule. Tap + to make one.")
             shown.isEmpty() -> EmptyState("No Results for “${query.trim()}”", "Check the spelling, or try another word.")
             else -> PullToRefreshBox(isRefreshing = state.loading, onRefresh = { store.refresh() }, modifier = Modifier.fillMaxSize()) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = net.sitekings.hermeshq.ui.TabBarClearance)) {
+                LazyColumn(Modifier.fillMaxSize(), state = jobsList, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = net.sitekings.hermeshq.ui.TabBarClearance)) {
                     if (state.error != null) item("stale") {
                         Text(
                             "Couldn’t refresh. Showing what was saved.", fontSize = 13.sp, color = colors.secondaryText,
@@ -433,12 +434,7 @@ private fun JobActionDialogs(actions: JobActionsState, titleOf: (CronJob) -> Str
     }
 }
 
-/** A bar for the pushed pages: Back on the left, an optional trailing action. */
+/** A bar for the pushed pages (iOS 26): the round glass Back, the title centred, an optional trailing action. */
 @Composable
-internal fun JobsPageBar(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onBack) { Text("‹ Back", fontSize = 16.sp) }
-        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        trailing()
-    }
-}
+internal fun JobsPageBar(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) =
+    net.sitekings.hermeshq.ui.kit.GlassNavBar(title.ifEmpty { null }, onBack) { trailing() }

@@ -26,15 +26,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +63,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 /**
  * HQ's iOS look on Android (upstream spec 06 and the README screenshots): iOS type sizes, glass capsules and
@@ -72,22 +82,28 @@ object HQType {
     val caption2 = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium)
 }
 
-/** Tokens from spec 06 §2 that Material has no slot for. */
+/** Tokens from spec 06 §2 that Material has no slot for: iOS's system colours (label, fill, separator, glass). */
 object HQColors {
+    private val dark @Composable get() = net.sitekings.hermeshq.ui.LocalHQDark.current
+    private val skinned @Composable get() = net.sitekings.hermeshq.ui.LocalHQSkinned.current
     val tint @Composable get() = MaterialTheme.colorScheme.primary
-    val tintText @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQSkinned.current) MaterialTheme.colorScheme.primary
-        else if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0xFF0A84FF) else Color(0xFF0040DD)
+    val tintText @Composable get() = MaterialTheme.colorScheme.primary
     val label @Composable get() = MaterialTheme.colorScheme.onSurface
     val label2 @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-    val label3 @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0x5CE6EDF3) else Color(0x5C1F2328)
-    val fill @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0x52787880) else Color(0x29787880)
-    val fill3 @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0x3D767680) else Color(0x1F767680)
-    val separator @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0x99545458) else Color(0x4A3C3C43)
-    val red @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0xFFFF453A) else Color(0xFFD70015)
-    val orange @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0xFFFF9F0A) else Color(0xFFC93400)
+    /** iOS tertiaryLabel (placeholders, disabled words, chevrons); a skin's ink at the same share. */
+    val label3 @Composable get() = if (skinned) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+        else if (dark) Color(0x4DEBEBF5) else Color(0x4D3C3C43)
+    val fill @Composable get() = if (dark) Color(0x5C787880) else Color(0x33787880)
+    val fill3 @Composable get() = if (dark) Color(0x3D767680) else Color(0x1F767680)
+    val separator @Composable get() = if (dark) Color(0x99545458) else Color(0x4A3C3C43)
+    val red @Composable get() = if (dark) Color(0xFFFF453A) else Color(0xFFFF3B30)
+    val orange @Composable get() = if (dark) Color(0xFFFF9F0A) else Color(0xFFC93400)
     val badge = Color(0xFFFF3B30)
-    val glass @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0xE62A2C31) else Color(0xEBFFFFFF)
-    val glassEdge @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0x1FFFFFFF) else Color(0x14000000)
+    /** iOS 26 Liquid Glass without a live backdrop blur: a translucent plate over the page. */
+    val glass @Composable get() = if (dark) Color(0xE0262628) else Color(0xE6FFFFFF)
+    val glassEdge @Composable get() = if (dark) Color(0x24FFFFFF) else Color(0x14000000)
+    /** The chosen segment's or tab's soft pill inside a glass capsule. */
+    val glassSelected @Composable get() = if (dark) Color(0x2EFFFFFF) else Color(0x14000000)
 }
 
 /** A frosted surface: translucent fill, hairline edge and a soft shadow, like iOS 26's glass controls. */
@@ -98,11 +114,52 @@ fun Modifier.glass(shape: Shape, elevation: Dp = 6.dp): Modifier = this
     .background(HQColors.glass)
     .border(0.5.dp, HQColors.glassEdge, shape)
 
+/** The grey a pressed row or button takes on iOS (a cell's highlight), over whatever it is drawn on. */
+val HQPressColor @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0x2BFFFFFF) else Color(0x1F000000)
+
+/**
+ * iOS's press feedback in place of Material's ripple: the pressed element greys at once and fades back on release,
+ * clipped to whatever shape the element is clipped to. HermesTheme makes it the app's default indication.
+ */
+data class IosPress(val color: Color) : androidx.compose.foundation.IndicationNodeFactory {
+    override fun create(interactionSource: androidx.compose.foundation.interaction.InteractionSource): androidx.compose.ui.node.DelegatableNode =
+        PressDimNode(interactionSource, color)
+}
+
+private class PressDimNode(
+    private val interactions: androidx.compose.foundation.interaction.InteractionSource,
+    private val color: Color,
+) : Modifier.Node(), androidx.compose.ui.node.DrawModifierNode {
+    private val shade = androidx.compose.animation.core.Animatable(0f)
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            var held = 0
+            interactions.interactions.collect { i ->
+                when (i) {
+                    is androidx.compose.foundation.interaction.PressInteraction.Press -> held++
+                    is androidx.compose.foundation.interaction.PressInteraction.Release,
+                    is androidx.compose.foundation.interaction.PressInteraction.Cancel -> held = (held - 1).coerceAtLeast(0)
+                    else -> return@collect
+                }
+                val on = held > 0
+                launch { shade.animateTo(if (on) 1f else 0f, androidx.compose.animation.core.tween(if (on) 40 else 260)) }
+            }
+        }
+    }
+
+    override fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.draw() {
+        drawContent()
+        val a = shade.value
+        if (a > 0f) drawRect(color.copy(alpha = color.alpha * a))
+    }
+}
+
 /** A press without Material's ripple: the iOS-style dim. */
 @Composable
 fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier = this.clickable(
     interactionSource = remember { MutableInteractionSource() },
-    indication = ripple(bounded = true, color = HQColors.label2),
+    indication = IosPress(HQPressColor),
     enabled = enabled, onClick = onClick,
 )
 
@@ -126,15 +183,120 @@ fun GlassActions(vararg actions: Pair<ImageVector, Pair<String, () -> Unit>>) {
     }
 }
 
-/** A list page's header: the large title, with its action capsule on the right. */
+/**
+ * Paints [content] as an iOS grouped page: `background` becomes the grouped page and `surfaceContainer` the card on
+ * it (white cards on #F2F2F7 in light, #1C1C1E on black in dark; a skin keeps its own pair), so pages built on the
+ * scheme's colours read like the iPhone's Settings.
+ */
 @Composable
-fun LargeTitleHeader(title: String, actions: @Composable RowScope.() -> Unit = {}) {
+fun GroupedColors(content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val indication = androidx.compose.foundation.LocalIndication.current
+    val page = net.sitekings.hermeshq.settings.SettingsColors.page
+    val card = net.sitekings.hermeshq.settings.SettingsColors.card
+    MaterialTheme(colorScheme = scheme.copy(background = page, surfaceContainer = card), typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides indication, content = content)
+    }
+}
+
+/**
+ * A list page's header: the large title, with its action capsule on the right. Once the list under it scrolls
+ * ([collapsed], from [rememberTitleCollapsed]) the large title folds into iOS's inline title, centred and 17 pt, and
+ * the bar shrinks to the standard 44 pt row.
+ */
+@Composable
+fun LargeTitleHeader(title: String, collapsed: Boolean = false, actions: @Composable RowScope.() -> Unit = {}) {
+    val fold by androidx.compose.animation.core.animateFloatAsState(if (collapsed) 1f else 0f, androidx.compose.animation.core.tween(220), label = "titleFold")
+    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = androidx.compose.ui.unit.lerp(52.dp, 44.dp, fold)), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title, style = HQType.largeTitle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).semantics { heading() }.graphicsLayer {
+                    alpha = 1f - fold
+                    val sc = 1f - 0.12f * fold
+                    scaleX = sc; scaleY = sc
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                },
+            )
+            actions()
+        }
+        if (fold > 0f) Box(Modifier.matchParentSize().padding(horizontal = 96.dp).clearAndSetSemantics {}, Alignment.Center) {
+            Text(
+                title, style = HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.graphicsLayer { alpha = fold },
+            )
+        }
+    }
+}
+
+/** Whether a list has scrolled its first rows away: a [LargeTitleHeader]'s cue to fold to the inline title. */
+@Composable
+fun rememberTitleCollapsed(state: androidx.compose.foundation.lazy.LazyListState): Boolean {
+    val collapsed by remember(state) {
+        androidx.compose.runtime.derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 24 }
+    }
+    return collapsed
+}
+
+/** [rememberTitleCollapsed] for a plain scrolling column. */
+@Composable
+fun rememberTitleCollapsed(state: androidx.compose.foundation.ScrollState): Boolean {
+    val collapsed by remember(state) { androidx.compose.runtime.derivedStateOf { state.value > 24 } }
+    return collapsed
+}
+
+/**
+ * iOS 26's back button: a round glass button with the chevron, or a glass capsule "‹ Projects" when [label] names the
+ * page it returns to.
+ */
+@Composable
+fun GlassBackButton(label: String? = null, onClick: () -> Unit) {
+    if (label.isNullOrBlank()) {
+        GlassCircleButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", onClick = onClick)
+        return
+    }
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.height(44.dp).widthIn(max = 180.dp).glass(CircleShape).tap(onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "Back to $label"; role = androidx.compose.ui.semantics.Role.Button }
+            .padding(start = 12.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = HQType.largeTitle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        actions()
+        Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, null, tint = HQColors.label, modifier = Modifier.size(20.dp).offset(x = 3.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = HQType.body, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * The bar of a pushed page: the back button on the left, the inline title centred, an optional glass action on the
+ * right. Matches the iPhone's navigation bar in iOS 26.
+ */
+@Composable
+fun GlassNavBar(title: String?, onBack: () -> Unit, backLabel: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    // Centred on the screen like iOS, but never under the buttons: the title gets the room between the wider side.
+    androidx.compose.ui.layout.Layout(
+        content = {
+            Box { GlassBackButton(backLabel, onBack) }
+            Row(verticalAlignment = Alignment.CenterVertically) { actions() }
+            if (title != null) Text(
+                title, style = HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            ) else Box(Modifier)
+        },
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp).heightIn(min = 48.dp),
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val back = measurables[0].measure(loose)
+        val acts = measurables[1].measure(loose.copy(maxWidth = (constraints.maxWidth - back.width).coerceAtLeast(0)))
+        val gap = 8.dp.roundToPx()
+        val side = maxOf(back.width, acts.width) + gap
+        val titleP = measurables[2].measure(loose.copy(maxWidth = (constraints.maxWidth - 2 * side).coerceAtLeast(0)))
+        val h = maxOf(constraints.minHeight, back.height, acts.height, titleP.height)
+        layout(constraints.maxWidth, h) {
+            back.placeRelative(0, (h - back.height) / 2)
+            acts.placeRelative(constraints.maxWidth - acts.width, (h - acts.height) / 2)
+            titleP.placeRelative((constraints.maxWidth - titleP.width) / 2, (h - titleP.height) / 2)
+        }
     }
 }
 
@@ -172,6 +334,44 @@ fun HQChip(label: String, selected: Boolean, leading: (@Composable () -> Unit)? 
     }
 }
 
+/**
+ * iOS's segmented control as a capsule. [prominent] (a page's own switch: Artifacts' All · Images · Files) sits on a
+ * glass capsule with the chosen segment filled in the tint; otherwise (inside a form) a grey track with the chosen
+ * segment raised, as UISegmentedControl draws it.
+ */
+@Composable
+fun HQSegments(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, prominent: Boolean = false) {
+    val dark = net.sitekings.hermeshq.ui.LocalHQDark.current
+    val track = if (prominent) modifier.heightIn(min = 40.dp).glass(CircleShape, 2.dp).padding(3.dp)
+        else modifier.heightIn(min = 36.dp).clip(CircleShape).background(HQColors.fill3).padding(2.dp)
+    Row(track.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+        options.forEachIndexed { i, label ->
+            val on = i == selected
+            val fill = when {
+                !on -> Color.Transparent
+                prominent -> HQColors.tint
+                dark -> Color(0xFF636366)
+                else -> Color.White
+            }
+            Box(
+                Modifier.weight(1f).heightIn(min = if (prominent) 34.dp else 32.dp).clip(CircleShape)
+                    .let { if (on && !prominent && !dark) it.shadow(1.dp, CircleShape) else it }
+                    .background(fill)
+                    .selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab, interactionSource = remember { MutableInteractionSource() },
+                        indication = IosPress(HQPressColor)) { onSelect(i) }
+                    .padding(horizontal = 8.dp),
+                Alignment.Center,
+            ) {
+                Text(
+                    label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = HQType.subheadline.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
+                    color = if (on && prominent) Color.White else HQColors.label,
+                )
+            }
+        }
+    }
+}
+
 /** A red count badge. */
 @Composable
 fun Badge(count: Int, modifier: Modifier = Modifier) {
@@ -193,7 +393,8 @@ fun FloatingTabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit)
                 val color = if (on) HQColors.tint else HQColors.label
                 Box(
                     Modifier.weight(1f).fillMaxWidth().height(56.dp).clip(CircleShape)
-                        .background(if (on) HQColors.fill3 else Color.Transparent).tap { onSelect(i) },
+                        .background(if (on) HQColors.glassSelected else Color.Transparent).tap { onSelect(i) }
+                        .semantics { this.selected = on; role = androidx.compose.ui.semantics.Role.Tab },
                     Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -274,7 +475,7 @@ fun HQRow(
 @Composable
 fun Modifier.combinedTap(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = this.combinedClickable(
     interactionSource = remember { MutableInteractionSource() },
-    indication = ripple(bounded = true, color = HQColors.label2),
+    indication = IosPress(HQPressColor),
     onClick = onClick, onLongClick = onLongClick,
 )
 
@@ -359,5 +560,63 @@ fun HQTextField(
                 autoCorrectEnabled = keyboardType != androidx.compose.ui.text.input.KeyboardType.Uri),
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
+    }
+}
+
+/**
+ * The iOS text field in place of Material's outlined one, with `OutlinedTextField`'s common parameters: an optional
+ * grey label above, a grey rounded well (12 pt corners), 17 pt text, the placeholder in tertiary grey, red when
+ * [isError], and the supporting words below.
+ */
+@Composable
+fun HQField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+    singleLine: Boolean = false,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    minLines: Int = 1,
+) {
+    Column(modifier) {
+        if (label != null) androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalTextStyle provides HQType.footnote,
+            androidx.compose.material3.LocalContentColor provides HQColors.label2,
+        ) { Box(Modifier.padding(start = 4.dp, bottom = 4.dp)) { label() } }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(HQColors.fill3)
+                .let { if (isError) it.border(1.dp, HQColors.red, RoundedCornerShape(12.dp)) else it }
+                .padding(start = 12.dp, end = if (trailingIcon != null) 4.dp else 12.dp),
+            verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
+        ) {
+            Box(Modifier.weight(1f).padding(vertical = 11.dp)) {
+                if (value.isEmpty() && placeholder != null) androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalTextStyle provides HQType.body,
+                    androidx.compose.material3.LocalContentColor provides HQColors.label3,
+                ) { placeholder() }
+                androidx.compose.foundation.text.BasicTextField(
+                    value, onValueChange, enabled = enabled, readOnly = readOnly, singleLine = singleLine, maxLines = maxLines, minLines = minLines,
+                    textStyle = HQType.body.copy(color = if (enabled) HQColors.label else HQColors.label2),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(HQColors.tint),
+                    visualTransformation = visualTransformation, keyboardOptions = keyboardOptions,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (trailingIcon != null) Box(Modifier.heightIn(min = 44.dp), Alignment.Center) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides HQColors.label2) { trailingIcon() }
+            }
+        }
+        if (supportingText != null) androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalTextStyle provides HQType.footnote,
+            androidx.compose.material3.LocalContentColor provides if (isError) HQColors.red else HQColors.label2,
+        ) { Box(Modifier.padding(start = 4.dp, top = 4.dp)) { supportingText() } }
     }
 }
