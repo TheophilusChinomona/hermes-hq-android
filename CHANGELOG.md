@@ -8,6 +8,17 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.10] - 2026-12-13
+
+### Added
+- System integration as on the iPhone. Reply alerts have Reply: type in the alert and it goes through the chat's own
+  send (unlock first; words that can't go wait in the chat's draft). While HQ is on screen another chat's finished
+  reply drops in as a peek under the status bar. hermes://session, hermes://connect and other hermes:// links open
+  their chat, fill the sign-in address (never signing in by itself), or say they aren't on Android yet. Text and
+  photos shared from other apps go to a picked bot's composer, unsent. A reconnect notice says why the computer
+  running Hermes can't be reached, and a chat's header reads Reconnecting… then Offline. "<bot> is using its browser"
+  (or screen) with Watch, switched per bot by Bot Info › Alert When It Uses Its Computer.
+
 ## [0.4.9] - 2026-12-13
 
 ### Added

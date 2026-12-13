@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,14 @@ fun SignInScreen(model: AppModel, prefill: GatewayAccount?, reason: String?, onC
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(reason) }
     var attempt by remember { mutableStateOf<SignIn.NousAttempt?>(null) }
+
+    // [links] A connect link (hermes://connect?url=…) fills the address; it never signs in by itself.
+    val linked by model.signInAddress.collectAsState()
+    LaunchedEffect(linked) {
+        val given = linked ?: return@LaunchedEffect
+        model.signInAddress.value = null
+        address = given; username = ""; password = ""; error = null
+    }
 
     // Probe 600 ms after typing stops; apply only if the field still holds the same text.
     LaunchedEffect(address) {

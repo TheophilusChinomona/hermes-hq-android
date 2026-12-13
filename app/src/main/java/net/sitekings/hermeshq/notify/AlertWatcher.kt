@@ -70,9 +70,17 @@ class AlertWatcher(private val model: AppModel, private val notifier: Notifier, 
     private fun viewing(key: String) = model.foreground && model.openChatKey == key
 
     private fun reply(target: ChatTarget, sender: String, chat: String, text: String?, bot: Boolean) {
-        if (model.foreground || viewing(target.key) || prefs.isMuted(target.profile)) return
-        val copy = NotificationText.notification("message.complete", NotificationWho(sender, chat, bot = bot), text, previews = prefs.previews.value)
-        notifier.post(copy, target, needsYou = false)
+        if (viewing(target.key) || prefs.isMuted(target.profile)) return
+        val who = NotificationWho(sender, chat, bot = bot)
+        if (model.foreground) {
+            // On screen, another chat's finished reply is the app's own notice: the peek, with the words a banner
+            // would carry (the reply as plain text, masked and clipped, and the chat's title).
+            val copy = NotificationText.notification("message.complete", who, text)
+            model.peek.show(PeekAlert(sender.ifEmpty { "New reply" }, if (text.isNullOrBlank()) "" else copy.body, copy.subtitle, target))
+            return
+        }
+        val copy = NotificationText.notification("message.complete", who, text, previews = prefs.previews.value)
+        notifier.post(copy, target, needsYou = false, reply = true)
     }
 
     private fun ask(a: Ask) {

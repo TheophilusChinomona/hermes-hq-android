@@ -46,6 +46,7 @@ import net.sitekings.hermeshq.actions.ActionText
 import net.sitekings.hermeshq.actions.BotMetaWrite
 import net.sitekings.hermeshq.actions.setBotHidden
 import net.sitekings.hermeshq.actions.setBotPinned
+import net.sitekings.hermeshq.actions.setScreenNotice
 import net.sitekings.hermeshq.actions.transport
 import net.sitekings.hermeshq.model.Bot
 import net.sitekings.hermeshq.model.Head
@@ -369,6 +370,13 @@ private fun BotInfoPage(
                 botColourGroup(model.connection?.http?.account?.key, bot)
                 group("notifications", header = "Notifications", footer = BotMuteWords.SCOPE) {
                     NavRow("Mute Notifications", BotMuteWords.value(muteUntil), chevron = false) { pickMute = true }
+                }
+                // [presence] The one control for the "<bot> is using its browser / screen" notice (upstream ComputerInfoSection).
+                group("computer", header = "Computer") {
+                    SwitchRow("Alert When It Uses Its Computer", bot.meta.screenNotice, enabled = online) { on ->
+                        Haptics.selection(context)
+                        run("Couldn’t Change the Alert") { model.setScreenNotice(bot, on) }
+                    }
                 }
                 group("talk", header = "Talk", footer = BotVoice.footer(bot.name, isDefault)) {
                     NavRow("Voice", BotVoice.value(botConfig), enabled = online) { open(BotRoute.Voice) }
