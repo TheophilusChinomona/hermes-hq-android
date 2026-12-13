@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-13
+
 ### Added
 - Tiles v2 and goal offers, as on iPhone. New Tile asks a bot to make a tile in its own hidden chat; Change, Duplicate
   and Keep Updated work from a tile's menu, every change keeps a version beside the tile with Versions to look back
