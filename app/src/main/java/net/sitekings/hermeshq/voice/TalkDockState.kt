@@ -82,6 +82,8 @@ data class TalkConfig(
     val maxRecordingSeconds: Int = 120,
     /** `voice.auto_tts` when the gateway answered a boolean: Read Replies Aloud's default until the person chooses. */
     val autoTTS: Boolean? = null,
+    /** `voice.voice_chat_mode`: GPT-Live when the gateway names it, else Standard (docs/spec/3x-gpt-live.md §2). */
+    val chatMode: TalkEngine = TalkEngine.STANDARD,
 ) {
     companion object {
         const val SILENCE_DEFAULT_MS = 1_250
@@ -99,6 +101,7 @@ data class TalkConfig(
             }
             if (bool(at(voice, "barge_in")) == false) c = c.copy(bargeIn = false)
             bool(at(voice, "auto_tts"))?.let { c = c.copy(autoTTS = it) }
+            c = c.copy(chatMode = TalkEngine.fromMode((at(voice, "voice_chat_mode") as? JsonPrimitive)?.takeIf { it.isString }?.content))
             c = c.copy(bargeMultiplier = positive(at(voice, "barge_in_threshold_multiplier")))
             c = c.copy(stopPhrases = TalkStopWord.config(at(voice, "stop_phrases"), at(defaults, "voice", "stop_phrases")))
             number(at(voice, "max_recording_seconds"))?.let { limit ->

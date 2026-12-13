@@ -134,6 +134,8 @@ dependencies {
     // Inline video cards in replies (upstream InlineVideoCardView plays with AVPlayer).
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
+    // GPT-Live: the WebRTC peer to OpenAI (upstream LiveVoiceSession.swift uses Google's WebRTC framework).
+    implementation(libs.webrtc)
 
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
