@@ -408,6 +408,8 @@ fun ChatScreen(
             onSendNow = { chat.sendQueuedNow(it) },
             onEdit = { i -> drafts.write(chat.draftKey, composer.text); composer.editingMessage = null; composer.editingQueued = i; composer.set(state.queuedText.getOrElse(i) { "" }) },
             onDelete = { chat.removeQueued(it) }, onResume = { chat.resumeQueue() },
+            server = state.serverQueue, serverHeld = state.serverQueueHeld, running = state.busy,
+            onSteerServer = { chat.steerServerQueued(it) }, onDeleteServer = { chat.deleteServerQueued(it) },
         )
         asks.firstOrNull()?.let { ask ->
             when (ask) {

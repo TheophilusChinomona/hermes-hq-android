@@ -76,6 +76,10 @@ class ChatSession(
         val screenAsk: ScreenAsk? = null,
         /** A model switch in flight or just finished ("Switching to Opus 4.5…"). */
         val switchNotice: String? = null,
+        /** [authority] Messages the gateway holds for after this reply (its own queue), first in line. */
+        val serverQueue: List<ServerQueued> = emptyList(),
+        /** [authority] The gateway's queue is held (after Stop): Resume sends it on. */
+        val serverQueueHeld: Boolean = false,
     )
 
     /** What a typed command asks the screen to open. */
@@ -112,6 +116,17 @@ class ChatSession(
     /** A send waiting for the turn to end, with its attachments (spec 1x-attachments §6.4 step 1). */
     private class Outgoing(var text: String, val items: List<DraftAttachment> = emptyList(), val voice: VoiceSend? = null) // [voice] voice: a memo or a spoken turn
     private val queue = ArrayDeque<Outgoing>()
+    // /btw and /bg (SideTasks.kt): tasks out by task id, and the ids whose result already landed.
+    private val sideTasks = HashMap<String, SideTask>()
+    private val sideDone = HashSet<String>()
+    // [authority] The server queue (upstream LiveChatSession+ServerQueue): what the gateway holds for after this reply.
+    private var serverAdmissions: List<PendingAdmission> = emptyList()
+    private var serverQueueHeld = false
+    private var queueHoldSupported = false
+    private var activeAdmissionId: String? = null
+    private val steeringIds = HashSet<String>()
+    private var handingOver = false
+    private var refusedHandOver: Outgoing? = null
     private var stopEpoch = 0
     private var nextOffset = 0
     private var watchdog: Job? = null
@@ -139,7 +154,12 @@ class ChatSession(
     private fun publish() {
         _state.value = _state.value.copy(
             busy = busy, status = statusWords(), queued = queue.map { it.voice?.label ?: AttachmentSender.queueLabel(it.text, it.items) }, // [voice] it.voice?.label
-            queuedText = queue.map { it.voice?.label ?: it.text }, // [voice] a memo's path is never put in the field queuePaused = parked && queue.isNotEmpty() && !busy,
+            queuedText = queue.map { it.voice?.label ?: it.text }, // [voice] a memo's path is never put in the field
+            queuePaused = parked && queue.isNotEmpty() && !busy,
+            serverQueue = serverAdmissions.map { a ->
+                ServerQueued(a.id, a.text, canSteerServerQueued(a), canDiscardServerQueued(a), a.id in steeringIds || a.steering)
+            },
+            serverQueueHeld = serverQueueHeld && serverAdmissions.isNotEmpty(),
         )
     }
 
@@ -217,8 +237,23 @@ class ChatSession(
         val freshIds = fresh.map { it.id }.toSet()
         val firstFreshRow = fresh.firstNotNullOfOrNull { it.rowId }
         val olderKept = if (firstFreshRow == null) emptyList() else shown.filter { it.rowId != null && it.rowId < firstFreshRow && it.id !in freshIds }
-        val liveTail = shown.filter { it.rowId == null && (it.pending || busy) && it.id !in freshIds }
-        return olderKept + fresh + liveTail
+        val liveTail = shown.filter { it.rowId == null && (it.pending || busy) && it.id !in freshIds && !SideTaskRow.isSideRow(it) }
+        return withSideRows(olderKept + fresh + liveTail)
+    }
+
+    private val sideScope: String get() = "${conn.http.account.key}|$profile|$storedId"
+
+    /** The side results that landed in this chat this app run, each where it landed (they are never stored). */
+    private fun withSideRows(list: List<ChatMessage>): List<ChatMessage> {
+        val kept = sideStash[sideScope]?.toList().orEmpty().filter { r -> list.none { it.id == r.id } }
+        if (kept.isEmpty()) return list
+        val out = list.toMutableList()
+        for (m in kept) {
+            val at = m.timestamp ?: 0.0
+            val i = out.indexOfFirst { (it.timestamp ?: 0.0) > at }.takeIf { it >= 0 } ?: out.size
+            out.add(i, m)
+        }
+        return out
     }
 
     private fun resumeParams() = buildJsonObject {
@@ -272,6 +307,7 @@ class ChatSession(
             val id = "user-queued-$runtimeId"
             if (messages.none { it.id == id }) setMessages(messages + ChatMessage(id, Role.USER, listOf(Part.Text(q)), now(), pending = true))
         }
+        applyServerQueue(o)
         if (running && !interrupted) {
             busy = true; turnLive = true; awaitingResponse = !sawAssistantPayload
             armWatchdog()
@@ -309,7 +345,7 @@ class ChatSession(
                     // A rewind rewrote the stored rows: the page replaces the transcript whole.
                     wholeReloadOwed = false
                     nextOffset = p.nextOffset
-                    setMessages(msgs + messages.filter { it.id.startsWith(SLASH_PREFIX) && (it.timestamp ?: 0.0) > (msgs.lastOrNull()?.timestamp ?: 0.0) })
+                    setMessages(withSideRows(msgs + messages.filter { it.id.startsWith(SLASH_PREFIX) && (it.timestamp ?: 0.0) > (msgs.lastOrNull()?.timestamp ?: 0.0) }))
                     _state.value = _state.value.copy(olderAvailable = p.hasMore)
                     saveCache()
                     return@onSuccess
@@ -335,7 +371,7 @@ class ChatSession(
             parked = false
             // Attachments never steer a running turn: they wait in the local queue and attach after it ends.
             if (mode != SendMode.QUEUE && items.isEmpty() && busy && runtimeId != null && !interrupted) { redirect(t); return }
-            queue.addLast(Outgoing(t, items)); publish(); return
+            queue.addLast(Outgoing(t, items)); publish(); handOverQueueHead(); return
         }
         if (parked && queue.isNotEmpty()) parked = false
         submit(t, queued = false, items)
@@ -567,13 +603,16 @@ class ChatSession(
         stopHeldUntil = System.currentTimeMillis() + 6_000
         watchdog?.cancel()
         publish()
+        if (queueHoldSupported && serverAdmissions.isNotEmpty()) serverQueueHeld = true
+        publish()
         val rid = runtimeId ?: return
         scope.launch { interrupt(rid) }
     }
 
     private suspend fun interrupt(rid: String) {
         try {
-            conn.call("session.interrupt", buildJsonObject { put("session_id", rid); put("profile", profile) }, 40_000)
+            // [authority] Stop holds the gateway's queue (Resume sends it on); the plain sidecar never sees the key.
+            conn.call("session.interrupt", buildJsonObject { put("session_id", rid); put("profile", profile); if (queueHoldSupported) put("hold_queue", true) }, 40_000)
         } catch (e: RpcException) {
             if (e.code == 5032) stopPending = true
             else if (e.code == 4001 || e.code == 4007) {
@@ -596,7 +635,9 @@ class ChatSession(
         }
         if (e.type == "session.title") return
         if (e.type == "session.replay.truncated" && e.sessionId == rid) { refreshTail(); return }
+        SideTaskKind.ofEvent(e.type)?.let { sideTaskFinished(it, e); return } // /btw, /bg: by task id, beside the turn
         if (rid == null || e.sessionId != rid) return
+        if (conn.sessionAuthority && consumeQueueEvent(e)) return
         if (busy && turnLive) armWatchdog()
         when (e.type) {
             "message.start" -> onStart()
@@ -625,6 +666,7 @@ class ChatSession(
         generatingTool = null
         if (armedAt == 0L) armedAt = System.currentTimeMillis()
         armWatchdog(); publish()
+        handOverQueueHead()
     }
 
     private fun onDelta(kind: String, text: String) {
@@ -846,6 +888,7 @@ class ChatSession(
     }
 
     private fun onInfo(p: JsonObject) {
+        applyServerQueue(p)
         applyModelInfo(p)
         when (p.bool("running")) {
             true -> if (!interrupted) {
@@ -1074,6 +1117,8 @@ class ChatSession(
             SlashCatalog.Surface.Action("help") -> { _state.value = _state.value.copy(screenAsk = ScreenAsk.Commands); return }
             SlashCatalog.Surface.Action("new") -> { _state.value = _state.value.copy(screenAsk = ScreenAsk.NewChat(arg)); return }
             SlashCatalog.Surface.Action("stop") -> { stop(); appendSlashRow(shown, "Stopped."); return }
+            SlashCatalog.Surface.Action("btw") -> { startSideTask(SideTaskKind.BTW, shown, name, arg, command); return }
+            SlashCatalog.Surface.Action("background") -> { startSideTask(SideTaskKind.BACKGROUND, shown, name, arg, command); return }
             is SlashCatalog.Surface.Picker -> { appendSlashRow(shown, "/$name isn't available in HQ yet."); return }
             else -> Unit
         }
@@ -1263,7 +1308,10 @@ class ChatSession(
         if (!busy) drainQueue()
     }
 
-    fun resumeQueue() { parked = false; stopHeldUntil = 0L; publish(); drainQueue() }
+    fun resumeQueue() {
+        parked = false; stopHeldUntil = 0L; publish()
+        if (serverQueueHeld) resumeServerQueue() else drainQueue()
+    }
 
     // ---- Words -----------------------------------------------------------------------------------------------
 
@@ -1283,7 +1331,7 @@ class ChatSession(
     fun consumeDraftReturn() { _state.value = _state.value.copy(draftReturn = null) }
 
     private fun saveCache() {
-        val settled = messages.filter { !it.pending && !it.id.startsWith("user-queued") && !it.id.startsWith(SLASH_PREFIX) }
+        val settled = messages.filter { !it.pending && !it.id.startsWith("user-queued") && !it.id.startsWith(SLASH_PREFIX) && !SideTaskRow.isSideRow(it) }
         cache.write(conn.http.account.key, profile, storedId, settled.takeLast(40))
     }
 
@@ -1363,5 +1411,206 @@ class ChatSession(
         const val SLASH_PREFIX = "slash-"
         private val catalogCache = java.util.concurrent.ConcurrentHashMap<String, CommandsCatalog>()
         private val catalogAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        /** Side results by chat (`account|profile|stored id`), newest 50 each, for the app run (upstream SideResultStash). */
+        private val sideStash = java.util.concurrent.ConcurrentHashMap<String, MutableList<ChatMessage>>()
+    }
+
+    // ---- /btw and /bg (SideTasks.kt) ------------------------------------------------------------------------------
+
+    private fun startSideTask(kind: SideTaskKind, shown: String, name: String, arg: String, command: String) {
+        expireSideTasks()
+        if (arg.isBlank()) { appendSlashRow(shown, kind.usage); return }
+        val row = appendSlashRow(shown, "Running…")
+        scope.launch {
+            try {
+                val taskId = sessionCall(kind.method, 30_000) { put("text", arg) }.asObj()?.str("task_id")?.takeIf { it.isNotBlank() }
+                when {
+                    taskId == null -> updateSlashRow(row, kind.started) // no id: its result can't be matched to this row
+                    taskId in sideDone -> removeSlashRow(row) // the result beat the answer: it is already on screen
+                    else -> { updateSlashRow(row, kind.started); sideTasks[taskId] = SideTask(kind, arg, row, System.currentTimeMillis()) }
+                }
+            } catch (e: Exception) {
+                if (e is GatewayError && e.code == "rpc--32601") {
+                    // An older Hermes without the side-task methods: its own /btw or /bg runs as any command does.
+                    val out = runCatching { exec(name, arg, command, row) }.getOrElse { "error: " + ((it as? GatewayError)?.friendly ?: it.message ?: "Couldn’t run /$name.") }
+                    if (out == null) removeSlashRow(row) else updateSlashRow(row, out)
+                } else {
+                    updateSlashRow(row, kind.couldNotStart((e as? GatewayError)?.friendly ?: e.message ?: "unknown error"))
+                }
+            }
+        }
+    }
+
+    /** A `btw.complete` / `background.complete`: this chat's own task, or one asked on its runtime by an earlier screen. */
+    private fun sideTaskFinished(kind: SideTaskKind, e: GatewayEvent) {
+        val taskId = e.payload.str("task_id")?.takeIf { it.isNotBlank() } ?: return
+        if (taskId in sideDone) return
+        val pending = sideTasks.remove(taskId)
+        if (pending == null && (e.sessionId.isEmpty() || e.sessionId != runtimeId)) return
+        sideDone += taskId
+        val id = SideTaskRow.id(kind, taskId)
+        if (messages.any { it.id == id }) return
+        pending?.startRowId?.let(::removeSlashRow)
+        val asked = pending?.asked ?: e.payload.str("question")?.takeIf { it.isNotBlank() }
+        val m = SideTaskRow.message(kind, taskId, asked, SideTaskRow.coerceText(e.payload["text"]), now())
+        flushDeltas()
+        setMessages(messages + m)
+        sideStash.getOrPut(sideScope) { java.util.Collections.synchronizedList(ArrayList()) }.let { list ->
+            list += m
+            while (list.size > 50) list.removeAt(0)
+        }
+    }
+
+    /** Tasks out over an hour stop being waited for; their start rows say so. */
+    private fun expireSideTasks() {
+        val late = sideTasks.filter { System.currentTimeMillis() - it.value.startedAtMs >= SideTaskRow.LISTEN_LIMIT_MS }
+        late.forEach { (id, t) -> sideTasks.remove(id); t.startRowId?.let { updateSlashRow(it, t.kind.overdue) } }
+    }
+
+    // ---- [authority] The server queue ----------------------------------------------------------------------------
+
+    /** A resume / activate / `session.info` snapshot's `pending` and `queue_held` (session-authority gateways only). */
+    private fun applyServerQueue(o: JsonObject) {
+        if (!conn.sessionAuthority) return
+        o.bool("queue_held")?.let { held ->
+            queueHoldSupported = true
+            if (held != serverQueueHeld) { serverQueueHeld = held; if (!held) { interrupted = false; drainSoon() } }
+        }
+        val pending = o["pending"] as? kotlinx.serialization.json.JsonArray
+        if (pending != null) {
+            val rows = PendingAdmission.parse(pending)
+            if (o.bool("running") == true) rows.firstOrNull { it.status == "started" && !it.steering }?.let { activeAdmissionId = it.id }
+            serverAdmissions = rows.filter { !it.isHidden && (it.isQueued || it.steering) && it.isComposerMessage }
+        }
+        publish()
+    }
+
+    /** A queue-only frame (a queued prompt steered or cancelled) must not end the running reply; true when consumed. */
+    private fun consumeQueueEvent(e: GatewayEvent): Boolean {
+        val id = e.admissionId ?: e.payload.str("admission_id")
+        when (e.type) {
+            "message.start" -> {
+                activeAdmissionId = id
+                val item = id?.let { i -> serverAdmissions.firstOrNull { it.id == i } } ?: return false
+                serverAdmissions = serverAdmissions.filter { it.id != item.id }
+                if (!busy || !turnLive) {
+                    // A queued message's own turn begins: its words show as yours, above the reply.
+                    interrupted = false
+                    sealLive()
+                    val bubble = ChatMessage("user-q-${item.id}", Role.USER, listOf(Part.Text(item.text, now())), now())
+                    if (messages.none { it.id == bubble.id }) setMessages(messages + bubble)
+                    userAnchorId = bubble.id
+                    streamId = null
+                }
+                publish()
+            }
+            "message.complete" -> {
+                if (id == null) return false
+                val outcome = e.payload.str("outcome")
+                val queueOnly = outcome == "steered" || (outcome == "cancelled" && e.payload["execution_generation"] == null && activeAdmissionId != id)
+                if (serverAdmissions.any { it.id == id }) { serverAdmissions = serverAdmissions.filter { it.id != id }; publish() }
+                if (queueOnly || (activeAdmissionId != null && id != activeAdmissionId)) return true
+                activeAdmissionId = null
+            }
+        }
+        return false
+    }
+
+    /**
+     * Once the reply is live, a typed queued message goes to a gateway that holds the queue itself (`prompt.submit`
+     * with `queued`), where Stop can hold it and Steer can join it to the reply. Attachments and memos stay on the phone.
+     */
+    private fun handOverQueueHead() {
+        val o = queue.firstOrNull() ?: return
+        if (!conn.sessionAuthority || !queueHoldSupported || serverQueueHeld || !busy || !turnLive || interrupted || parked || handingOver) return
+        if (o.items.isNotEmpty() || o.voice != null || refusedHandOver === o || SlashCatalog.matches(o.text)) return
+        val rid = runtimeId ?: return
+        handingOver = true
+        val input = PendingAdmission.LOCAL_INPUT + "queued-${System.currentTimeMillis()}-${Random.nextInt(0, 999_999)}"
+        val epoch = stopEpoch
+        scope.launch {
+            var advance = false
+            try {
+                val r = conn.call("prompt.submit", buildJsonObject {
+                    put("session_id", rid); put("text", o.text); put("profile", profile); put("queued", true); put("submission_id", input)
+                }, 20_000).asObj()
+                advance = true
+                queue.indexOfFirst { it === o }.takeIf { it >= 0 }?.let { queue.removeAt(it) }
+                val id = r?.str("admission_id")
+                when (r?.str("status")) {
+                    "queued", "started" -> if (id != null && serverAdmissions.none { it.id == id } && epoch == stopEpoch)
+                        serverAdmissions = serverAdmissions + PendingAdmission(id, inputId = input, text = o.text, controls = listOf("steer"))
+                    "terminal" -> refreshTail()
+                    else -> unconfirmedHandOver(o.text)
+                }
+            } catch (e: RpcTransportException) {
+                // It may have reached the gateway: never sent twice, shown for the person to check.
+                queue.indexOfFirst { it === o }.takeIf { it >= 0 }?.let { queue.removeAt(it) }
+                unconfirmedHandOver(o.text)
+                advance = true
+            } catch (e: Exception) {
+                refusedHandOver = o // a definite refusal (a full queue): it stays here and goes after the reply
+            } finally {
+                handingOver = false
+                publish()
+                if (advance) handOverQueueHead()
+            }
+        }
+    }
+
+    private fun unconfirmedHandOver(text: String) {
+        setMessages(messages + ChatMessage("user-q-${System.currentTimeMillis()}", Role.USER, listOf(Part.Text(text, now())), now(), unconfirmed = true))
+        _state.value = _state.value.copy(notice = "Delivery unconfirmed. Check the chat before sending again.")
+    }
+
+    private fun canSteerServerQueued(a: PendingAdmission) = busy && turnLive && !interrupted && !serverQueueHeld && !parked &&
+        a.id !in steeringIds && a.canSteer && a.isQueued && !a.steering
+
+    private fun canDiscardServerQueued(a: PendingAdmission) = a.id !in steeringIds && a.isQueued && !a.steering && a.inputId.startsWith(PendingAdmission.LOCAL_INPUT)
+
+    /** Send Now on the gateway's queued message: it joins the running reply (`prompt.steer_queued`). */
+    fun steerServerQueued(id: String) = controlServerQueue(id, steer = true)
+
+    /** Delete on the gateway's queued message (`prompt.cancel` naming its admission). */
+    fun deleteServerQueued(id: String) = controlServerQueue(id, steer = false)
+
+    private fun controlServerQueue(id: String, steer: Boolean) {
+        val rid = runtimeId ?: return
+        val row = serverAdmissions.firstOrNull { it.id == id } ?: return
+        if (!conn.sessionAuthority || !(if (steer) canSteerServerQueued(row) else canDiscardServerQueued(row))) return
+        steeringIds += id; publish()
+        scope.launch {
+            try {
+                val r = conn.call(if (steer) "prompt.steer_queued" else "prompt.cancel", buildJsonObject {
+                    put("session_id", rid); put("admission_id", id); put("profile", profile)
+                }, 15_000).asObj()
+                when {
+                    r?.str("admission_id") != id -> _state.value = _state.value.copy(notice = "Couldn’t confirm this change. Check the queue.")
+                    r.str("status") == "terminal" -> serverAdmissions = serverAdmissions.filter { it.id != id }
+                    steer && r.str("status") == "started" -> serverAdmissions = serverAdmissions.map { if (it.id == id) it.copy(steering = true) else it }
+                }
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(notice = if (steer) "Couldn’t confirm the change to this reply. Check the queue." else "Couldn’t confirm deletion. Check the queue.")
+            } finally {
+                steeringIds -= id; publish()
+            }
+        }
+    }
+
+    /** Resume on a held queue (`prompt.resume_queue`): the gateway sends its queued messages on. */
+    private fun resumeServerQueue() {
+        val rid = runtimeId ?: return
+        val epoch = stopEpoch
+        scope.launch {
+            try {
+                conn.call("prompt.resume_queue", buildJsonObject { put("session_id", rid); put("profile", profile) }, 15_000)
+                if (runtimeId == rid && epoch == stopEpoch) {
+                    serverQueueHeld = false; interrupted = false
+                    publish(); drainQueue()
+                }
+            } catch (e: Exception) {
+                if (serverQueueHeld) _state.value = _state.value.copy(notice = "Couldn’t resume the queue. Try again.")
+            }
+        }
     }
 }

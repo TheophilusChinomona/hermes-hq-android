@@ -212,7 +212,7 @@ class GatewayConnection(
                     r.str("epoch")?.let { if (replayEpoch != null && it != replayEpoch) { lastSeq.clear(); return@launch } }
                     r.arr("events")?.forEach { e ->
                         val p = e.asObj() ?: return@forEach
-                        val ev = GatewayEvent(p.str("type") ?: return@forEach, p.str("session_id") ?: sid, p.obj("payload") ?: JsonObject(emptyMap()), p.long("seq"), replayed = true)
+                        val ev = GatewayEvent(p.str("type") ?: return@forEach, p.str("session_id") ?: sid, p.obj("payload") ?: JsonObject(emptyMap()), p.long("seq"), replayed = true, admissionId = p.str("admission_id") ?: p.obj("payload")?.str("admission_id"))
                         onLiveEvent(ev)
                     }
                     if (r.bool("truncated") == true) {
@@ -251,6 +251,9 @@ class GatewayConnection(
         val live = socket ?: throw RpcTransportException("gateway unavailable")
         return live.call(method, params, timeoutMs)
     }
+
+    /** [authority] The live socket is served by the session authority (pending admissions, the held queue). */
+    val sessionAuthority: Boolean get() = socket?.sessionAuthority == true
 
     fun answer(id: String, result: JsonObject): Boolean = socket?.answer(id, result) ?: false
     fun answerError(id: String, code: Int, message: String): Boolean = socket?.answerError(id, code, message) ?: false

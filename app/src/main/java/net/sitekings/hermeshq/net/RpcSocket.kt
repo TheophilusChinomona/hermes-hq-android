@@ -191,6 +191,7 @@ class RpcSocket(
                     sessionId = params.str("session_id") ?: "",
                     payload = params.obj("payload") ?: JsonObject(emptyMap()),
                     seq = params.long("seq"),
+                    admissionId = params.str("admission_id") ?: params.obj("payload")?.str("admission_id"),
                 )
                 params.int("execution_generation")?.let { noteGeneration(event.sessionId, it) } // [authority]
                 if (type == "gateway.ready") {

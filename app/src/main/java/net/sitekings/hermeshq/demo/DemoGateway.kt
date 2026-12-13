@@ -419,6 +419,7 @@ class DemoGateway {
             "process.list" -> activity.processes(chatOf(p))
             "process.kill" -> activity.kill(p.str("process_id") ?: "")
             "bot_delivery.list" -> activity.deliveries(p.str("profile"))
+            "prompt.btw", "prompt.background" -> sideTask(p, btw = method == "prompt.btw")
             "delegation.status" -> buildJsonObject { put("delegations", JsonArray(emptyList())); put("active", JsonArray(emptyList())) }
             "display.status" -> buildJsonObject { put("supported", false); put("installed", false); put("running", false); put("missing", JsonArray(emptyList())) }
             else -> throw RpcError(-32601, NOT_AVAILABLE)
@@ -459,6 +460,23 @@ class DemoGateway {
     }
 
     /** The canned reply, a few words at a time after a short think, as the gateway streams a turn. */
+    /** /btw and /bg: answers at once with a task id; the invented result lands a moment later as its own event. */
+    private fun sideTask(p: JsonObject, btw: Boolean): JsonObject {
+        val c = chatOf(p)
+        val text = p.str("text")?.trim().orEmpty()
+        if (text.isEmpty()) throw RpcError(4000, "text is required")
+        val taskId = state.newId(if (btw) "btw" else "bg")
+        val rid = runtime(c.id)
+        val answer = if (btw) "From this chat so far: the draft covers the launch post and two follow-ups, and the screenshots go to www.example.com/press."
+        else "Done. Checked 3 pages on www.example.com: all answered in under 400 ms, and none had broken links."
+        later(if (btw) 1_800L else 4_500L) {
+            emit(if (btw) "btw.complete" else "background.complete", rid, buildJsonObject {
+                put("task_id", taskId); put("text", answer); put("question", text)
+            })
+        }
+        return buildJsonObject { put("task_id", taskId); put("status", "started") }
+    }
+
     private fun stream(chatId: String, turn: Int, text: String) {
         val rid = runtime(chatId)
         var at = THINK_MS

@@ -127,6 +127,7 @@ fun MessageRow(
     val scale = LocalChatTextScale.current
     layout?.separator?.let { DaySeparator(it) }
     if (slashCommand != null) { SlashRow(slashCommand, m.text, onHold); return }
+    if (net.sitekings.hermeshq.chat.SideTaskRow.isSideRow(m)) net.sitekings.hermeshq.chat.SideTaskRow.parse(m.text)?.let { SideResultRow(m, it); return }
     if (m.systemNotice || m.role == ChatMessage.Role.SYSTEM) {
         Text(
             m.text, color = colors.secondaryText, fontSize = (13 * scale).sp, textAlign = TextAlign.Center,

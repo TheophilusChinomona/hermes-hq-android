@@ -36,6 +36,8 @@ data class GatewayEvent(
     val payload: JsonObject,
     val seq: Long?,
     val replayed: Boolean = false,
+    /** [authority] The admission (queued or running prompt) a `message.*` frame belongs to (`params.admission_id`). */
+    val admissionId: String? = null,
 )
 
 /** A server → client request the agent waits on (`id` is a string like `srq-…`, spec 01 §11.6). */

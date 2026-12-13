@@ -292,12 +292,36 @@ fun CommandRow(r: SlashCatalog.Row, onClick: () -> Unit) {
 
 /** Queued messages above the composer (spec 3x-composer §15–16): each with Send Now and ⋯ (Edit, Delete); Resume when paused. */
 @Composable
-fun QueueCard(texts: List<String>, labels: List<String>, paused: Boolean, onSendNow: (Int) -> Unit, onEdit: (Int) -> Unit, onDelete: (Int) -> Unit, onResume: () -> Unit) {
-    if (labels.isEmpty()) return
+fun QueueCard(
+    texts: List<String>, labels: List<String>, paused: Boolean, onSendNow: (Int) -> Unit, onEdit: (Int) -> Unit, onDelete: (Int) -> Unit, onResume: () -> Unit,
+    server: List<net.sitekings.hermeshq.chat.ServerQueued> = emptyList(), serverHeld: Boolean = false, running: Boolean = false,
+    onSteerServer: (String) -> Unit = {}, onDeleteServer: (String) -> Unit = {},
+) {
+    if (labels.isEmpty() && server.isEmpty()) return
+    val held = paused || serverHeld
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).glass(RoundedCornerShape(18.dp), 4.dp).padding(vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (paused) "Queue Paused" else if (labels.size == 1) "1 Queued" else "${labels.size} Queued", style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label2, modifier = Modifier.weight(1f))
-            if (paused) Text("Resume", style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, modifier = Modifier.clip(CircleShape).clickable(onClick = onResume).padding(horizontal = 10.dp, vertical = 4.dp))
+            Text(net.sitekings.hermeshq.chat.QueueWords.header(labels.size + server.size, held, running), style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label2, modifier = Modifier.weight(1f))
+            if (held) Text("Resume", style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, modifier = Modifier.clip(CircleShape).clickable(onClick = onResume).padding(horizontal = 10.dp, vertical = 4.dp))
+        }
+        // The gateway's own queue first: those are ahead of anything still on the phone.
+        server.forEach { item ->
+            var menu by remember(item.id) { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(item.text, style = HQType.subheadline, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (item.sending) Text("Sending…", style = HQType.caption1, color = HQColors.label2)
+                }
+                if (item.canSteer) Text("Send Now", style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, modifier = Modifier.clip(CircleShape).clickable { onSteerServer(item.id) }.padding(horizontal = 10.dp, vertical = 8.dp))
+                if (item.canDelete) Box {
+                    Box(Modifier.size(36.dp).clip(CircleShape).clickable { menu = true }.semantics { contentDescription = "Queued Message Actions" }, Alignment.Center) {
+                        Icon(Icons.Rounded.MoreHoriz, null, tint = HQColors.label2)
+                    }
+                    HQMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        HQMenuItem("Delete", Icons.Outlined.Delete, destructive = true) { menu = false; onDeleteServer(item.id) }
+                    }
+                } else Spacer(Modifier.size(36.dp))
+            }
         }
         labels.forEachIndexed { i, label ->
             var menu by remember { mutableStateOf(false) }

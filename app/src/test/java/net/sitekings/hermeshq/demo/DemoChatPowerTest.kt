@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import net.sitekings.hermeshq.chat.ChatActivity
 import net.sitekings.hermeshq.chat.ChatSession
+import net.sitekings.hermeshq.chat.SideTaskRow
 import net.sitekings.hermeshq.chat.SubagentStatus
 import net.sitekings.hermeshq.chat.TranscriptCache
 import net.sitekings.hermeshq.net.GatewayConnection
@@ -65,5 +66,22 @@ class DemoChatPowerTest {
         scoutShelf.refreshTeammates()
         assertFalse(scoutShelf.state.value.pill.isNotEmpty() && scoutShelf.state.value.teammates.isNotEmpty())
         hero.close(); scout.close(); conn.stop()
+    }
+
+    @Test fun btwAndBgLandAsSideRows() = runBlocking {
+        val conn = connected()
+        assertTrue(conn.awaitReady(10_000))
+        val chat = opened(conn, DemoState.ATLAS_CHAT, "default")
+        chat.send("/btw where do the screenshots go?")
+        chat.send("/bg check the site's links")
+        val rows = withTimeout(15_000) {
+            chat.state.first { s -> s.messages.count { SideTaskRow.isSideRow(it) } == 2 }.messages.filter { SideTaskRow.isSideRow(it) }
+        }
+        val parsed = rows.map { SideTaskRow.parse(it.text)!! }
+        assertEquals(listOf("By the way: where do the screenshots go?", "Background task finished: check the site's links"), parsed.map { it.title })
+        assertTrue(parsed.all { it.result.contains("example.com") })
+        // The start rows went when the results landed.
+        assertFalse(chat.messages.any { it.text.contains("will show here") })
+        chat.close(); conn.stop()
     }
 }
