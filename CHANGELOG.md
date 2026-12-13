@@ -8,6 +8,12 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-13
+
+### Changed
+- Google Play testing builds don't run background services yet: Talk mode and live replies pause while HQ is off
+  screen. Sideloaded builds are unchanged.
+
 ## [0.3.1] - 2026-12-13
 
 ### Added

@@ -78,10 +78,14 @@ android {
         create("direct") {
             dimension = "store"
             buildConfigField("boolean", "SELF_UPDATE", "true")
+            buildConfigField("boolean", "FOREGROUND_SERVICES", "true")
         }
         create("play") {
             dimension = "store"
             buildConfigField("boolean", "SELF_UPDATE", "false")
+            // Play testing builds skip foreground services (Talk and live replies stop when HQ leaves the screen)
+            // until the Play foreground-service declaration and its demo videos are done.
+            buildConfigField("boolean", "FOREGROUND_SERVICES", "false")
         }
     }
 

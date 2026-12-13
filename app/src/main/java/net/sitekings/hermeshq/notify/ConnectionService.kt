@@ -27,8 +27,11 @@ class ConnectionService : Service() {
 
     companion object {
         fun start(context: Context) {
+            if (!net.sitekings.hermeshq.BuildConfig.FOREGROUND_SERVICES) return
             runCatching { context.startForegroundService(Intent(context, ConnectionService::class.java)) }
         }
-        fun stop(context: Context) { context.stopService(Intent(context, ConnectionService::class.java)) }
+        fun stop(context: Context) {
+            if (net.sitekings.hermeshq.BuildConfig.FOREGROUND_SERVICES) context.stopService(Intent(context, ConnectionService::class.java))
+        }
     }
 }

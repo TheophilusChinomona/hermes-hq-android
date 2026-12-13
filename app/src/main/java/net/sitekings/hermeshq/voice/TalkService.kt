@@ -84,6 +84,10 @@ class TalkService : Service() {
         }
 
         fun start(context: Context, name: String) {
+            if (!net.sitekings.hermeshq.BuildConfig.FOREGROUND_SERVICES) {
+                VoiceEvents.note("background service off in this build: Talk pauses when HQ leaves the screen")
+                return
+            }
             running = true
             lastText = null
             runCatching { context.startForegroundService(Intent(context, TalkService::class.java).putExtra(EXTRA_NAME, name)) }
@@ -101,7 +105,7 @@ class TalkService : Service() {
 
         fun stop(context: Context) {
             running = false
-            context.stopService(Intent(context, TalkService::class.java))
+            if (net.sitekings.hermeshq.BuildConfig.FOREGROUND_SERVICES) context.stopService(Intent(context, TalkService::class.java))
             context.getSystemService(NotificationManager::class.java)?.cancel(ID)
         }
     }

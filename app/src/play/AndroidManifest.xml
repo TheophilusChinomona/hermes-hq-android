@@ -3,7 +3,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <!-- No foreground services in Play testing builds (see FOREGROUND_SERVICES in build.gradle.kts). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" tools:node="remove" />
     <application>
+        <service android:name=".voice.TalkService" tools:node="remove" />
+        <service android:name=".notify.ConnectionService" tools:node="remove" />
         <receiver android:name=".update.UpdateInstallReceiver" tools:node="remove" />
     </application>
 </manifest>
