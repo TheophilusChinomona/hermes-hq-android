@@ -203,8 +203,14 @@ internal fun HoldingCover(ui: MemoController.Ui, modifier: Modifier) {
 fun VoiceTakesComposer(voice: ChatVoice): Boolean {
     val ui by MemoController.ui.collectAsState()
     val dictation by net.sitekings.hermeshq.voice.Dictation.ui.collectAsState()
-    if (dictation.phase != net.sitekings.hermeshq.voice.Dictation.Phase.IDLE && dictation.scope == voice.scope) { DictationRow(dictation); return true }
+    if (dictation.phase != net.sitekings.hermeshq.voice.Dictation.Phase.IDLE && dictation.scope == voice.scope) {
+        dictation.words?.let { LiveWordsView(it) }
+        DictationRow(dictation)
+        return true
+    }
     if (ui.scope != voice.scope) return false
+    // [live words] Recording, the row opens on Listening…; once it stops, only words keep it.
+    ui.words?.let { if (ui.gesture.phase == MemoPhase.LOCKED || !it.isEmpty) LiveWordsView(it) }
     when (ui.gesture.phase) {
         MemoPhase.LOCKED -> LockedRow(ui)
         MemoPhase.REVIEW -> ReviewRow(ui)

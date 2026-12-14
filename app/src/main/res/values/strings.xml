@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">HQ</string>
+    <!-- [tile-widgets] iOS's configurationDisplayName and description -->
+    <string name="widget_tile_name">Tile</string>
+    <string name="widget_tile_description">One of your Tiles from HQ.</string>
 </resources>

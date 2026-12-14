@@ -161,6 +161,33 @@ object VoiceGateway {
     }
 
     /**
+     * [live words] Opens `/api/audio/transcribe-stream` with a fresh single-use ticket, as the speech socket is opened,
+     * and returns once it is open (a failure before then throws; a cancelled wait closes it). Never logs the address.
+     */
+    suspend fun wordsSocket(http: GatewayHttp, profile: String?, events: GatewayWordsEvents): GatewayWordsSocket {
+        val ticket = http.wsTicket()
+        val httpUrl = http.url(GatewayWordsWire.PATH, VoiceWire.profileQuery(profile) + ("ticket" to ticket)).toString()
+        val url = VoiceWire.socketUrl(httpUrl) ?: throw VoiceFailure("This gateway’s address can’t carry speech.")
+        val client = http.client.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
+        val opened = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) { opened.complete(Unit) }
+            override fun onMessage(webSocket: WebSocket, text: String) { events.onText(text) }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); events.onGone() }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { events.onGone() }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                if (!opened.isCompleted) opened.completeExceptionally(VoiceFailure("The connection to Hermes didn’t open.")) else events.onGone()
+            }
+        })
+        try { opened.await() } catch (e: Throwable) { ws.cancel(); throw e }
+        return object : GatewayWordsSocket {
+            override fun send(text: String) = ws.send(text)
+            override fun send(bytes: ByteArray) = ws.send(okio.ByteString.of(*bytes))
+            override fun close() { ws.close(1000, null) }
+        }
+    }
+
+    /**
      * POSTs JSON with this account's auth and a deadline that may pass the shared client's 120 s clamp (a long memo's
      * transcription). A Hermes-written 401 renews once and retries once. Returns (ok, json, status).
      */

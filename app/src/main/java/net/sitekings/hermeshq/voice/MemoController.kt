@@ -28,6 +28,8 @@ object MemoController {
         /** "Delete this 0:45 voice memo?": the seconds and whether it is still recording. */
         val confirmDelete: Pair<Double, Boolean>? = null,
         val tip: MemoTip? = null,
+        /** [live words] The words heard so far (null: nothing listens); in review, the words the memo carries. */
+        val words: LiveWordsText? = null,
     )
 
     class Target(
@@ -52,6 +54,9 @@ object MemoController {
     private var target: Target? = null
     private var recorder: MemoRecorder? = null
     private var reviewTake: MemoRecorder.Take? = null
+    /** [live words] The take's listener and its tap; the words a reviewed take settled on. */
+    private var live: LiveWordsTake? = null
+    private var reviewWords: String? = null
     private val senders = HashMap<GatewayConnection, MemoSender>()
     private var prefs: VoicePrefs? = null
     /** Asks for the microphone (set by the chat screen); the answer comes back once. */
@@ -79,7 +84,7 @@ object MemoController {
     }
 
     private fun settle() {
-        _ui.value = _ui.value.copy(level = 0.0, levels = emptyList(), review = null, reviewPeaks = emptyList(), confirmDelete = null)
+        _ui.value = _ui.value.copy(level = 0.0, levels = emptyList(), review = null, reviewPeaks = emptyList(), confirmDelete = null, words = null)
     }
 
     private fun run(effect: MemoEffect, before: MemoGestureState) {
@@ -89,15 +94,16 @@ object MemoController {
             is MemoEffect.End -> end(effect.action, before)
             MemoEffect.SendReviewed -> {
                 val take = reviewTake
-                reviewTake = null
-                if (take != null && t != null) deliverOrKeep(take, t)
+                val words = reviewWords
+                reviewTake = null; reviewWords = null
+                if (take != null && t != null) send(t, take.file, take.seconds, consumeTyped = true, words = words)
                 if (MemoPlayer.state.value.path == take?.file?.absolutePath) MemoPlayer.stop()
             }
             MemoEffect.DiscardReviewed -> {
                 reviewTake?.let { if (MemoPlayer.state.value.path == it.file.absolutePath) MemoPlayer.stop(); it.file.parentFile?.deleteRecursively() }
-                reviewTake = null
+                reviewTake = null; reviewWords = null
             }
-            MemoEffect.DraftReviewed -> { reviewTake?.let { if (t != null) deliverDraft(it, t) }; reviewTake = null }
+            MemoEffect.DraftReviewed -> { reviewTake?.let { if (t != null) deliverDraft(it, t) }; reviewTake = null; reviewWords = null }
             is MemoEffect.ConfirmDelete -> _ui.value = _ui.value.copy(confirmDelete = effect.seconds to effect.recording)
             is MemoEffect.Tip -> _ui.value = _ui.value.copy(tip = effect.tip)
             is MemoEffect.Failed -> t?.let { VoiceNotices.post(it.scope, VoiceNotice.failure(effect.code, effect.message)) }
@@ -142,6 +148,14 @@ object MemoController {
             return
         }
         recorder = r
+        // [live words] Once the recorder records, a second tap feeds the words as you speak (the file is untouched).
+        LiveWords.init(t.context)
+        var started: LiveWordsTake? = null
+        started = LiveWordsTake.start(t.context, GatewayWordsLink.forTake(t.conn.http, t.chat.profile, main), main) { text ->
+            if (live === started && started != null) _ui.value = _ui.value.copy(words = text)
+        }
+        live = started
+        _ui.value = _ui.value.copy(words = if (started != null) LiveWordsText() else null)
         input(MemoInput.Started(now()))
     }
 
@@ -154,6 +168,9 @@ object MemoController {
         recorder = null
         val take = pending ?: if (action == MemoEndAction.CANCEL) { r?.cancel(); null } else r?.finish()
         pending = null
+        val listening = live
+        live = null
+        if (action != MemoEndAction.SEND && action != MemoEndAction.REVIEW || take == null) listening?.cancel()
         if (r == null && take == null) { input(MemoInput.Ended(MemoEndAction.CANCEL)); return }
         if (action == MemoEndAction.CANCEL) { take?.file?.parentFile?.deleteRecursively(); input(MemoInput.Ended(action)); return }
         if (take == null) {
@@ -164,17 +181,34 @@ object MemoController {
         t?.files?.putShape(take.file.absolutePath, MemoFiles.Shape(take.peaks, take.seconds))
         if (action == MemoEndAction.REVIEW) {
             reviewTake = take
+            reviewWords = null
             _ui.value = _ui.value.copy(review = take.file, reviewPeaks = take.peaks)
             input(MemoInput.Ended(MemoEndAction.REVIEW, take.seconds))
+            // [live words] The words settle while review shows; only words keep their row.
+            if (listening != null) main.launch {
+                val heard = listening.finish().trim()
+                if (reviewTake !== take) return@launch
+                reviewWords = heard.ifEmpty { null }
+                _ui.value = _ui.value.copy(words = if (heard.isEmpty()) null else LiveWordsText(heard))
+            } else _ui.value = _ui.value.copy(words = null)
             return
         }
         input(MemoInput.Ended(action))
-        if (t == null) { take.file.parentFile?.deleteRecursively(); return }
-        if (action == MemoEndAction.SEND) deliverOrKeep(take, t) else deliverDraft(take, t)
+        if (t == null) { listening?.cancel(); take.file.parentFile?.deleteRecursively(); return }
+        if (action == MemoEndAction.SEND) {
+            if (listening == null) deliverOrKeep(take, t)
+            else {
+                // The typed words go with it as they are now; the memo waits for its words (1.5 s at most here).
+                val typed = t.typed()
+                if (typed.isNotEmpty()) t.clearTyped()
+                main.launch { dispatch(t, take.file, take.seconds, typed, listening.finish().trim().ifEmpty { null }) }
+            }
+        } else deliverDraft(take, t)
     }
 
     private fun stoppedNatively(reason: MemoStopReason, take: MemoRecorder.Take?, t: Target) {
         recorder = null
+        live?.cancel(); live = null
         val seconds = take?.seconds ?: _ui.value.gesture.seconds
         input(MemoInput.NativeStopped)
         when (MemoPolicy.finish(reason, seconds)) {
@@ -193,6 +227,7 @@ object MemoController {
         if (r != null && _ui.value.gesture.isRecording) {
             val t = target
             recorder = null
+            live?.cancel(); live = null
             val take = r.finish()
             input(MemoInput.NativeStopped)
             if (t != null && take != null && take.seconds >= 1) {
@@ -208,14 +243,19 @@ object MemoController {
     }
 
     /** Sends a recorded file through the chat (a fresh take, or a draft chip's Send). */
-    fun send(t: Target, file: File, seconds: Double, consumeTyped: Boolean) {
+    fun send(t: Target, file: File, seconds: Double, consumeTyped: Boolean, words: String? = null) {
         val typed = if (consumeTyped) t.typed() else ""
         if (consumeTyped && typed.isNotEmpty()) t.clearTyped()
+        dispatch(t, file, seconds, typed, words)
+    }
+
+    /** [live words] [words]: heard as it recorded; it is the memo's transcript, and the gateway's isn't asked for. */
+    private fun dispatch(t: Target, file: File, seconds: Double, typed: String, words: String?) {
         VoiceNotices.clearDraftNotice(t.scope)
         t.files.dropDraft(t.scope, file.absolutePath, deleteFile = false)
         _drafts.value++
         val sender = senders.getOrPut(t.conn) { MemoSender(t.conn, t.files, main, File(t.context.cacheDir, "memo-staging")) }
-        sender.send(t.chat, file, seconds, typed) { outcome ->
+        sender.send(t.chat, file, seconds, typed, words) { outcome ->
             when (outcome) {
                 MemoSender.Outcome.Sent -> Unit
                 is MemoSender.Outcome.SentWithoutTranscript -> VoiceNotices.post(t.scope, VoiceNotice.noTranscript(t.botName, outcome.detail))
@@ -242,7 +282,8 @@ object MemoController {
     /** Sign-out: nothing records, nothing is kept in memory. */
     fun reset() {
         recorder?.cancel(); recorder = null
-        reviewTake = null; pending = null; target = null
+        live?.cancel(); live = null
+        reviewTake = null; reviewWords = null; pending = null; target = null
         senders.clear()
         _ui.value = Ui()
     }

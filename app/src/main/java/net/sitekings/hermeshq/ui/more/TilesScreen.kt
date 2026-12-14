@@ -169,6 +169,14 @@ fun TilesScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
         }
     }
     LaunchedEffect(hud) { if (hud != null) { delay(2_200); hud = null } }
+    // [tile-widgets] A widget's tap on a tile: it opens over Tiles once the pins are in.
+    val widgetLink by net.sitekings.hermeshq.widgets.TileWidgetRoute.pending.collectAsState()
+    LaunchedEffect(doc, widgetLink) {
+        val pins = doc?.pins ?: return@LaunchedEffect
+        if (widgetLink?.link !is net.sitekings.hermeshq.widgets.WidgetLink.Tile) return@LaunchedEffect
+        val account = (model.phase.value as? AppModel.Phase.SignedIn)?.account?.key
+        net.sitekings.hermeshq.widgets.TileWidgetRoute.pinFor(pins, account)?.let { open = it }
+    }
 
     fun botOf(profile: String): Bot? = bots.firstOrNull { it.profile == profile }
     fun botName(profile: String) = botOf(profile)?.name ?: profile

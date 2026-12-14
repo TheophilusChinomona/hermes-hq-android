@@ -19,7 +19,11 @@ import java.util.UUID
 object Dictation {
     enum class Phase { IDLE, STARTING, RECORDING, TRANSCRIBING }
 
-    data class Ui(val phase: Phase = Phase.IDLE, val scope: String? = null, val seconds: Double = 0.0, val level: Double = 0.0, val levels: List<Double> = emptyList())
+    data class Ui(
+        val phase: Phase = Phase.IDLE, val scope: String? = null, val seconds: Double = 0.0, val level: Double = 0.0, val levels: List<Double> = emptyList(),
+        /** [live words] The words heard so far while this phone or Hermes listens; null when nothing listens. */
+        val words: LiveWordsText? = null,
+    )
 
     private val _ui = MutableStateFlow(Ui())
     val ui: StateFlow<Ui> = _ui
@@ -29,6 +33,8 @@ object Dictation {
     private var deliver: ((String) -> Unit)? = null
     private var source: Triple<Context, ChatSession, GatewayConnection>? = null
     private var limit = 120.0
+    /** [live words] The take's listener and its tap (null: the gateway transcribes after Done, as before). */
+    private var live: LiveWordsTake? = null
 
     fun isActive(scope: String) = _ui.value.phase != Phase.IDLE && _ui.value.scope == scope
 
@@ -55,7 +61,7 @@ object Dictation {
             val r = MemoRecorder(context.applicationContext, VoiceAudio.Owner.DICTATION)
             r.onLevel = { level, seconds -> if (recorder === r) _ui.value = _ui.value.copy(level = level, seconds = seconds, levels = r.history.takeLast(120)) }
             r.onLimit = { take -> if (recorder === r) { recorder = null; transcribe(scope, take) } }
-            r.onInterrupted = { _, take -> if (recorder === r) { recorder = null; take?.file?.delete(); fail(scope, VoiceNotice.recordingFailed("The recording stopped unexpectedly.")) } }
+            r.onInterrupted = { _, take -> if (recorder === r) { recorder = null; take?.file?.delete(); dropLive(); fail(scope, VoiceNotice.recordingFailed("The recording stopped unexpectedly.")) } }
             try {
                 r.start(File(context.cacheDir, "dictation/${UUID.randomUUID()}.m4a"), limit)
             } catch (e: MemoBeginError) {
@@ -63,8 +69,14 @@ object Dictation {
                 return@launch
             }
             recorder = r
-            _ui.value = _ui.value.copy(phase = Phase.RECORDING)
-            VoiceEvents.note("dictation began")
+            // [live words] A second tap feeds the words as you speak; the AAC take is still written for the fallback.
+            var started: LiveWordsTake? = null
+            started = LiveWordsTake.start(context, GatewayWordsLink.forTake(conn.http, chat.profile, main), main) { text ->
+                if (live === started && started != null) _ui.value = _ui.value.copy(words = text)
+            }
+            live = started
+            _ui.value = _ui.value.copy(phase = Phase.RECORDING, words = if (started != null) LiveWordsText() else null)
+            VoiceEvents.note(if (started != null) "dictation began, words as you speak" else "dictation began")
         }
     }
 
@@ -77,9 +89,22 @@ object Dictation {
 
     private fun transcribe(scope: String, take: MemoRecorder.Take?) {
         val (_, chat, conn) = source ?: return
-        if (take == null) { fail(scope, VoiceNotice.noSpeech); return }
+        val listening = live
+        live = null
+        if (take == null) { listening?.cancel(); fail(scope, VoiceNotice.noSpeech); return }
         _ui.value = _ui.value.copy(phase = Phase.TRANSCRIBING, level = 0.0)
         work = main.launch {
+            // [live words] Words heard as it recorded are typed; the gateway's transcription is never asked for them.
+            val heard = listening?.finish().orEmpty().trim()
+            if (_ui.value.scope != scope || _ui.value.phase != Phase.TRANSCRIBING) { take.file.delete(); return@launch }
+            if (heard.isNotEmpty()) {
+                take.file.delete()
+                VoiceEvents.note("dictation words: ${heard.split(Regex("\\s+")).size} heard as it recorded")
+                deliver?.invoke(heard)
+                done()
+                return@launch
+            }
+            if (listening != null) _ui.value = _ui.value.copy(words = null)
             val result = VoiceGateway.transcribe(conn.http, take.file, "audio/x-m4a", chat.profile)
             take.file.delete()
             if (_ui.value.scope != scope || _ui.value.phase != Phase.TRANSCRIBING) return@launch
@@ -104,9 +129,12 @@ object Dictation {
         _ui.value = Ui()
     }
 
+    private fun dropLive() { live?.cancel(); live = null }
+
     /** ✕: stop and keep nothing. */
     fun cancel() {
         work?.cancel(); work = null
+        dropLive()
         recorder?.cancel(); recorder = null
         if (_ui.value.phase != Phase.IDLE) { VoiceEvents.note("dictation cancelled"); done() }
     }

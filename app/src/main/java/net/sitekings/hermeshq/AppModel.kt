@@ -129,6 +129,7 @@ class AppModel(private val context: Context) {
 
     /** A hermes:// link from outside the app. Anything that fails a bound is ignored. */
     fun openLink(raw: String?) {
+        if (net.sitekings.hermeshq.widgets.TileWidgetRoute.take(raw)) return // [tile-widgets]
         val link = net.sitekings.hermeshq.links.DeepLink.parse(raw) ?: return
         val phase = _phase.value
         when (link) {

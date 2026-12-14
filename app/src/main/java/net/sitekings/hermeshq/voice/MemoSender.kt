@@ -43,13 +43,13 @@ class MemoSender(private val conn: GatewayConnection, private val files: MemoFil
         data class Returned(val reason: String?) : Outcome()
     }
 
-    fun send(chat: ChatSession, take: File, seconds: Double, typed: String, onOutcome: (Outcome) -> Unit) {
+    fun send(chat: ChatSession, take: File, seconds: Double, typed: String, words: String? = null, onOutcome: (Outcome) -> Unit) {
         val profile = chat.profile
         var transcriptProblem: String? = null
         var problem = false
         val label = "Voice Memo ${MemoPolicy.total(seconds)}" + typed.trim().lineSequence().firstOrNull()?.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
         chat.sendVoice(ChatSession.VoiceSend(
-            shown = MemoText.optimistic(take.absolutePath, typed = typed),
+            shown = MemoText.optimistic(take.absolutePath, words = words, typed = typed),
             label = label,
             prepare = { runtime ->
                 coroutineScope {
@@ -60,6 +60,8 @@ class MemoSender(private val conn: GatewayConnection, private val files: MemoFil
                     val path = result.gatewayPath
                     val said: MemoText.Said = when {
                         path == null -> MemoText.Said.Failed
+                        // [live words] Heard as it recorded: the transcript, with no speech-to-text check or call.
+                        !words.isNullOrBlank() -> MemoText.Said.Text(words)
                         !stt.await() -> MemoText.Said.Off
                         else -> transcripts[take.absolutePath] ?: run {
                             val words = VoiceGateway.transcribe(conn.http, take, "audio/x-m4a", profile, VoiceGateway.memoTranscribeTimeoutS(take.length()))

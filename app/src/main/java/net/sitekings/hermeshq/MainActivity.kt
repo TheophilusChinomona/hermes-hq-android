@@ -25,6 +25,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         handle(intent, fresh = savedInstanceState == null)
         setContent { HermesTheme { AppHost(model) } }
+        // [tile-widgets] The Home Screen's Tile widgets follow sign-in and sign-out while HQ is on screen.
+        lifecycleScope.launch {
+            model.phase.collect { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) net.sitekings.hermeshq.widgets.TileWidgetWriter.refresh(this@MainActivity, model) }
+        }
         // Ask for alerts once there is something to alert about: after the first sign-in.
         lifecycleScope.launch {
             model.phase.first { it is AppModel.Phase.SignedIn }
@@ -61,6 +65,9 @@ class MainActivity : ComponentActivity() {
             ?.flatMap { (it.authority ?: "").split(';') }?.filter { it.isNotBlank() }?.toSet()
     }.getOrNull().orEmpty() + "$packageName.files"
 
-    override fun onStart() { super.onStart(); model.onForeground(); net.sitekings.hermeshq.update.AppUpdates.checkIfDue(this) }
+    override fun onStart() {
+        super.onStart(); model.onForeground(); net.sitekings.hermeshq.update.AppUpdates.checkIfDue(this)
+        net.sitekings.hermeshq.widgets.TileWidgetWriter.refresh(this, model) // [tile-widgets]
+    }
     override fun onStop() { super.onStop(); model.onBackground() }
 }

@@ -95,13 +95,23 @@ fun AppHost(model: AppModel) {
             val accounts by model.accounts.collectAsState()
             val other = accounts.firstOrNull { it.signedIn && it.key != p.prefill?.key }
             Box(Modifier.fillMaxSize()) {
-                SignInScreen(model, p.prefill, p.reason, onCancel = other?.let { { model.switchTo(it) } })
+                // [onboarding] A first run opens on the welcome; anyone else on the form, as before.
+                net.sitekings.hermeshq.ui.onboarding.FirstRunRoot(model, p.prefill?.url, p.reason) { back ->
+                    Box(Modifier.fillMaxSize()) {
+                        SignInScreen(model, p.prefill, p.reason, onCancel = other?.let { { model.switchTo(it) } })
+                        back?.let { net.sitekings.hermeshq.ui.onboarding.BackCircle(it, Modifier.statusBarsPadding().padding(16.dp)) }
+                    }
+                }
                 net.sitekings.hermeshq.cloud.GatewaySheetHost(model) // [cloud]
             }
         }
         is AppModel.Phase.Offline -> ErrorState(p.reason) { model.retryLaunch() }
         is AppModel.Phase.SignedIn -> ActionHost {
-            Box(Modifier.fillMaxSize()) { SignedIn(model); SystemNotices(model); net.sitekings.hermeshq.cloud.GatewaySheetHost(model) } // [system] [cloud]
+            Box(Modifier.fillMaxSize()) {
+                SignedIn(model); SystemNotices(model); net.sitekings.hermeshq.cloud.GatewaySheetHost(model) // [system] [cloud]
+                LaunchedEffect(Unit) { net.sitekings.hermeshq.onboarding.FirstRun.signedIn() } // [onboarding]
+                net.sitekings.hermeshq.ui.onboarding.FirstRunArrival(model)
+            }
         }
     }
 }
@@ -273,6 +283,11 @@ private fun SignedIn(model: AppModel) {
     }
     LaunchedEffect(account?.key) { runCatching { tools = net.sitekings.hermeshq.pages.toolTabs(model) } }
     var morePage by remember { mutableStateOf<String?>(null) }
+    // [tile-widgets] A widget's tap: Tiles (on More), and its tile over it (TilesScreen opens it).
+    val widgetOpen by net.sitekings.hermeshq.widgets.TileWidgetRoute.pending.collectAsState()
+    LaunchedEffect(widgetOpen) {
+        if (net.sitekings.hermeshq.widgets.TileWidgetRoute.showTiles(widgetOpen)) { stack.clear(); tab = 4; morePage = "pinned"; net.sitekings.hermeshq.widgets.TileWidgetRoute.shown() }
+    }
     val openChat: (String, String, String) -> Unit = { id, profile, title -> stack.add(ChatRoute(id, profile, title)) }
     val kanbanTab = tools.tab == net.sitekings.hermeshq.pages.ToolTabs.KANBAN
     val sessionRows by model.sessions.collectAsState()

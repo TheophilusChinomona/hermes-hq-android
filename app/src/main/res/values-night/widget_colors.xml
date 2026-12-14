@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_tile_page">#FF1C1C1E</color>
+    <color name="widget_tile_label">#FFFFFFFF</color>
+    <color name="widget_tile_label2">#99EBEBF5</color>
+    <color name="widget_tile_tint">#FF0A84FF</color>
+</resources>

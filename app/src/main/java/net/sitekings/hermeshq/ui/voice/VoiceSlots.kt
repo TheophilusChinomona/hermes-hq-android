@@ -115,14 +115,22 @@ fun VoiceComposerFrame(voice: ChatVoice, composer: @Composable () -> Unit) {
         }
         return
     }
-    Box {
-        composer()
-        if (ui.scope == voice.scope && ui.gesture.phase == MemoPhase.HOLDING) {
-            HoldingCover(
-                ui,
-                Modifier.matchParentSize().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
-                    .clip(RoundedCornerShape(26.dp)).background(net.sitekings.hermeshq.ui.kit.HQColors.glass).padding(start = 18.dp),
-            )
+    Column {
+        // [live words] A held memo's words grow above the bar, so nothing moves under the finger on the mic.
+        if (ui.scope == voice.scope && ui.gesture.phase == MemoPhase.HOLDING) ui.words?.let { words ->
+            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 76.dp, top = 4.dp)) {
+                Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp), 8.dp).padding(bottom = 6.dp)) { LiveWordsView(words) }
+            }
+        }
+        Box {
+            composer()
+            if (ui.scope == voice.scope && ui.gesture.phase == MemoPhase.HOLDING) {
+                HoldingCover(
+                    ui,
+                    Modifier.matchParentSize().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(26.dp)).background(net.sitekings.hermeshq.ui.kit.HQColors.glass).padding(start = 18.dp),
+                )
+            }
         }
     }
 }
