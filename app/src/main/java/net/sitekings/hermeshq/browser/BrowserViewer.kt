@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import net.sitekings.hermeshq.settings.MainBotRequest
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -488,9 +489,16 @@ class BrowserWatch(private val http: GatewayHttp, val profile: String, val name:
     companion object { private const val TAG = "HQBrowser" }
 }
 
+/**
+ * "Ask <helper> to Install It" (upstream `BrowserViewerController.install`): [problem] says why the main bot can't be
+ * asked now (null: it can), [send] closes nothing itself; the viewer closes first, then the request goes to the main
+ * bot's chat. [cloud]: Hermes Cloud, where a bot's browser can't be shown live.
+ */
+class BrowserAsk(val helper: String, val cloud: Boolean, val problem: () -> String?, val send: (String) -> Unit)
+
 /** "<Bot>’s Browser" (Bots › a bot's menu › More › Watch Browser). Back closes it, handing a held browser back. */
 @Composable
-fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, onClose: () -> Unit) {
+fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, ask: BrowserAsk? = null, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val shown = name.ifBlank { "This bot" }
     val title = "$shown’s Browser"
@@ -510,6 +518,15 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, onClose
     var typing by remember { mutableStateOf(false) }
     var tabsMenu by remember { mutableStateOf(false) }
     var clipMenu by remember { mutableStateOf(false) }
+    var askProblem by remember { mutableStateOf<String?>(null) }
+    fun askMain(prompt: String) {
+        val a = ask ?: return
+        a.problem()?.let { askProblem = it; return }
+        askProblem = null
+        watch.close()
+        onClose()
+        a.send(prompt)
+    }
     LaunchedEffect(watch) {
         watch.copied = { text -> if (text.isEmpty()) watch.say("Nothing is selected. Double-tap a word, or hold then drag across text, then Copy.") else { clip.setText(AnnotatedString(text)); watch.say("Copied", 2_000) } }
         watch.start()
@@ -537,6 +554,8 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, onClose
         val empty: BrowserEmptyCopy? = when {
             setup == BrowserViewerSetup.Checking -> BrowserEmptyCopy("", "", waiting = true)
             setup is BrowserViewerSetup.Failed -> BrowserEmptyCopy("Couldn’t Reach $shown", setup.message)
+            setup == BrowserViewerSetup.Plugin(BrowserSetup.MISSING) && ask?.cloud == true -> BrowserEmptyCopy("Bots Browse in the Cloud Here",
+                "On Hermes Cloud, a bot uses a cloud browser that can’t be shown live. To watch your bots and take over, switch them to your own Browser Use account in Settings › Browser Use Cloud. You can still follow each page a bot visits in its steps.")
             setup == BrowserViewerSetup.Plugin(BrowserSetup.MISSING) -> BrowserEmptyCopy("Watch Your Bots Browse",
                 "See the browser a bot is using, live, and take over when it needs you to sign in or enter a code. It needs a small add\u2011on on ${MoreWire.hostPhrase}.")
             setup == BrowserViewerSetup.Plugin(BrowserSetup.UPDATE) -> BrowserEmptyCopy("Update Browser Watching",
@@ -552,8 +571,22 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, onClose
         }
         if (empty != null) {
             val retry: (() -> Unit)? = if (setup is BrowserViewerSetup.Failed) ({ watch.start() }) else null
+            // Not offered for an add-on that switched itself off: reinstalling brings back the same version, still off.
+            val askAction: Pair<String, String>? = ask?.takeIf { !it.cloud }?.let { a ->
+                when (setup) {
+                    BrowserViewerSetup.Plugin(BrowserSetup.MISSING), BrowserViewerSetup.Plugin(BrowserSetup.UPDATE) -> "Ask ${a.helper} to Install It" to MainBotRequest.browserInstall
+                    else -> null
+                }
+            }
             PageState(empty.title.ifEmpty { empty.body.ifEmpty { "Loading…" } }, empty.body.takeIf { empty.title.isNotEmpty() && it.isNotEmpty() },
-                if (empty.waiting) null else Icons.Filled.Language, spinner = empty.waiting, retry = retry)
+                if (empty.waiting) null else Icons.Filled.Language, spinner = empty.waiting, retry = retry,
+                extra = askAction?.let { (label, prompt) -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Spacer(Modifier.height(16.dp))
+                        net.sitekings.hermeshq.ui.more.GlassTextButton(label, bold = true, tint = HQColors.tint) { askMain(prompt) }
+                        askProblem?.let { Spacer(Modifier.height(8.dp)); Text(it, style = HQType.footnote, color = HQColors.red, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                    }
+                } })
             return@MorePage
         }
         Column(Modifier.fillMaxSize().imePadding()) {

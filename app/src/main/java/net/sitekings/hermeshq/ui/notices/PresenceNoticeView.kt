@@ -105,10 +105,11 @@ fun BoxScope.PresenceNoticeHost(model: AppModel) {
         PresenceCard(a, model, onWatch = { state.dismiss(); state.watching.value = a }, onDismiss = { state.dismiss() })
     }
     // Watch: the bot's screen or browser over the app; Back closes it.
+    val askScope = androidx.compose.runtime.rememberCoroutineScope() // [main-bot] outlives the viewer: the request goes once it has closed
     state.watching.collectAsState().value?.let { a ->
         Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background)) {
             if (a.screen) net.sitekings.hermeshq.screen.BotScreenPage(model.connection, a.profile, a.name) { state.watching.value = null }
-            else net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection?.http, a.profile, a.name) { state.watching.value = null }
+            else net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection?.http, a.profile, a.name, net.sitekings.hermeshq.settings.MainBotRequest.browserAsk(model, askScope)) { state.watching.value = null }
         }
     }
 }

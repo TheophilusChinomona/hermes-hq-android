@@ -295,9 +295,10 @@ fun BotRowMenu(
             net.sitekings.hermeshq.screen.BotScreenPage(model.connection, bot.profile, bot.name) { screen = false }
         }
     }
+    val askScope = androidx.compose.runtime.rememberCoroutineScope() // [main-bot] outlives the viewer: the request goes once it has closed
     if (browser) Dialog(onDismissRequest = { browser = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(HQSheetColors.page)) {
-            net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection?.http, bot.profile, bot.name) { browser = false }
+            net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection?.http, bot.profile, bot.name, net.sitekings.hermeshq.settings.MainBotRequest.browserAsk(model, askScope)) { browser = false }
         }
     }
     if (face) Dialog(onDismissRequest = { face = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
