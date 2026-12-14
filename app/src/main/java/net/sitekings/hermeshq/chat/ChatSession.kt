@@ -1,5 +1,7 @@
 package net.sitekings.hermeshq.chat
 
+import net.sitekings.hermeshq.diagnostics.PerfEvents
+import net.sitekings.hermeshq.diagnostics.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -98,6 +100,8 @@ class ChatSession(
     // Turn state (spec 04 §4).
     private var busy = false
     private var awaitingResponse = false
+    /** [perf] When the gateway took the newest prompt, until its first reply (the log's "first reply after"). */
+    @Volatile private var submittedAt: Long? = null
     private var sawAssistantPayload = false
     private var turnLive = false
     private var interrupted = false
@@ -183,9 +187,15 @@ class ChatSession(
         jobs += scope.launch { conn.events.collect { onEvent(it) } }
         jobs += scope.launch { conn.readyCount.drop(1).collect { rebind() } }
         jobs += scope.launch {
+            val openBegan = System.nanoTime()
             val rest = async { runCatching { readTail(OPEN_PAGE_ROWS) } }
             val resume = async { runCatching { resume() } }
             val page = rest.await()
+            // [perf] How long the first page took (or the error's code): no text, the chat by its tag only.
+            page.onSuccess { (msgs, _) -> AppLog.trace("history") { PerfEvents.historyOpened(storedId, msgs.size, PerfEvents.ms(openBegan)) } }
+            page.exceptionOrNull()?.takeIf { it !is kotlinx.coroutines.CancellationException }?.let { e ->
+                AppLog.note("history", PerfEvents.historyOpened(storedId, null, PerfEvents.ms(openBegan), failure = (e as? GatewayError)?.code ?: e.javaClass.simpleName))
+            }
             page.onSuccess { (msgs, p) ->
                 nextOffset = p.nextOffset
                 setMessages(mergeFresh(msgs))
@@ -273,6 +283,15 @@ class ChatSession(
     private fun resumeParams() = buildJsonObject {
         put("session_id", storedId); put("cols", 96); put("source", "desktop")
         put("defer_history", true); put("omit_messages", true); put("profile", profile)
+    }
+
+    /**
+     * [screen] This chat's runtime id for a call made beside a send (Enable Screen Control's `file.attach`), resuming
+     * the chat when it has none; [fresh]: the id went stale (4001), resume again.
+     */
+    suspend fun runtimeForCall(fresh: Boolean = false): String {
+        if (fresh) runtimeId = null
+        return runtimeId ?: resume().str("session_id") ?: throw GatewayError("gateway-error", "Couldn't attach to this chat.")
     }
 
     private suspend fun resume(): JsonObject {
@@ -611,9 +630,14 @@ class ChatSession(
                 if (queued) put("queued", true)
                 extra?.forEach { (k, v) -> put(k, v) }
             }
+            val sendBegan = System.nanoTime()
             try {
-                return conn.call("prompt.submit", params, 1_800_000)
+                return conn.call("prompt.submit", params, 1_800_000).also {
+                    submittedAt = System.nanoTime()
+                    AppLog.trace("send") { PerfEvents.sendAnswered(rid, PerfEvents.ms(sendBegan), queued) }
+                }
             } catch (e: RpcException) {
+                AppLog.note("send", PerfEvents.sendAnswered(rid, PerfEvents.ms(sendBegan), queued, failure = "rpc-${e.code}"))
                 when {
                     (e.code == 4001 || (e.code == 4007 && e.message.contains("retry resume"))) && !resumed -> {
                         resumed = true; runtimeId = null
@@ -777,6 +801,10 @@ class ChatSession(
                 kind == "reasoning" && last is Part.Reasoning && last.open -> parts.dropLast(1) + last.copy(text = last.text + text)
                 else -> closeOpen(parts) + if (kind == "text") Part.Text(text, now(), open = true) else Part.Reasoning(text, open = true)
             }
+        }
+        if (!sawAssistantPayload) submittedAt?.let { at ->
+            submittedAt = null
+            AppLog.trace("turn") { PerfEvents.firstReply(runtimeId, PerfEvents.ms(at)) }
         }
         sawAssistantPayload = true; awaitingResponse = false
         publish()
