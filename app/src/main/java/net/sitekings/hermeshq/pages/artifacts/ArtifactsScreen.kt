@@ -101,10 +101,19 @@ import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.launch
 
 private sealed class ArtifactRoute {
     data class Picture(val id: String) : ArtifactRoute()
     data class Text(val id: String) : ArtifactRoute()
+    /** [linked-notes] A note another note links to (or a pin), carried whole: it isn't in the list. */
+    data class Note(val record: ArtifactRecord, val linked: Boolean = false) : ArtifactRoute()
+    data class Image(val record: ArtifactRecord) : ArtifactRoute()
+    /** [pins] See All N: every pin. */
+    data object Pinned : ArtifactRoute()
 }
 
 private enum class Segment(val label: String, val kind: ArtifactKind?) {
@@ -134,6 +143,13 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
     var query by remember { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var copied by remember { mutableStateOf<String?>(null) }
+    // [pins] The synced pins (Tiles' document): read on show, changed from a row's hold menu.
+    val tilesApi = remember(model) { net.sitekings.hermeshq.more.TilesApi(model) }
+    var pins by remember(http.account.key) { mutableStateOf<List<net.sitekings.hermeshq.more.Tiles.Pin>>(emptyList()) }
+    val pinScope = androidx.compose.runtime.rememberCoroutineScope()
+    suspend fun readPins() { runCatching { tilesApi.load() }.onSuccess { d -> pins = d.pins } }
+    LaunchedEffect(tilesApi) { readPins() }
+    val pinKeys = pins.map { it.id }.toSet()
 
     val profiles = roster.bots.map { it.profile }
     val scopeValid = scopeName == "all" || scopeName in profiles
@@ -145,6 +161,20 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
     LaunchedEffect(store, profiles) { store.refresh(profiles, model::ownerName) }
 
     fun showInChat(r: ArtifactRecord) = openChat(r.sessionId, r.profile ?: "default", r.sessionTitle)
+    fun togglePin(r: ArtifactRecord) {
+        val key = ArtifactPinning.key(r)
+        val pinned = key in pinKeys
+        pinScope.launch {
+            try {
+                if (pinned) tilesApi.unpin(key)
+                else tilesApi.edit { list -> net.sitekings.hermeshq.more.TilePins.adding(list, ArtifactPinning.record(r, System.currentTimeMillis() / 1000.0)) }
+                readPins()
+                copied = if (pinned) "Unpinned" else "Pinned"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                copied = (if (pinned) "Couldn’t unpin: " else "Couldn’t pin: ") + (e.message ?: "Try again.")
+            }
+        }
+    }
     val clipboard = LocalClipboardManager.current
     fun copy(text: String) {
         clipboard.setText(AnnotatedString(text))
@@ -156,9 +186,27 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
         when {
             r.kind == ArtifactKind.LINK || (r.kind == ArtifactKind.IMAGE && r.value.startsWith("http")) ->
                 if (!openExternal(context, r.href)) copy(r.href)
-            r.kind == ArtifactKind.IMAGE -> stack.add(ArtifactRoute.Picture(r.id))
-            ArtifactWords.isText(r) -> stack.add(ArtifactRoute.Text(r.id))
+            r.kind == ArtifactKind.IMAGE -> stack.add(if (state.all.any { it.id == r.id }) ArtifactRoute.Picture(r.id) else ArtifactRoute.Image(r))
+            ArtifactWords.isText(r) -> stack.add(if (state.all.any { it.id == r.id }) ArtifactRoute.Text(r.id) else ArtifactRoute.Note(r))
             else -> copied = "Android can’t preview this file here. Its path is in the ⋯ menu."
+        }
+    }
+
+    // [linked-notes] A link in a note: the web outside, another file on the stack, a heading in the same note stays.
+    fun follow(from: ArtifactRecord, kind: ArtifactLinks.Kind) {
+        when (kind) {
+            is ArtifactLinks.Kind.External -> if (!openExternal(context, kind.url)) copy(kind.url)
+            is ArtifactLinks.Kind.File -> {
+                val path = ArtifactLinks.linkedNotePath(from.value, kind.target)
+                if (path.isEmpty() || path == from.value) return
+                val next = ArtifactLinks.linkedRecord(from, path)
+                when {
+                    ArtifactWords.isText(next) -> stack.add(ArtifactRoute.Note(next, linked = true))
+                    ArtifactCollector.kind(path) == ArtifactKind.IMAGE -> stack.add(ArtifactRoute.Image(next.copy(kind = ArtifactKind.IMAGE)))
+                    else -> copied = "Couldn’t open ${next.label} here."
+                }
+            }
+            is ArtifactLinks.Kind.Hash, ArtifactLinks.Kind.Inert -> Unit
         }
     }
 
@@ -168,7 +216,32 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
             return
         }
         is ArtifactRoute.Text -> state.all.firstOrNull { it.id == top.id }?.let { r ->
-            TextViewer(store, r, back = { stack.removeAt(stack.lastIndex) }, showInChat = { showInChat(r) })
+            TextViewer(store, r, back = { stack.removeAt(stack.lastIndex) }, showInChat = { showInChat(r) }, follow = { k -> follow(r, k) })
+            return
+        }
+        is ArtifactRoute.Note -> {
+            val r = top.record
+            TextViewer(store, r, back = { stack.removeAt(stack.lastIndex) }, showInChat = { showInChat(r) }, follow = { k -> follow(r, k) },
+                linked = top.linked)
+            return
+        }
+        is ArtifactRoute.Image -> {
+            val r = top.record
+            PictureViewer(store, r, back = { stack.removeAt(stack.lastIndex) }, showInChat = { showInChat(r) }, copyPath = { copy(r.value) })
+            return
+        }
+        ArtifactRoute.Pinned -> {
+            val shownPins = ArtifactPinning.visible(pins, if (scopeValid) scopeName else "all", "")
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                net.sitekings.hermeshq.ui.kit.GlassNavBar("${shownPins.size} Pinned", onBack = { stack.removeAt(stack.lastIndex) })
+                if (shownPins.isEmpty()) EmptyState("No Pins", PIN_EMPTY)
+                else LazyColumn(Modifier.fillMaxSize()) {
+                    items(shownPins, key = { it.id }) { pin ->
+                        val r = ArtifactPinning.asRecord(pin)
+                        ArtifactRow(r.copy(label = pin.name), open = { open(r) }, showInChat = { showInChat(r) }, copy = ::copy, pinned = true, togglePin = { togglePin(r) })
+                    }
+                }
+            }
             return
         }
         null -> {}
@@ -194,7 +267,12 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
             ) {
                 val shown = matching.filter { segment.kind == null || it.kind == segment.kind }
                 when {
-                    shown.isNotEmpty() -> ArtifactList(model, shown, segment, store, ::open, ::showInChat, ::copy, artifactsList) { segment = Segment.IMAGES }
+                    // [pins] The shelf leads All (the segments narrow to one kind; pins are every kind).
+                    shown.isNotEmpty() || (segment == Segment.ALL && pins.isNotEmpty()) -> ArtifactList(
+                        model, shown, segment, store, ::open, ::showInChat, ::copy, artifactsList,
+                        pinned = if (segment == Segment.ALL) ArtifactPinning.visible(pins, if (scopeValid) scopeName else "all", query) else emptyList(),
+                        pinKeys = pinKeys, togglePin = ::togglePin, seeAllPins = { stack.add(ArtifactRoute.Pinned) },
+                    ) { segment = Segment.IMAGES }
                     !state.loaded || (state.refreshing && state.all.isEmpty()) -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
                     state.error != null && state.all.isEmpty() -> ErrorState("Couldn’t Load Artifacts. ${state.error}") {
                         store.refresh(profiles, model::ownerName, force = true)
@@ -218,6 +296,9 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
         }
     }
 }
+
+/** The empty Pinned page's words (upstream). */
+private const val PIN_EMPTY = "Pin the pages, pictures and files your bots make, and keep them one tap away."
 
 /** Opens a web address in the default browser; false when no app can (the caller copies it instead). */
 private fun openExternal(context: android.content.Context, href: String): Boolean = try {
@@ -263,6 +344,10 @@ private fun ArtifactList(
     showInChat: (ArtifactRecord) -> Unit,
     copy: (String) -> Unit,
     list: androidx.compose.foundation.lazy.LazyListState,
+    pinned: List<net.sitekings.hermeshq.more.Tiles.Pin> = emptyList(),
+    pinKeys: Set<String> = emptySet(),
+    togglePin: (ArtifactRecord) -> Unit = {},
+    seeAllPins: () -> Unit = {},
     showAllImages: () -> Unit,
 ) {
     val images = shown.filter { it.kind == ArtifactKind.IMAGE }
@@ -274,6 +359,17 @@ private fun ArtifactList(
     val days = remember(rows, limit) { groupByDay(rows.take(limit)) }
 
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = net.sitekings.hermeshq.ui.TabBarClearance)) {
+        if (pinned.isNotEmpty()) {
+            item(key = "pinned-header") { SectionTitle("Pinned") }
+            items(pinned.take(ArtifactPinning.ROWS_ON_ARTIFACTS), key = { "pin-" + it.id }) { pin ->
+                val r = ArtifactPinning.asRecord(pin)
+                ArtifactRow(r.copy(label = pin.name), open = { open(r) }, showInChat = { showInChat(r) }, copy = copy, pinned = true, togglePin = { togglePin(r) })
+            }
+            if (pinned.size > ArtifactPinning.ROWS_ON_ARTIFACTS) item(key = "all-pins") {
+                Text("See All ${pinned.size} ›", color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = seeAllPins).padding(16.dp).testTag("artifacts.all-pins"))
+            }
+        }
         if (gridImages.isNotEmpty()) item(key = "images-header") { SectionTitle("Images") }
         gridImages.chunked(3).forEachIndexed { i, chunk ->
             item(key = "img-row-$i-${chunk.first().id}") {
@@ -293,7 +389,9 @@ private fun ArtifactList(
         }
         days.forEach { (day, records) ->
             item(key = "d-$day-${records.first().id}") { SectionTitle(day) }
-            items(records, key = { it.id }) { r -> ArtifactRow(r, open = { open(r) }, showInChat = { showInChat(r) }, copy = copy) }
+            items(records, key = { it.id }) { r ->
+                ArtifactRow(r, open = { open(r) }, showInChat = { showInChat(r) }, copy = copy, pinned = ArtifactPinning.key(r) in pinKeys, togglePin = { togglePin(r) })
+            }
         }
     }
 }
@@ -326,7 +424,7 @@ private fun glyph(r: ArtifactRecord): androidx.compose.ui.graphics.vector.ImageV
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ArtifactRow(r: ArtifactRecord, open: () -> Unit, showInChat: () -> Unit, copy: (String) -> Unit) {
+private fun ArtifactRow(r: ArtifactRecord, open: () -> Unit, showInChat: () -> Unit, copy: (String) -> Unit, pinned: Boolean = false, togglePin: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -341,6 +439,7 @@ private fun ArtifactRow(r: ArtifactRecord, open: () -> Unit, showInChat: () -> U
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(middleTruncate(r.label, 34), style = HQType.body, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     r.repeatBadge?.let { Text("  $it", style = HQType.footnote, color = HQColors.label2) }
+                    if (pinned) Icon(androidx.compose.material.icons.Icons.Rounded.PushPin, "Pinned", tint = HQColors.label3, modifier = Modifier.padding(start = 6.dp).size(14.dp))
                 }
                 ArtifactWords.chatTitle(r.sessionTitle).takeIf { it.isNotEmpty() }?.let {
                     Text(it, style = HQType.subheadline, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -353,6 +452,10 @@ private fun ArtifactRow(r: ArtifactRecord, open: () -> Unit, showInChat: () -> U
             if (r.kind == ArtifactKind.LINK) HQMenuItem("Open in Browser", Icons.Outlined.Language) { menu = false; open() }
             HQMenuItem(if (r.kind == ArtifactKind.LINK) "Copy Link" else "Copy Path", Icons.Outlined.ContentCopy) {
                 menu = false; copy(if (r.kind == ArtifactKind.LINK) r.href else r.value)
+            }
+            if (togglePin != null) {
+                HQMenuDivider()
+                HQMenuItem(if (pinned) "Unpin" else "Pin", if (pinned) androidx.compose.material.icons.Icons.Outlined.PushPin else androidx.compose.material.icons.Icons.Rounded.PushPin) { menu = false; togglePin() }
             }
         }
     }
@@ -444,7 +547,12 @@ private fun PictureViewer(store: ArtifactsStore, r: ArtifactRecord, back: () -> 
 }
 
 @Composable
-private fun TextViewer(store: ArtifactsStore, r: ArtifactRecord, back: () -> Unit, showInChat: () -> Unit) {
+private fun TextViewer(
+    store: ArtifactsStore, r: ArtifactRecord, back: () -> Unit, showInChat: () -> Unit,
+    follow: (ArtifactLinks.Kind) -> Unit = {},
+    /** A note opened from another note's link: its own loading and failure words (upstream `ArtifactLinkedNotes`). */
+    linked: Boolean = false,
+) {
     val colors = LocalChatColors.current
     val markdown = ArtifactWords.isMarkdown(r)
     var source by remember(r.id) { mutableStateOf(!markdown) }
@@ -466,17 +574,39 @@ private fun TextViewer(store: ArtifactsStore, r: ArtifactRecord, back: () -> Uni
         }
         val result = loaded
         when {
-            result == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
+            result == null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    net.sitekings.hermeshq.ui.kit.ActivitySpinner()
+                    if (linked) Text("Loading ${r.label}…", style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(top = 10.dp))
+                }
+            }
             result.isFailure -> {
                 val e = result.exceptionOrNull()
-                Text(
-                    if (e is ArtifactsStore.OpenFailure) e.message ?: "" else PagesRest.reason(e ?: Exception()),
-                    color = colors.secondaryText, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp),
-                )
+                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (linked) Text("Couldn’t open ${r.label} here.", style = HQType.headline, color = HQColors.label, textAlign = TextAlign.Center)
+                    Text(
+                        if (e is ArtifactsStore.OpenFailure) e.message ?: "" else PagesRest.reason(e ?: Exception()),
+                        color = colors.secondaryText, textAlign = TextAlign.Center, modifier = Modifier.padding(top = if (linked) 6.dp else 0.dp),
+                    )
+                }
             }
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 val text = result.getOrDefault("")
-                if (!source) MarkdownText(text, MaterialTheme.colorScheme.onSurface)
+                // [linked-notes] The note's links to files and headings are followed here; web links leave as before.
+                if (!source) {
+                    val outer = androidx.compose.ui.platform.LocalUriHandler.current
+                    val handler = remember(outer, follow) {
+                        object : androidx.compose.ui.platform.UriHandler {
+                            override fun openUri(uri: String) {
+                                val written = ArtifactLinks.noteLink(uri)
+                                if (written != null) follow(ArtifactLinks.classify(written)) else follow(ArtifactLinks.classify(uri))
+                            }
+                        }
+                    }
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides handler) {
+                        MarkdownText(remember(text) { ArtifactLinks.linkable(text) }, MaterialTheme.colorScheme.onSurface)
+                    }
+                }
                 else SelectionContainer { Text(text, fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
                 Spacer(Modifier.height(24.dp))
             }
