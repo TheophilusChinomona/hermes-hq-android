@@ -92,6 +92,8 @@ private data class ChatRoute(val storedId: String, val profile: String, val titl
 /** Phase switch, three tabs, and a chat pushed on top. */
 @Composable
 fun AppHost(model: AppModel) {
+    // [live words] The signed-in gateway's bot names are written as spelled when they're heard.
+    remember(model) { net.sitekings.hermeshq.voice.LiveWordsVocabulary.botNames = { model.roster.value.bots.map { it.name } } }
     val phase by model.phase.collectAsState()
     when (val p = phase) {
         AppModel.Phase.Launching -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }

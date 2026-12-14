@@ -84,6 +84,78 @@ object ArtifactLinks {
     /** The last path component ("notes/plan.md" → "plan.md"). */
     fun name(path: String): String = path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
 
+    /**
+     * The id a heading gets (upstream `headingSlug`, `previewHeadingSlug`): NFC, trimmed, lower-cased; everything but
+     * letters, digits, marks, "-", "_" and spaces dropped; spaces → "-".
+     */
+    fun headingSlug(text: String): String {
+        val folded = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC).trim().lowercase()
+        val kept = StringBuilder()
+        var i = 0
+        while (i < folded.length) {
+            val cp = folded.codePointAt(i)
+            val type = Character.getType(cp)
+            val keep = Character.isAlphabetic(cp) || type == Character.DECIMAL_DIGIT_NUMBER.toInt() || type == Character.LETTER_NUMBER.toInt() ||
+                type == Character.OTHER_NUMBER.toInt() || type == Character.NON_SPACING_MARK.toInt() ||
+                type == Character.COMBINING_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt() ||
+                cp == '-'.code || cp == '_'.code || cp == ' '.code
+            if (keep) kept.appendCodePoint(cp)
+            i += Character.charCount(cp)
+        }
+        return kept.toString().replace(Regex(" +"), "-").replace(Regex("-+"), "-").trim('-')
+    }
+
+    private val atxHeading = Regex("""^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$""")
+    private val inlineMarks = Regex("""[*_`]|\[([^\]]*)]\([^)]*\)""")
+
+    /** A heading's words as they are drawn: inline marks dropped, a link's text kept. */
+    fun plainHeading(text: String): String = inlineMarks.replace(text) { it.groupValues[1] }
+
+    /**
+     * The note's headings with their ids, duplicates numbered `slug`, `slug-1`, … (upstream `headings(in:)`,
+     * `rehypePreviewHeadingIds`). ATX headings only; lines inside a fenced code block are not headings.
+     */
+    fun headings(markdown: String): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        val counts = HashMap<String, Int>()
+        var fence: String? = null
+        for (line in markdown.split('\n')) {
+            val trimmed = line.trim(' ', '\t')
+            val open = fence
+            if (open != null) { if (trimmed.startsWith(open)) fence = null; continue }
+            if (trimmed.startsWith("```")) { fence = "```"; continue }
+            if (trimmed.startsWith("~~~")) { fence = "~~~"; continue }
+            val text = atxHeading.find(line)?.groupValues?.get(1)?.takeIf { it.isNotEmpty() } ?: continue
+            val plain = plainHeading(text)
+            val base = headingSlug(plain)
+            if (base.isEmpty()) continue
+            val seen = counts[base] ?: 0
+            counts[base] = seen + 1
+            out += (if (seen == 0) base else "$base-$seen") to plain
+        }
+        return out
+    }
+
+    /** "---\nkey: value\n---" at the top is the note's facts: the rest is its body (upstream `frontMatter`). */
+    fun frontMatterBody(text: String): String {
+        if (!text.startsWith("---\n")) return text
+        val end = text.indexOf("\n---", 4).takeIf { it >= 0 } ?: return text
+        val rest = text.substring(end + 4)
+        return if (rest.startsWith("\n")) rest.drop(1) else rest
+    }
+
+    /**
+     * The heading a `#fragment` scrolls to (upstream `scroll(toFragment:)`): its words and which of the headings with
+     * those same words it is (0 for the first); null when the note has no such heading.
+     */
+    fun headingTarget(markdown: String, fragment: String): Pair<String, Int>? {
+        val wanted = headingSlug(fragment)
+        val headings = headings(frontMatterBody(markdown))
+        val index = headings.indexOfFirst { it.first == fragment || it.first == wanted }.takeIf { it >= 0 } ?: return null
+        val words = headings[index].second
+        return words to headings.take(index).count { it.second == words }
+    }
+
     /** The host a note's own links are rewritten to, so the Markdown view links them; never loaded. */
     const val NOTE_HOST = "note.hermes-hq.invalid"
 

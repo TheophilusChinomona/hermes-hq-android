@@ -210,7 +210,12 @@ fun VoiceTakesComposer(voice: ChatVoice): Boolean {
     }
     if (ui.scope != voice.scope) return false
     // [live words] Recording, the row opens on Listening…; once it stops, only words keep it.
-    ui.words?.let { if (ui.gesture.phase == MemoPhase.LOCKED || !it.isEmpty) LiveWordsView(it) }
+    // In review, nothing listens any more: a tap lets the words be fixed (what's typed is what the memo carries).
+    ui.words?.let {
+        if (ui.gesture.phase == MemoPhase.LOCKED || !it.isEmpty) {
+            LiveWordsView(it, onEdited = if (ui.gesture.phase == MemoPhase.REVIEW) MemoController::reviseWords else null)
+        }
+    }
     when (ui.gesture.phase) {
         MemoPhase.LOCKED -> LockedRow(ui)
         MemoPhase.REVIEW -> ReviewRow(ui)

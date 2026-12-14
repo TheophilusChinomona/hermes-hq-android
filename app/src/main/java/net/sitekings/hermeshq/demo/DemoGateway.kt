@@ -602,8 +602,10 @@ class DemoGateway {
         if (c.running) throw RpcError(4009, "A reply is still running in this chat.")
         val text = p.str("text")?.trim().orEmpty()
         if (text.isEmpty()) throw RpcError(4000, "text is required")
-        val user = state.append(c, "user", text)
-        if (c.title.isNullOrBlank()) c.title = text.lineSequence().first().take(40)
+        // [page-talk] A hidden turn (a page's button, the first run's greeting) is stored hidden, as the gateway does.
+        val hidden = p.str("display_kind") == "hidden"
+        val user = state.append(c, "user", text, if (hidden) mapOf("display_kind" to JsonPrimitive("hidden")) else emptyMap())
+        if (c.title.isNullOrBlank() && !hidden) c.title = text.lineSequence().first().take(40)
         c.unread = false
         c.running = true; c.partial = ""; c.prompt = text
         val turn = (turns[c.id] ?: 0) + 1

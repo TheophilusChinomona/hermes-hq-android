@@ -70,6 +70,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -110,7 +115,8 @@ private sealed class ArtifactRoute {
     data class Picture(val id: String) : ArtifactRoute()
     data class Text(val id: String) : ArtifactRoute()
     /** [linked-notes] A note another note links to (or a pin), carried whole: it isn't in the list. */
-    data class Note(val record: ArtifactRecord, val linked: Boolean = false) : ArtifactRoute()
+    /** [fragment]: the heading a link to this note named (`other.md#setup`), scrolled to once it shows. */
+    data class Note(val record: ArtifactRecord, val linked: Boolean = false, val fragment: String? = null) : ArtifactRoute()
     data class Image(val record: ArtifactRecord) : ArtifactRoute()
     /** [pins] See All N: every pin. */
     data object Pinned : ArtifactRoute()
@@ -201,7 +207,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
                 if (path.isEmpty() || path == from.value) return
                 val next = ArtifactLinks.linkedRecord(from, path)
                 when {
-                    ArtifactWords.isText(next) -> stack.add(ArtifactRoute.Note(next, linked = true))
+                    ArtifactWords.isText(next) -> stack.add(ArtifactRoute.Note(next, linked = true, fragment = kind.fragment))
                     ArtifactCollector.kind(path) == ArtifactKind.IMAGE -> stack.add(ArtifactRoute.Image(next.copy(kind = ArtifactKind.IMAGE)))
                     else -> copied = "Couldn’t open ${next.label} here."
                 }
@@ -222,7 +228,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
         is ArtifactRoute.Note -> {
             val r = top.record
             TextViewer(store, r, back = { stack.removeAt(stack.lastIndex) }, showInChat = { showInChat(r) }, follow = { k -> follow(r, k) },
-                linked = top.linked)
+                linked = top.linked, fragment = top.fragment)
             return
         }
         is ArtifactRoute.Image -> {
@@ -552,8 +558,18 @@ private fun TextViewer(
     follow: (ArtifactLinks.Kind) -> Unit = {},
     /** A note opened from another note's link: its own loading and failure words (upstream `ArtifactLinkedNotes`). */
     linked: Boolean = false,
+    /** [linked-notes] The heading to scroll to once the note shows (a link's `#fragment`). */
+    fragment: String? = null,
 ) {
     val colors = LocalChatColors.current
+    // [linked-notes] `#heading` links scroll the Preview to the heading (upstream `scroll(toFragment:)`).
+    val scroll = rememberScrollState()
+    val placed = remember(r.id) { HashMap<Int, Pair<String, androidx.compose.ui.layout.LayoutCoordinates>>() }
+    var viewport by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var pending by remember(r.id) { mutableStateOf(fragment) }
+    var lastFragment by remember(r.id) { mutableStateOf<String?>(null) }
+    val scrollScope = rememberCoroutineScope()
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
     val markdown = ArtifactWords.isMarkdown(r)
     var source by remember(r.id) { mutableStateOf(!markdown) }
     val loaded by produceState<Result<String>?>(null, r.id) {
@@ -590,21 +606,49 @@ private fun TextViewer(
                     )
                 }
             }
-            else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            else -> Column(
+                Modifier.fillMaxSize().onGloballyPositioned { viewport = it }
+                    .semantics { stateDescription = lastFragment?.let { "#$it" } ?: "" }.testTag("artifact.text")
+                    .verticalScroll(scroll).padding(16.dp),
+            ) {
                 val text = result.getOrDefault("")
+                /** Scrolls to the heading [frag] names; false when the note has no such heading (or it isn't placed yet). */
+                fun scrollTo(frag: String): Boolean {
+                    if (source) return false
+                    val (words, nth) = ArtifactLinks.headingTarget(text, frag) ?: return false
+                    val at = placed.entries.sortedBy { it.key }.map { it.value }
+                        .filter { ArtifactLinks.plainHeading(it.first).trim() == words.trim() }.getOrNull(nth)?.second ?: return false
+                    val port = viewport ?: return false
+                    if (!at.isAttached || !port.isAttached) return false
+                    val delta = at.positionInRoot().y - port.positionInRoot().y
+                    val y = (scroll.value + delta - gap).toInt().coerceIn(0, scroll.maxValue)
+                    scrollScope.launch { scroll.animateScrollTo(y) }
+                    lastFragment = frag
+                    return true
+                }
+                LaunchedEffect(text, source) {
+                    val frag = pending ?: return@LaunchedEffect
+                    if (source) return@LaunchedEffect
+                    // After this pass's layout: the note was set a moment ago.
+                    androidx.compose.runtime.withFrameNanos { }
+                    pending = null
+                    scrollTo(frag)
+                }
                 // [linked-notes] The note's links to files and headings are followed here; web links leave as before.
                 if (!source) {
                     val outer = androidx.compose.ui.platform.LocalUriHandler.current
-                    val handler = remember(outer, follow) {
+                    val handler = remember(outer, follow, text) {
                         object : androidx.compose.ui.platform.UriHandler {
                             override fun openUri(uri: String) {
                                 val written = ArtifactLinks.noteLink(uri)
-                                if (written != null) follow(ArtifactLinks.classify(written)) else follow(ArtifactLinks.classify(uri))
+                                val kind = ArtifactLinks.classify(written ?: uri)
+                                if (kind is ArtifactLinks.Kind.Hash) scrollTo(kind.fragment) else follow(kind)
                             }
                         }
                     }
                     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides handler) {
-                        MarkdownText(remember(text) { ArtifactLinks.linkable(text) }, MaterialTheme.colorScheme.onSurface)
+                        MarkdownText(remember(text) { ArtifactLinks.linkable(text) }, MaterialTheme.colorScheme.onSurface,
+                            onHeading = { i, words, at -> placed[i] = words to at })
                     }
                 }
                 else SelectionContainer { Text(text, fontFamily = FontFamily.Monospace, fontSize = 13.sp) }

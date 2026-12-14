@@ -3,6 +3,7 @@ package net.sitekings.hermeshq.ui.menus
 import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.Archive
@@ -289,6 +290,11 @@ fun MessageHoldMenu(chat: ChatSession, m: ChatMessage, content: @Composable (onH
     val sender = if (kind == MessageActions.Kind.YOU) "You" else m.deliveryFrom ?: botName
     val time = ChatTime.time(m)?.let { "${ChatTime.dayName(it, System.currentTimeMillis() / 1000.0)} ${ChatTime.clock(it)}" } ?: ""
     val extras = if (kind == MessageActions.Kind.REPLY) slots.holdMenuItems(chat, m) else emptyList()
+    val board = net.sitekings.hermeshq.ui.chat.cards.LocalCards.current
+    val originals = remember(m) {
+        if (kind != MessageActions.Kind.REPLY) emptyList()
+        else net.sitekings.hermeshq.chat.cards.MessageAlertCards.alerts(m).mapNotNull { net.sitekings.hermeshq.chat.cards.MessageAlertCards.originalKey(it.first, m.id) }.distinct()
+    }
     // Message Reactions (Settings, default Off): the six Tapbacks on top; Reply in Thread under Select Text.
     val ctx = LocalContext.current
     val reactionsOn by net.sitekings.hermeshq.settings.AppPrefs.get(ctx).messageReactions.collectAsState()
@@ -340,6 +346,14 @@ fun MessageHoldMenu(chat: ChatSession, m: ChatMessage, content: @Composable (onH
                 ) { pick(r.id) }
                 if (r.id == MessageActions.Item.SELECT_TEXT && canThread) {
                     HQMenuItem("Reply in Thread", Icons.AutoMirrored.Rounded.Reply, enabled = chat.online) { open = false; sheets?.threadFrom = m }
+                }
+            }
+            // [alerts] A reply whose words drew as alert cards: Show Original draws them as the bot's bubble again.
+            if (kind == MessageActions.Kind.REPLY && board != null && originals.isNotEmpty()) {
+                val shown = originals.all { board.isOpen(it) }
+                HQMenuItem(if (shown) "Show as Card" else "Show Original", Icons.AutoMirrored.Rounded.FormatAlignLeft) {
+                    open = false
+                    originals.forEach { k -> if (shown) board.collapse(k) else if (!board.isOpen(k)) board.toggle(k) }
                 }
             }
         }

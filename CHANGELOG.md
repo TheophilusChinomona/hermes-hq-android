@@ -32,6 +32,12 @@ version section, then run `tools/publish-update.sh`.
   them, per gateway. Settings › Chat adds Favorites Wait for Models and Clear Favorite & Recent Models…, and Settings ›
   Models adds Tile Model: a default and a fallback model for every tile's updates, plus a Model choice in each tile's
   Updates menu.
+### Added
+- Chat polish, as on the iPhone. A page's own buttons now message the bot without adding a bubble to the chat, and a
+  comment on a page shows just your words. Links to a heading in a note scroll to that heading. Say Hello on first run
+  has your Hermes write the first message itself. Alert cards now also appear for notifications the bot passes on in
+  plain words and for plugin cards, with Show Original in the message's menu. Live Words leaves out “uh” and “um”,
+  spells your bots’ names right, learns Word Fixes, and lets you choose the language this phone listens for.
 
 ## [0.4.20] - 2026-12-13
 

@@ -47,7 +47,12 @@ import net.sitekings.hermeshq.settings.SettingsPage
 import net.sitekings.hermeshq.settings.SwitchRow
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
+import net.sitekings.hermeshq.voice.DeviceLiveWords
 import net.sitekings.hermeshq.voice.Dictation
+import net.sitekings.hermeshq.voice.LiveWordsLanguage
+import net.sitekings.hermeshq.voice.WordFixes
+import net.sitekings.hermeshq.ui.kit.HQMenu
+import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.voice.GatewayWordsWire
 import net.sitekings.hermeshq.voice.LiveWords
 import net.sitekings.hermeshq.voice.LiveWordsSource
@@ -99,6 +104,8 @@ private fun VoicePages(onBack: () -> Unit, connection: GatewayConnection?, profi
     val chosenEngine by prefs.engine.collectAsState()
     val shownEngine = LiveVoices.engine(chosenEngine, config)
     if (page == "diagnostics") { VoiceDiagnosticsScreen(connection, profile) { page = null }; return }
+    if (page == "wordFixes") { WordFixesScreen(onBack = { page = null }, onAdd = { page = "addWordFix" }); return }
+    if (page == "addWordFix") { AddWordFixScreen(onBack = { page = "wordFixes" }, onDone = { page = "wordFixes" }); return }
     if (page == "standardVoice" && store != null) {
         ConfigPageScreen("Voice", store, BotVoice.page(config), footer = BotVoice.footer("Hermes", isDefault = true)) { page = null }
         return
@@ -115,7 +122,7 @@ private fun VoicePages(onBack: () -> Unit, connection: GatewayConnection?, profi
                 else "Letting go stops the memo so you can play it back before you send.") { prefs.setSendOnRelease(it) }
         }
         item { NavRow("Voice Diagnostics") { page = "diagnostics" } }
-        liveWordsItems(GatewayWordsWire.offered(config))
+        liveWordsItems(GatewayWordsWire.offered(config)) { page = "wordFixes" }
         item { SectionHeader("Text to Speech") }
         item {
             SwitchRow("Read Replies Aloud", TalkDockState.readsRepliesAloud(chosen, prefs.gatewayAutoTTS),
@@ -131,9 +138,10 @@ private fun VoicePages(onBack: () -> Unit, connection: GatewayConnection?, profi
 
 /**
  * [live words] Settings › Voice › Live Words (upstream `VoiceSettingsCatalog`, 3x-live-words §5): Words as You Speak,
- * and under it, while on, Words From (This Phone or Hermes). The footer says what happens now, and only that.
+ * and under it, while on, Words From (This Phone or Hermes) and, for this phone's words, Language; then Word Fixes.
+ * The footer says what happens now, and only that.
  */
-internal fun androidx.compose.foundation.lazy.LazyListScope.liveWordsItems(hermesOffered: Boolean?) {
+internal fun androidx.compose.foundation.lazy.LazyListScope.liveWordsItems(hermesOffered: Boolean?, onWordFixes: () -> Unit) {
     item { SectionHeader("Live Words") }
     item {
         val context = LocalContext.current
@@ -158,11 +166,53 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.liveWordsItems(herme
         }
     }
     item {
+        // The language is this phone's: no row while Hermes writes the words (it hears its own Speech to Text language).
+        val on by LiveWords.on.collectAsState()
+        val source by LiveWords.source.collectAsState()
+        if (on && source == LiveWordsSource.DEVICE) LiveWordsLanguageRow()
+    }
+    item {
+        val count = WordFixes.all.collectAsState().value.size
+        NavRow(WordFixesCopy.TITLE, value = WordFixesCopy.value(count), onClick = onWordFixes)
+    }
+    item {
         val context = LocalContext.current
         val on by LiveWords.on.collectAsState()
         val source by LiveWords.source.collectAsState()
         val readiness = remember { LiveWords.readiness(context) }
         SectionFooter(if (on && source == LiveWordsSource.HERMES) LiveWordsCopy.hermesNote(hermesOffered) else LiveWordsCopy.note(on, readiness))
+    }
+}
+
+/**
+ * Settings › Voice › Language: Automatic (naming the language it means now, so a wrong guess shows before it is heard),
+ * the phone's languages, then every other language the on-device recognizer offers, by name; a language picked
+ * earlier that is no longer among them stays listed.
+ */
+@Composable
+private fun LiveWordsLanguageRow() {
+    val context = LocalContext.current
+    val chosen by LiveWords.language.collectAsState()
+    val mine = remember { LiveWordsLanguage.choices(LiveWordsLanguage.phoneLanguages()) }
+    var choices by remember { mutableStateOf(mine) }
+    LaunchedEffect(Unit) { DeviceLiveWords.offered(context) { choices = LiveWordsLanguage.allChoices(mine, it) } }
+    var open by remember { mutableStateOf(false) }
+    val automatic = LiveWordsLanguage.automaticTitle(LiveWordsLanguage.automaticName(LiveWordsLanguage.phoneLanguages(), java.util.Locale.getDefault()))
+    val tags = listOf("") + choices.map { it.id } + listOfNotNull(chosen?.takeIf { c -> choices.none { it.id == c } })
+    fun name(tag: String) = if (tag.isEmpty()) automatic else LiveWordsLanguage.name(tag, choices)
+    androidx.compose.foundation.layout.Box {
+        NavRow(LiveWordsLanguage.TITLE, value = name(chosen.orEmpty()), chevron = false) { open = true }
+        HQMenu(open, onDismissRequest = { open = false }) {
+            tags.forEach { tag ->
+                HQMenuItem(name(tag), checked = tag == chosen.orEmpty()) {
+                    open = false
+                    net.sitekings.hermeshq.settings.Haptics.selection(context)
+                    LiveWords.setLanguage(tag.ifEmpty { null })
+                    // A language offered but not on the phone yet: its model is asked for now.
+                    if (tag.isNotEmpty()) DeviceLiveWords.offered(context, tag) {}
+                }
+            }
+        }
     }
 }
 

@@ -171,10 +171,30 @@ object PageTalk {
         val place = if (target.path.isEmpty()) "" else "\n(In the page’s markup: ${target.path})"
         return (display + place + "\nChange the page’s file in place.") to display
     }
+
+    private val commentTail = Regex("""(?:\n\(In the page’s markup: [^\n]*\))?\nChange the page’s file in place\.\s*$""")
+
+    /**
+     * A page comment's bubble words when it comes back from history (the stored row holds the whole [message]): the
+     * display part alone, as the bubble showed it when sent; null for anything else.
+     */
+    fun bubbleWords(text: String): String? {
+        if (!text.startsWith("On ") || !text.contains(", about ")) return null
+        val m = commentTail.find(text) ?: return null
+        return text.substring(0, m.range.first).takeIf { it.contains(":\n") }
+    }
 }
 
-/** The chat a page was opened from, as the page may talk to it: its bot's name and its send. */
-class PageTalkTarget(val botName: String, val send: (String) -> Unit)
+/**
+ * The chat a page was opened from, as the page may talk to it (upstream `HTMLPageSheet.Source`): its bot's name, [send]
+ * for `window.hermes.send` (a hidden turn, no bubble), and [comment] for a comment on the page (your own message: the
+ * bot gets the whole text, the bubble shows the shorter display words).
+ */
+class PageTalkTarget(
+    val botName: String,
+    val send: (String) -> Unit,
+    val comment: (text: String, display: String) -> Unit = { text, _ -> send(text) },
+)
 
 /** Provided by the chat on show; null where a page has no chat to hear it (then it doesn't talk). */
 val LocalPageTalk = androidx.compose.runtime.staticCompositionLocalOf<PageTalkTarget?> { null }

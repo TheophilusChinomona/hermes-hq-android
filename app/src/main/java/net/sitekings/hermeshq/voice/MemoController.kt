@@ -57,6 +57,8 @@ object MemoController {
     /** [live words] The take's listener and its tap; the words a reviewed take settled on. */
     private var live: LiveWordsTake? = null
     private var reviewWords: String? = null
+    /** What the take in review settled on before any fix: a fix sent is learned from it ([WordFixes.learn]). */
+    private var reviewHeard: String? = null
     private val senders = HashMap<GatewayConnection, MemoSender>()
     private var prefs: VoicePrefs? = null
     /** Asks for the microphone (set by the chat screen); the answer comes back once. */
@@ -95,15 +97,16 @@ object MemoController {
             MemoEffect.SendReviewed -> {
                 val take = reviewTake
                 val words = reviewWords
-                reviewTake = null; reviewWords = null
+                if (take != null && t != null) learnFixes(reviewHeard, words)
+                reviewTake = null; reviewWords = null; reviewHeard = null
                 if (take != null && t != null) send(t, take.file, take.seconds, consumeTyped = true, words = words)
                 if (MemoPlayer.state.value.path == take?.file?.absolutePath) MemoPlayer.stop()
             }
             MemoEffect.DiscardReviewed -> {
                 reviewTake?.let { if (MemoPlayer.state.value.path == it.file.absolutePath) MemoPlayer.stop(); it.file.parentFile?.deleteRecursively() }
-                reviewTake = null; reviewWords = null
+                reviewTake = null; reviewWords = null; reviewHeard = null
             }
-            MemoEffect.DraftReviewed -> { reviewTake?.let { if (t != null) deliverDraft(it, t) }; reviewTake = null; reviewWords = null }
+            MemoEffect.DraftReviewed -> { reviewTake?.let { if (t != null) deliverDraft(it, t) }; reviewTake = null; reviewWords = null; reviewHeard = null }
             is MemoEffect.ConfirmDelete -> _ui.value = _ui.value.copy(confirmDelete = effect.seconds to effect.recording)
             is MemoEffect.Tip -> _ui.value = _ui.value.copy(tip = effect.tip)
             is MemoEffect.Failed -> t?.let { VoiceNotices.post(it.scope, VoiceNotice.failure(effect.code, effect.message)) }
@@ -182,6 +185,7 @@ object MemoController {
         if (action == MemoEndAction.REVIEW) {
             reviewTake = take
             reviewWords = null
+            reviewHeard = null
             _ui.value = _ui.value.copy(review = take.file, reviewPeaks = take.peaks)
             input(MemoInput.Ended(MemoEndAction.REVIEW, take.seconds))
             // [live words] The words settle while review shows; only words keep their row.
@@ -189,6 +193,7 @@ object MemoController {
                 val heard = listening.finish().trim()
                 if (reviewTake !== take) return@launch
                 reviewWords = heard.ifEmpty { null }
+                reviewHeard = reviewWords
                 _ui.value = _ui.value.copy(words = if (heard.isEmpty()) null else LiveWordsText(heard))
             } else _ui.value = _ui.value.copy(words = null)
             return
@@ -243,6 +248,23 @@ object MemoController {
     }
 
     /** Sends a recorded file through the chat (a fresh take, or a draft chip's Send). */
+    /**
+     * [live words] A take's words in review were fixed: the memo carries the fixed words (null when none are left:
+     * the gateway transcribes it then). Spec 3x-live-words §3.1.1.
+     */
+    fun reviseWords(text: String) {
+        if (_ui.value.gesture.phase != MemoPhase.REVIEW || reviewTake == null) return
+        reviewWords = text.trim().ifEmpty { null }
+        _ui.value = _ui.value.copy(words = LiveWordsText(text))
+    }
+
+    /** A memo sent from review with its words fixed: what the fix teaches is kept for later memos. */
+    private fun learnFixes(heard: String?, meant: String?) {
+        if (heard == null || meant == null || heard == meant) return
+        val kept = WordFixes.learn(heard, meant)
+        VoiceEvents.note("memo words fixed in review: $kept word fix${if (kept == 1) "" else "es"} kept")
+    }
+
     fun send(t: Target, file: File, seconds: Double, consumeTyped: Boolean, words: String? = null) {
         val typed = if (consumeTyped) t.typed() else ""
         if (consumeTyped && typed.isNotEmpty()) t.clearTyped()
@@ -283,7 +305,7 @@ object MemoController {
     fun reset() {
         recorder?.cancel(); recorder = null
         live?.cancel(); live = null
-        reviewTake = null; reviewWords = null; pending = null; target = null
+        reviewTake = null; reviewWords = null; reviewHeard = null; pending = null; target = null
         senders.clear()
         _ui.value = Ui()
     }
