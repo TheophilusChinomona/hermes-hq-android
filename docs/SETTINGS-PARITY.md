@@ -210,6 +210,15 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Status & Maintenance › Update Channel | menu | `POST /api/hermes/update/channel` | Done |
 | Status & Maintenance › Update (active work, force, cancel, escalate, receipt) | flow | `/api/hermes/update/active-work`, `/api/hermes/update`, `/cancel`, `/receipt` | Done. Missing: the iOS step-by-step sheet (Android shows the action's log) |
 
+## Voice › Live Words (App/Settings/Voice/VoiceSettingsPages.swift) → `ui/voice/VoiceSettingsScreen.kt`, `ui/voice/WordFixesScreen.kt`
+
+| Page › Row | Control | Wire / storage | Android |
+|---|---|---|---|
+| Live Words › Language (this phone's words, shown only for Words From › This Phone) | menu | local `hq.voice.liveWordsLanguage` (tag, "" = Automatic); not synced on iOS either | Done (`LiveWordsLanguage`; Automatic names the language it means; the phone's languages first, then what the on-device recognizer offers; the tag goes to `SpeechRecognizer` as `EXTRA_LANGUAGE`; Hermes keeps its own Speech to Text language) |
+| Live Words › Word Fixes (count) › list, swipe to delete, Add Word Fix…, Remove All Word Fixes… | nav / page | local `hq.voice.wordFixes` (iOS's JSON `[{heard, meant}]`, newest first, at most 200) | Done. iOS also syncs it in the gateway "library" document; Android has no settings sync yet, so it stays on this phone |
+| Tidy (no "uh"/"um", the person's fixes, bot and app names) | behaviour | none | Done (`voice/LiveWordsTidy.kt`, iOS's rules and test vectors) |
+| Fixing a memo's words in review (teaches Word Fixes) | tap the words | none | Done (`MemoController.reviseWords`, learned on send) |
+
 ## Look and feel
 
 - Rows are at least 44 dp with 17 sp body text.
