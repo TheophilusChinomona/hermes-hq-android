@@ -44,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import net.sitekings.hermeshq.ui.kit.LocalAwayPillHeight
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -324,8 +327,10 @@ private fun SignedIn(model: AppModel) {
     if (tab != 4 && tab !in barScreens) tab = barScreens.first()
     val hiddenRows = net.sitekings.hermeshq.settings.TabOrder.DEFAULT.filter { it !in tabOrder }.map { it.key }
     BackHandler(enabled = tab == 4 && morePage != null) { morePage = null }
+    var awayHeight by remember { mutableStateOf(0) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxSize()) {
+        if (tab == 0 || tab == 1) ListBackdrop(Modifier.matchParentSize())
+        TabContent(awayHeight) {
             when (tab) {
                 0 -> BotsScreen(
                     model, emptySet(), onOpen = { openBot(it) }, onNewChat = { id, profile -> stack.add(ChatRoute(id, profile, "New Chat")) },
@@ -370,13 +375,44 @@ private fun SignedIn(model: AppModel) {
             }
         }
         Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) { // [voice] the away pill above the tab bar
-            net.sitekings.hermeshq.ui.voice.TalkAwayPill(null) { id, p, t -> stack.add(ChatRoute(id, p, t)) }
+            Box(Modifier.onSizeChanged { awayHeight = it.height }) {
+                net.sitekings.hermeshq.ui.voice.TalkAwayPill(null) { id, p, t -> stack.add(ChatRoute(id, p, t)) }
+            }
             FloatingTabBar(tabs, barScreens.indexOf(tab).coerceAtLeast(0)) { i -> val t = barScreens[i]; if (t == tab && t == 4) morePage = null; tab = t }
         }
     }
     if (opening) Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
     openError?.let {
         HQAlertDialog(onDismissRequest = { openError = null }, confirmButton = { HQAlertButton(onClick = { openError = null }) { Text("OK") } }, text = { Text(it) })
+    }
+}
+
+@Composable
+private fun TabContent(awayHeight: Int, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAwayPillHeight provides with(LocalDensity.current) { awayHeight.toDp() }) {
+        Column(Modifier.fillMaxSize(), content = content)
+    }
+}
+
+@Composable
+private fun ListBackdrop(modifier: Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val look = remember(context) { net.sitekings.hermeshq.settings.ChatLookPrefs.get(context) }
+    val app by look.appBackdrop.collectAsState()
+    val dark = LocalHQDark.current
+    if (app.source != null) {
+        // The shared renderer uses sameAsApp to select the app photo directory, not the chat one.
+        net.sitekings.hermeshq.ui.chat.ChatBackdropView(app.copy(sameAsApp = true), dark, context, modifier)
+        Box(modifier.background(MaterialTheme.colorScheme.background.copy(alpha = 0.62f)))
+    } else if (dark && !LocalHQSkinned.current) {
+        val dusk = remember {
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                0f to androidx.compose.ui.graphics.Color(0xFF020206),
+                0.72f to androidx.compose.ui.graphics.Color(0xFF090E1B),
+                1f to androidx.compose.ui.graphics.Color(0xFF020308),
+            )
+        }
+        Box(modifier.background(dusk))
     }
 }
 
