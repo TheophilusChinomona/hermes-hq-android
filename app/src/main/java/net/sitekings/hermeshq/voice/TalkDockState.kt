@@ -84,6 +84,8 @@ data class TalkConfig(
     val autoTTS: Boolean? = null,
     /** `voice.voice_chat_mode`: GPT-Live when the gateway names it, else Standard (docs/spec/3x-gpt-live.md §2). */
     val chatMode: TalkEngine = TalkEngine.STANDARD,
+    /** [live words] Whether Hermes' live speech to text can run (`stt.streaming` and a provider that has one); null: not said. */
+    val liveWordsOffered: Boolean? = null,
 ) {
     companion object {
         const val SILENCE_DEFAULT_MS = 1_250
@@ -93,6 +95,7 @@ data class TalkConfig(
         fun from(config: JsonElement?, defaults: JsonElement? = null): TalkConfig {
             var c = TalkConfig()
             if (bool(at(config, "stt", "enabled")) == false) c = c.copy(sttEnabled = false)
+            c = c.copy(liveWordsOffered = GatewayWordsWire.offered(config))
             val voice = at(config, "voice")
             positive(at(voice, "silence_duration"))?.let { seconds ->
                 val usual = positive(at(defaults, "voice", "silence_duration")) ?: BACKEND_SILENCE_SECONDS

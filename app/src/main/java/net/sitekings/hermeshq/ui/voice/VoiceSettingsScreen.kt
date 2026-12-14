@@ -3,6 +3,7 @@ import net.sitekings.hermeshq.ui.kit.HQSheet
 
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,9 @@ import net.sitekings.hermeshq.settings.SwitchRow
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.voice.Dictation
+import net.sitekings.hermeshq.voice.GatewayWordsWire
+import net.sitekings.hermeshq.voice.LiveWords
+import net.sitekings.hermeshq.voice.LiveWordsSource
 import net.sitekings.hermeshq.voice.MemoController
 import net.sitekings.hermeshq.voice.MemoPhase
 import net.sitekings.hermeshq.voice.MemoPlayer
@@ -111,6 +115,7 @@ private fun VoicePages(onBack: () -> Unit, connection: GatewayConnection?, profi
                 else "Letting go stops the memo so you can play it back before you send.") { prefs.setSendOnRelease(it) }
         }
         item { NavRow("Voice Diagnostics") { page = "diagnostics" } }
+        liveWordsItems(GatewayWordsWire.offered(config))
         item { SectionHeader("Text to Speech") }
         item {
             SwitchRow("Read Replies Aloud", TalkDockState.readsRepliesAloud(chosen, prefs.gatewayAutoTTS),
@@ -121,6 +126,67 @@ private fun VoicePages(onBack: () -> Unit, connection: GatewayConnection?, profi
     }
     if (info) HQSheet(onDismissRequest = { info = false }) {
         TalkIntroContent(LocalChatVoice.current?.botName ?: "Hermes", info = true, sendOnRelease, onStart = {}, onLater = { info = false })
+    }
+}
+
+/**
+ * [live words] Settings › Voice › Live Words (upstream `VoiceSettingsCatalog`, 3x-live-words §5): Words as You Speak,
+ * and under it, while on, Words From (This Phone or Hermes). The footer says what happens now, and only that.
+ */
+internal fun androidx.compose.foundation.lazy.LazyListScope.liveWordsItems(hermesOffered: Boolean?) {
+    item { SectionHeader("Live Words") }
+    item {
+        val context = LocalContext.current
+        remember { LiveWords.init(context) }
+        val on by LiveWords.on.collectAsState()
+        SwitchRow(LiveWordsCopy.TITLE, on, help = LiveWordsCopy.HINT) { LiveWords.setOn(it) }
+    }
+    item {
+        val on by LiveWords.on.collectAsState()
+        val source by LiveWords.source.collectAsState()
+        var open by remember { mutableStateOf(false) }
+        if (on) androidx.compose.foundation.layout.Box {
+            NavRow(LiveWordsCopy.WORDS_FROM, value = source.title, chevron = false) { open = true }
+            androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }) {
+                LiveWordsSource.entries.forEach { s ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(s.title) }, onClick = { open = false; LiveWords.setSource(s) },
+                        trailingIcon = if (s == source) { { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Check, null) } } else null,
+                    )
+                }
+            }
+        }
+    }
+    item {
+        val context = LocalContext.current
+        val on by LiveWords.on.collectAsState()
+        val source by LiveWords.source.collectAsState()
+        val readiness = remember { LiveWords.readiness(context) }
+        SectionFooter(if (on && source == LiveWordsSource.HERMES) LiveWordsCopy.hermesNote(hermesOffered) else LiveWordsCopy.note(on, readiness))
+    }
+}
+
+/** Live Words' words, iOS's with "This Phone" for "This iPhone". */
+object LiveWordsCopy {
+    const val TITLE = "Words as You Speak"
+    const val HINT = "Your words show while you record a voice memo or dictate, and they’re what gets sent."
+    const val WORDS_FROM = "Words From"
+    private const val ONLY_HERE = "Set on this phone only."
+
+    fun note(on: Boolean, readiness: LiveWords.Readiness): String {
+        val after = "Hermes turns your speech into text after you stop."
+        val how = when {
+            !on -> "Off: $after"
+            readiness == LiveWords.Readiness.UNAVAILABLE -> "This phone can’t show your words as you speak, so $after"
+            else -> "This phone turns your speech into text as you talk, so memos and Dictate skip the speech to text on Hermes."
+        }
+        return "$how $ONLY_HERE"
+    }
+
+    fun hermesNote(offered: Boolean?): String {
+        val how = if (offered == false) "Live Transcription is off on Hermes, so this phone writes your words. Turn it on in Speech to Text."
+        else "Hermes writes your words as you record a memo or dictate, in the language set in its Speech to Text settings. If it can’t, or in Talk, your speech is transcribed when you stop."
+        return "$how $ONLY_HERE"
     }
 }
 
