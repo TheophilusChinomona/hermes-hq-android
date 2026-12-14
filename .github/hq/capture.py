@@ -108,7 +108,16 @@ def capture():
         time.sleep(1)
     if not image:
         raise RuntimeError('Synthetic PNG missing from DocumentsUI')
-    tap(image)
+    # DocumentsUI grid taps can focus a tile without choosing it. This fresh
+    # emulator has exactly one generated photo; select it with the D-pad.
+    shell('input', 'keyevent', 20, 22, 66)
+    time.sleep(2)
+    ui = nodes()
+    if any(n['package'].endswith('.documentsui') for n in ui):
+        focused = [n for n in ui if n['focused'] == 'true']
+        print('Picker focus:', [n['content-desc'] for n in focused])
+        shell('input', 'keyevent', 20, 66)
+        time.sleep(2)
     confirm = find(['Add (1)'])
     find(['Photo 1, selected 1'])
     shot('03-selection')
