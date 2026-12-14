@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.20] - 2026-12-13
+
 ### Added
 - Several gateways at once, as on the iPhone. With two or more saved gateways the Bots and Sessions title menu says
   what's new on the others ("3 New", "Signed Out", "Can’t Reach"), read with each gateway's own saved sign-in, and a dot
