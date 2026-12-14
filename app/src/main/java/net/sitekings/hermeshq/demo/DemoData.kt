@@ -252,6 +252,8 @@ internal class DemoState(val startedAt: Double) {
                         }
                     }.toString()))
                 },
+                // [alerts] A notification forwarded in plain words draws as a card too (Show Original in its hold menu).
+                row("assistant", "🐙 **GitHub Review Requested** — `example/launch-site#42` by Jordan Lee\n> The pricing page copy is ready for one more look.\n[View PR](https://example.com/launch-site/pull/42)", 12.5 * 60),
                 row("assistant", "Riley wants a yes on the rollout plan, Sam needs a dinner night, and the team note is ready to send.", 12 * 60.0),
             )
         }
