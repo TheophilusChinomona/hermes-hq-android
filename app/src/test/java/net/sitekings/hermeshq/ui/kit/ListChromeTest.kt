@@ -4,7 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
@@ -28,22 +29,25 @@ class ListChromeTest {
     @get:Rule val rule = createComposeRule()
 
     @Test fun panelClearsFloatingTabsAndOptionalVoicePill() {
-        val pill = mutableStateOf(0.dp)
-        val inset = mutableStateOf(16.dp)
+        // Every inset/pill pair is laid out side by side in one composition: no state changes, so idling can't stall.
+        val cases = listOf(16.dp, 48.dp).flatMap { navigation -> listOf(0.dp, 56.dp).map { voice -> navigation to voice } }
         rule.setContent {
-            Box(Modifier.fillMaxSize().padding(bottom = inset.value)) {
-                CompositionLocalProvider(LocalAwayPillHeight provides pill.value) {
-                    Box(Modifier.listPanel().fillMaxSize().testTag("panel"))
-                }
-                Box(Modifier.align(Alignment.BottomCenter).testTag("bar")) {
-                    FloatingTabBar(emptyList(), 0) {}
+            Row(Modifier.fillMaxSize()) {
+                cases.forEachIndexed { i, (navigation, voice) ->
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(bottom = navigation)) {
+                        CompositionLocalProvider(LocalAwayPillHeight provides voice) {
+                            Box(Modifier.listPanel().fillMaxSize().testTag("panel$i"))
+                        }
+                        Box(Modifier.align(Alignment.BottomCenter).testTag("bar$i")) {
+                            FloatingTabBar(emptyList(), 0) {}
+                        }
+                    }
                 }
             }
         }
-        for (navigation in listOf(16.dp, 48.dp)) for (voice in listOf(0.dp, 56.dp)) {
-            rule.runOnIdle { inset.value = navigation; pill.value = voice }
-            val panel = rule.onNodeWithTag("panel").fetchSemanticsNode().boundsInRoot
-            val bar = rule.onNodeWithTag("bar").fetchSemanticsNode().boundsInRoot
+        cases.forEachIndexed { i, (_, voice) ->
+            val panel = rule.onNodeWithTag("panel$i").fetchSemanticsNode().boundsInRoot
+            val bar = rule.onNodeWithTag("bar$i").fetchSemanticsNode().boundsInRoot
             assertEquals(with(rule.density) { (voice + 10.dp).toPx() }, bar.top - panel.bottom, 2f)
         }
     }
