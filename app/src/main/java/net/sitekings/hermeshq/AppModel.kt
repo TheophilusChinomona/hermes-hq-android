@@ -372,6 +372,10 @@ class AppModel(private val context: Context) {
         reconcileGateways()
         if (foreground) syncService()
         conn.start()
+        // [perf-log] Logs go to the gateway signed in to, through its own hermes-hq-push add-on, and nowhere else.
+        net.sitekings.hermeshq.diagnostics.LogUploader.shared.setSender({ body ->
+            conn.http.request("POST", net.sitekings.hermeshq.diagnostics.LogUploader.ROUTE, body = body, timeoutS = 30).status
+        }, http.account.key)
         sessionJobs += scope.launch { conn.readyCount.collect { if (it > 0) { refreshRoster(); refreshSessions() } } }
         // [groups] Each new socket lists the rooms again (once the roster names the bots); a roster change may add an owner.
         sessionJobs += scope.launch { conn.readyCount.collect { if (it > 0 && _roster.value.bots.isNotEmpty()) rooms.connectionReady() } }
@@ -413,6 +417,7 @@ class AppModel(private val context: Context) {
     private var lastBackgroundRoster = 0L
 
     private fun endSession() {
+        if (connection != null) net.sitekings.hermeshq.diagnostics.LogUploader.shared.setSender(null)
         sessionJobs.forEach { it.cancel() }; sessionJobs.clear()
         chats.values.forEach { it.close() }; chats.clear()
         connection?.stop(); connection = null
@@ -433,6 +438,7 @@ class AppModel(private val context: Context) {
             cache.purge(account.key)
             photos.purge(account.key)
             withContext(Dispatchers.IO) { vault.remove(account.key) }
+            net.sitekings.hermeshq.diagnostics.LogUploader.shared.forget(account.key)
             val next = withContext(Dispatchers.IO) { vault.load() }
             _accounts.value = next.accounts
             next.currentAccount?.takeIf { it.signedIn }?.let { restore(it) } ?: run { _phase.value = Phase.SignedOut(next.currentAccount) }
@@ -470,6 +476,7 @@ class AppModel(private val context: Context) {
         scope.launch {
             gatewayPool.release(key)
             cache.purge(key)
+            net.sitekings.hermeshq.diagnostics.LogUploader.shared.forget(key)
             val next = withContext(Dispatchers.IO) { vault.remove(key) }
             _accounts.value = next.accounts
         }
@@ -500,6 +507,7 @@ class AppModel(private val context: Context) {
         switcher.appDidEnterBackground()
         gatewayPool.setAppActive(false)
         publishSessions()
+        net.sitekings.hermeshq.diagnostics.LogUploader.shared.kick("background", force = true)
         backgroundJob?.cancel()
         backgroundJob = scope.launch {
             delay(25_000) // grace period (spec 01 §13.7)
