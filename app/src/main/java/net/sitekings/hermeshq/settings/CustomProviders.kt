@@ -333,6 +333,16 @@ class ProviderPrefs(context: Context, private val account: String) {
         changed()
     }
 
+    /** [visible-models] Shows or hides [models] of provider [id] in every model menu (a provider page's Show switches). */
+    fun setHidden(id: String, models: Collection<String>, hide: Boolean) {
+        val keys = models.map { "${ProviderLogic.key(id)}::${it.trim()}" }.filter { !it.endsWith("::") }
+        val next = if (hide) _state.value.hidden + keys else _state.value.hidden - keys.toSet()
+        if (next == _state.value.hidden) return
+        prefs.edit().putString("$account|hidden", JSONArray(next.sorted()).toString()).apply()
+        _state.value = _state.value.copy(hidden = next)
+        changed()
+    }
+
     /** Off providers and hidden models at once (the cross-app sync). */
     fun setVisibility(off: Set<String>, hidden: Set<String>) {
         if (off == _state.value.off && hidden == _state.value.hidden) return

@@ -39,8 +39,19 @@ class GatewayConnection(
         data object Paused : Link()
     }
 
-    private val _link = MutableStateFlow<Link>(Link.Connecting)
-    val link: StateFlow<Link> = _link
+    private val _link = object {
+        private val flow = MutableStateFlow<Link>(Link.Connecting)
+        var value: Link
+            get() = flow.value
+            set(next) {
+                val was = flow.value
+                flow.value = next
+                // [perf] The gateway in use's link as it changes (other gateways' links stay out of the log).
+                if (answersRequests && was::class != next::class) net.sitekings.hermeshq.diagnostics.AppLog.note("net", linkLine(next))
+            }
+        val state: StateFlow<Link> get() = flow
+    }
+    val link: StateFlow<Link> = _link.state
 
     /** Bumps on every `gateway.ready`; open chats watch it to re-bind (no live events reach a new socket until then). */
     private val _readyCount = MutableStateFlow(0)
@@ -71,6 +82,37 @@ class GatewayConnection(
     private val cursorProfile = ConcurrentHashMap<String, String>()
     @Volatile private var paused = false
     @Volatile private var stopped = false
+    /** [perf-returns] The back-off the next dial waited out, and the dial under way until `gateway.ready`. */
+    @Volatile private var waitedMs = 0L
+    @Volatile private var dialing: Triple<net.sitekings.hermeshq.diagnostics.ConnectSteps, Long, Long>? = null
+    /** [perf-returns] When the app last came to the front, and how long it had been away (from [noteReturn]). */
+    @Volatile private var returned: Pair<Long, Long>? = null
+
+    /** [perf-returns] The app came to the front after [awayMs] in the background: the dial that follows says so. */
+    fun noteReturn(awayMs: Long) { returned = System.nanoTime() to awayMs }
+
+    private fun linkLine(l: Link): String = when (l) {
+        Link.Connecting -> net.sitekings.hermeshq.diagnostics.PerfEvents.connection("connecting")
+        Link.Ready -> net.sitekings.hermeshq.diagnostics.PerfEvents.connection("ready")
+        is Link.Down -> net.sitekings.hermeshq.diagnostics.PerfEvents.connection("down", l.reason)
+        Link.SignedOut -> net.sitekings.hermeshq.diagnostics.PerfEvents.connection("signed out")
+        Link.Paused -> net.sitekings.hermeshq.diagnostics.PerfEvents.connection("paused")
+    }
+
+    /** [perf-returns] One line per dial that reached ready or failed (ConnectSteps). */
+    private fun noteConnect(steps: net.sitekings.hermeshq.diagnostics.ConnectSteps, began: Long, outcome: String) {
+        if (!answersRequests) return
+        val now = System.nanoTime()
+        var out = steps.copy(totalMs = (now - began) / 1_000_000, first = !everReady)
+        // The return led to this dial when the dial began soon after it.
+        returned?.let { (at, away) ->
+            if (at <= began && began - at < 30_000_000_000L) {
+                out = out.copy(awayMs = away, sinceActiveMs = (now - at) / 1_000_000)
+                if (outcome == "ok") returned = null
+            }
+        }
+        net.sitekings.hermeshq.diagnostics.AppLog.note("net", out.line(outcome))
+    }
 
     fun start() {
         stopped = false
@@ -126,7 +168,9 @@ class GatewayConnection(
             attempt++
             val w = kotlinx.coroutines.CompletableDeferred<Unit>()
             wake = w
+            val waitBegan = System.nanoTime()
             withTimeoutOrNull(wait) { w.await() }
+            waitedMs = (System.nanoTime() - waitBegan) / 1_000_000
             wake = null
         }
     }
@@ -134,12 +178,19 @@ class GatewayConnection(
     /** One dial; returns when that socket closes (with the time it opened) or the dial fails. */
     private suspend fun dialOnce(): Long? = dialLock.withLock {
         if (_link.value !is Link.Down) _link.value = Link.Connecting
+        val began = System.nanoTime()
+        var steps = net.sitekings.hermeshq.diagnostics.ConnectSteps(waitedMs = waitedMs)
+        waitedMs = 0
+        val refreshesBefore = http.refreshesRun
         val ticket = try {
             http.wsTicket()
         } catch (e: GatewayError) {
+            steps = steps.copy(ticketMs = (System.nanoTime() - began) / 1_000_000, refreshed = http.refreshesRun != refreshesBefore)
+            noteConnect(steps, began, e.code)
             if (e.isRejection) { _link.value = Link.SignedOut; return null }
             markDown(e.code); return null
         }
+        steps = steps.copy(ticketMs = (System.nanoTime() - began) / 1_000_000, refreshed = http.refreshesRun != refreshesBefore)
         val closed = kotlinx.coroutines.CompletableDeferred<Pair<Int, Long?>>()
         val url = GatewayAddress.socketUrl(http.baseUrl, defaultProfile(), ticket)
         val s = RpcSocket(
@@ -157,10 +208,14 @@ class GatewayConnection(
         socket = s
         socketEpoch++
         declinesNotShown = false
+        dialing = Triple(steps, System.nanoTime(), began)
         try {
             s.connect()
         } catch (e: Exception) {
-            markDown(if (e.message == "timeout") "timeout" else "unreachable")
+            val code = if (e.message == "timeout") "timeout" else "unreachable"
+            dialing?.let { (st, at) -> noteConnect(st.copy(handshakeMs = (System.nanoTime() - at) / 1_000_000), began, code) }
+            dialing = null
+            markDown(code)
             return null
         }
         val (_, openedAt) = closed.await()
@@ -177,6 +232,10 @@ class GatewayConnection(
 
     private suspend fun onReady(payload: JsonObject) {
         readyPayload = payload
+        dialing?.let { (st, at, began) ->
+            dialing = null
+            noteConnect(st.copy(handshakeMs = (System.nanoTime() - at) / 1_000_000), began, "ok")
+        }
         everReady = true
         val s = socket ?: return
         if (answersRequests) {

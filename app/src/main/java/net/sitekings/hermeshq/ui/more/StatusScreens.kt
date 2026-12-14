@@ -100,7 +100,9 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
     var updateNote by remember { mutableStateOf<String?>(null) }
     var pickChannel by remember { mutableStateOf(false) }
     // The step-by-step Update sheet (upstream HermesUpdate): the run it follows, and whether it is on screen.
-    var updateSheet by remember { mutableStateOf<HermesUpdateRun?>(null) }
+    // A run started from Settings › Gateways (or before this page last closed) comes back here too.
+    val accountKey = http?.account?.key
+    var updateSheet by remember { mutableStateOf(accountKey?.let { HermesUpdateCenter.run(it) }?.takeIf { it.phase == HermesUpdateRun.Phase.WORKING || it.phase == HermesUpdateRun.Phase.ENDED }) }
     var showUpdate by remember { mutableStateOf(false) }
     var channelBusy by remember { mutableStateOf(false) }
 
@@ -119,14 +121,15 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
     fun startUpdate(force: Boolean) {
         val a = api ?: return
         val name = http?.account?.displayHost ?: "your gateway"
-        val run = HermesUpdateRun(name, from = update?.currentVersion ?: report?.version, to = update?.sourceVersion)
+        val run = HermesUpdateRun(name, from = update?.currentVersion ?: report?.version, to = update?.sourceVersion,
+            place = http?.account?.let { HermesUpdateCenter.place(it, inUse = true) })
         updateSheet = run; showUpdate = true
         running = MaintenanceAction.UPDATE; actionError = null; updateNote = null
         more?.noteUpdate(null, true)
+        // Followed by the update centre, so it keeps going when this page closes (Settings' row shows it meanwhile).
+        val job = HermesUpdateCenter.start(accountKey ?: "current", run, a, force) { profile -> model.botFor(profile)?.name ?: profile.replaceFirstChar { it.uppercase() } }
         scope.launch {
-            try {
-                HermesUpdateRun.follow(run, a, force) { profile -> model.botFor(profile)?.name ?: profile.replaceFirstChar { it.uppercase() } }
-            } finally {
+            try { job.join() } finally {
                 running = null
                 more?.noteUpdate(null, false)
                 gen++
@@ -201,7 +204,7 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
                         MaintenanceRow(
                             MaintenanceAction.UPDATE.title, Icons.Outlined.ArrowCircleUp, tint = canUpdate,
                             value = when { checking && u == null -> "Checking…"; u == null -> "Couldn’t Check"; else -> u.updateWords },
-                            busy = running == MaintenanceAction.UPDATE, enabled = (canUpdate && running == null) || updateSheet != null,
+                            busy = running == MaintenanceAction.UPDATE || updateSheet?.isRunning == true, enabled = (canUpdate && running == null) || updateSheet != null,
                         ) {
                             // A run under way (or just ended): its sheet comes back.
                             if (updateSheet != null) { showUpdate = true; return@MaintenanceRow }
@@ -265,7 +268,7 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
             onClose = {
                 showUpdate = false
                 // An ended run that's been seen is done: the row goes back to the gateway's own state.
-                if (!run.working) updateSheet = null
+                if (!run.working) { updateSheet = null; accountKey?.let { if (HermesUpdateCenter.run(it) === run) HermesUpdateCenter.forget(it) } }
             },
             onStopWaiting = {
                 scope.launch {

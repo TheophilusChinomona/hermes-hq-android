@@ -65,6 +65,16 @@ internal object DemoTiles {
             put("v", 1); put("at", (s.startedAt * 1000).toLong()); put("by", "demo")
             put("data", buildJsonObject { put("pins", pins); put("pages", buildJsonArray { add(buildJsonObject { put("id", Tiles.MAIN); put("name", "Main") }) }) })
         }
+        // [sync] Settings › Tile Model as the owner's other HQ device set it: the synced settings document brings it here.
+        // Only this gateway's own settings, so trying the demo never changes the phone's own appearance or voice choices.
+        val at = (s.startedAt * 1000).toLong() - 3_600_000
+        val tile = buildJsonObject { put("o", buildJsonObject {
+            put("provider", buildJsonObject { put("s", "anthropic") }); put("model", buildJsonObject { put("s", "claude-haiku-4.5") })
+        }) }
+        s.bots.getValue("default").uiMeta[net.sitekings.hermeshq.sync.GatewaySync.KEY_PREFIX + "settings"] = buildJsonObject {
+            put("v", 1); put("at", at); put("by", "iPhone")
+            put("data", buildJsonObject { put("hq.tileModels.default|${net.sitekings.hermeshq.sync.SyncedSettings.ACCOUNT_TOKEN}", buildJsonObject { put("at", at); put("v", tile) }) })
+        }
     }
 
     /** The job the revenue tile names. */

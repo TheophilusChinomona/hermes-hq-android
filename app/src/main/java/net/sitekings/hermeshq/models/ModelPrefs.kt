@@ -166,6 +166,9 @@ class ModelPrefs internal constructor(private val prefs: SharedPreferences, val 
 
     fun clearMissingStars() { prefs.edit().remove(storageKey(MISSING_STARS)).apply() }
 
+    /** [sync] Another device's lists were written underneath: the menus and the desktop sync hear of it. */
+    fun changedElsewhere() = posted()
+
     /** Settings › Chat › Clear Favorite & Recent Models. */
     fun clearFavoritesAndRecents() {
         prefs.edit().remove(storageKey(FAVORITES)).remove(storageKey(RECENTS)).remove(storageKey(MISSING_STARS)).apply()
@@ -209,6 +212,23 @@ class ModelPrefs internal constructor(private val prefs: SharedPreferences, val 
                 ?: (o["serviceTier"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { it != "normal" }
             k to ModelPreset((o["effort"] as? JsonPrimitive)?.takeIf { it.isString }?.content, fast)
         }?.toMap() ?: emptyMap()
+
+    /** A model's saved Reasoning and Fast (empty when none). */
+    fun preset(provider: String, model: String): ModelPreset = allPresets[key(provider, model)] ?: ModelPreset()
+
+    /** Merge-patches one model's preset: null fields leave the stored value. */
+    fun setPreset(provider: String, model: String, patch: ModelPreset) {
+        val all = allPresets.toMutableMap()
+        val k = key(provider, model)
+        val merged = all[k] ?: ModelPreset()
+        all[k] = ModelPreset(patch.effort ?: merged.effort, patch.fast ?: merged.fast)
+        setAllPresets(all)
+    }
+
+    /** Replaces one model's preset as a whole (a rollback). */
+    fun replacePreset(provider: String, model: String, preset: ModelPreset) {
+        setAllPresets(allPresets + (key(provider, model) to preset))
+    }
 
     /** Replaces the whole presets map (the cross-app sync). */
     fun setAllPresets(all: Map<String, ModelPreset>) {

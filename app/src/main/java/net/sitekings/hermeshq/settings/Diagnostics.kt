@@ -8,6 +8,8 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import net.sitekings.hermeshq.diagnostics.AppLog
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +90,8 @@ fun DiagnosticsPage(model: AppModel, onBack: () -> Unit) {
     val roster by model.roster.collectAsState()
     var hermes by remember { mutableStateOf<String?>(null) }
     var copied by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(conn) { hermes = conn?.let { c -> runCatching { SettingsApi(c).hermesVersion() }.getOrNull() } }
     LaunchedEffect(copied) { if (copied) { delay(2000); copied = false } }
     val now = System.currentTimeMillis()
@@ -100,7 +104,32 @@ fun DiagnosticsPage(model: AppModel, onBack: () -> Unit) {
                     ?.setPrimaryClip(ClipData.newPlainText("HQ diagnostics", DiagnosticsReport.text(sections, now)))
                 copied = true
             }
+            // Share Logs: the redacted app log and crash records as one zip (upstream LogSharing).
+            ActionRow(net.sitekings.hermeshq.diagnostics.LogSharing.TITLE) {
+                if (sharing) return@ActionRow
+                sharing = true
+                AppLog.note("screen", "share logs")
+                scope.launch {
+                    val zip = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        net.sitekings.hermeshq.diagnostics.LogSharing.zip(AppLog.directory, java.io.File(context.cacheDir, "shared"))
+                    }
+                    sharing = false
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        if (zip != null) {
+                            type = "application/zip"
+                            putExtra(android.content.Intent.EXTRA_STREAM, net.sitekings.hermeshq.ui.attachments.MediaIntents.uri(context, zip))
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } else {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, DiagnosticsReport.text(sections, now))
+                        }
+                    }
+                    runCatching { context.startActivity(android.content.Intent.createChooser(send, "Share Logs").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        .onFailure { AppLog.note("screen", "share logs: no app to share with") }
+                }
+            }
         }
+        item(key = "share-logs-note") { SectionFooter(remember { net.sitekings.hermeshq.diagnostics.LogSharing.summary(AppLog.directory) }) }
         sections.forEach { s ->
             group("s-${s.title}", header = s.title) {
                 if (s.rows.isEmpty()) InfoRow("None since launch.", "")

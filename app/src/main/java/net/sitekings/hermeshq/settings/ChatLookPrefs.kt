@@ -366,6 +366,17 @@ class ChatLookPrefs internal constructor(private val prefs: SharedPreferences, p
         _swipeLeft.value = ChatSwipeLeft.CHATS; _sendWhileBusy.value = SendWhileBusy.AUTO; _rememberFlash.value = false
     }
 
+    /** [sync] Settings from another device were written underneath: the synced ones are read again. */
+    internal fun reloadSynced() {
+        _bubbleCorners.value = clampCorners(prefs.getInt(KEY_BUBBLE_CORNERS, DEFAULT_CORNERS))
+        _bubbleStyle.value = BubbleStyle.from(str(KEY_BUBBLE_STYLE))
+        _plainReplies.value = prefs.getBoolean(KEY_PLAIN_REPLIES, false)
+        _messageColour.value = MessageColour.from(str(KEY_MESSAGE_COLOUR))
+        _thinkingDrive.value = ThinkingDrive.from(str(KEY_THINKING_DRIVE))
+        _composerStyle.value = ComposerStyle.from(str(KEY_COMPOSER_STYLE))
+        _sendWhileBusy.value = SendWhileBusy.from(str(KEY_SEND_WHILE_BUSY))
+    }
+
     companion object {
         private const val FILE = "hq_chat_look"
         const val APP = "hqn.appBackground"
