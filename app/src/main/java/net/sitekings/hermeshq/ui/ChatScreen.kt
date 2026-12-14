@@ -245,12 +245,19 @@ fun ChatScreen(
     // A thread just started here: its own chat sends the first words once open.
     LaunchedEffect(chat) { net.sitekings.hermeshq.chat.ThreadLinks.takeFirstSend(chat.storedId)?.let { chat.send(it) } }
     // [first-run] Say Hello opened this chat: once it has loaded, its Hermes is asked (no bubble) to write the first words.
+    var firstWords by remember(chat) { mutableStateOf<net.sitekings.hermeshq.ui.onboarding.FirstWordsBeat?>(null) }
     LaunchedEffect(chat) {
         if (!net.sitekings.hermeshq.onboarding.FirstRun.takeGreeting(chat.accountKey, chat.storedId)) return@LaunchedEffect
         val ready = chat.state.first { !it.loading }
-        if (net.sitekings.hermeshq.onboarding.FirstRun.greets(ready.busy, ready.queued.size, composer.text, ready.messages.lastOrNull()?.role == ChatMessage.Role.USER))
+        if (net.sitekings.hermeshq.onboarding.FirstRun.greets(ready.busy, ready.queued.size, composer.text, ready.messages.lastOrNull()?.role == ChatMessage.Role.USER)) {
+            // Starters at once; the ping card once the greeting lands (upstream ArrivalFirstWords).
+            firstWords = net.sitekings.hermeshq.ui.onboarding.FirstWordsBeat(
+                ready.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.id, ready.messages.lastOrNull { it.role == ChatMessage.Role.USER }?.id,
+            )
             chat.sendHidden(net.sitekings.hermeshq.onboarding.FirstRunCopy.GREETING_PROMPT)
+        }
     }
+    LaunchedEffect(firstWords, state, composer.text) { firstWords?.update(state, composer.text) }
 
     fun toast(text: String) = Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
     LaunchedEffect(state.notice) { state.notice?.let { toast(it); chat.consumeNotice() } }
@@ -475,6 +482,11 @@ fun ChatScreen(
             ) { scope.launch { listState.animateScrollToItem(0) } }
         }
         ActivityPill(shelfState) { sheets.shelf = true }
+        firstWords?.let { beat ->
+            net.sitekings.hermeshq.ui.onboarding.ArrivalFirstWordsDock(beat) { text ->
+                if (composer.text.isEmpty()) { beat.finish(); chat.send(text) }
+            }
+        }
         QueueCard(
             state.queuedText, state.queued, state.queuePaused,
             onSendNow = { chat.sendQueuedNow(it) },
