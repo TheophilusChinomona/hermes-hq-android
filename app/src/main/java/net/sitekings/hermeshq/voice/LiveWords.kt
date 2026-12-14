@@ -53,6 +53,8 @@ object LiveWords {
     const val SETTLE_LIMIT_MS = 1_500L
     const val KEY_ON = "hq.voice.liveWords"
     const val KEY_SOURCE = "hq.voice.liveWordsSource"
+    /** Settings › Voice › Language (this phone's words): a language tag, or "" for Automatic (iOS's key). */
+    const val KEY_LANGUAGE = "hq.voice.liveWordsLanguage"
 
     /** Whether this phone can listen on its own (an on-device recognizer that takes our sound: Android 13+). */
     enum class Readiness { READY, UNAVAILABLE }
@@ -63,6 +65,9 @@ object LiveWords {
     /** Words as You Speak (`hq.voice.liveWords`, on unless turned off). */
     val on: StateFlow<Boolean> = _on
     val source: StateFlow<LiveWordsSource> = _source
+    private val _language = MutableStateFlow<String?>(null)
+    /** The language this phone listens for, or null for Automatic (the phone's own language). */
+    val language: StateFlow<String?> = _language
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -70,6 +75,8 @@ object LiveWords {
         prefs = p
         _on.value = p.getBoolean(KEY_ON, true)
         _source.value = LiveWordsSource.of(p.getString(KEY_SOURCE, null))
+        _language.value = p.getString(KEY_LANGUAGE, null)?.takeIf { it.isNotBlank() }
+        WordFixes.init(context)
     }
 
     fun setOn(on: Boolean) { _on.value = on; prefs?.edit()?.putBoolean(KEY_ON, on)?.apply() }
@@ -79,8 +86,18 @@ object LiveWords {
         GatewayWordsMemory.forgetRefusals()
     }
 
+    /** The choice changed: the next take listens for it (null: Automatic). */
+    fun setLanguage(tag: String?) {
+        val t = tag?.trim()?.takeIf { it.isNotEmpty() }
+        _language.value = t
+        prefs?.edit()?.putString(KEY_LANGUAGE, t.orEmpty())?.apply()
+    }
+
     /** Tests: back to the defaults, nothing stored. */
-    fun resetForTests() { prefs = null; _on.value = true; _source.value = LiveWordsSource.DEVICE; GatewayWordsMemory.reset() }
+    fun resetForTests() {
+        prefs = null; _on.value = true; _source.value = LiveWordsSource.DEVICE; _language.value = null
+        GatewayWordsMemory.reset(); WordFixes.resetForTests()
+    }
 
     fun readiness(context: Context): Readiness = if (DeviceLiveWords.available(context)) Readiness.READY else Readiness.UNAVAILABLE
 
@@ -98,17 +115,21 @@ object LiveWords {
      */
     fun listen(context: Context, link: GatewayWordsLink?, scope: CoroutineScope, onText: (LiveWordsText) -> Unit): LiveWordsListener? {
         if (!_on.value) return null
+        // The words, shown and settled, are tidied: no "uh" or "um", the person's fixes and names written.
+        val tidy = LiveWordsVocabulary.tidy()
+        val shown: (LiveWordsText) -> Unit = { onText(tidy.apply(it)) }
         if (_source.value == LiveWordsSource.HERMES && link != null) {
             when {
                 link.offered == false -> Unit // falls to this phone below
                 GatewayWordsMemory.refused(link.key) -> { GatewayWordsMemory.note(GatewayWordsOutcome.AfterStop(GatewayWordsStop.NoLiveProvider)); return null }
-                else -> return GatewayLiveWords(link, scope, onText = onText)
+                // Hermes hears the language set in its own Speech to Text settings: this phone's choice isn't sent.
+                else -> return TidiedLiveWords(GatewayLiveWords(link, scope, onText = shown), tidy)
             }
             if (!DeviceLiveWords.available(context)) { GatewayWordsMemory.note(GatewayWordsOutcome.AfterStop(GatewayWordsStop.NotOffered)); return null }
             GatewayWordsMemory.note(GatewayWordsOutcome.Device(GatewayWordsStop.NotOffered))
         }
         if (!DeviceLiveWords.available(context)) return null
-        return DeviceLiveWords.start(context, onText)
+        return DeviceLiveWords.start(context, _language.value, shown)?.let { TidiedLiveWords(it, tidy) }
     }
 }
 
@@ -261,4 +282,77 @@ interface GatewayWordsSocket {
     fun send(text: String): Boolean
     fun send(bytes: ByteArray): Boolean
     fun close()
+}
+
+/**
+ * Settings › Voice › Language (upstream `LiveWordsEngine.wanted/choices/allChoices/automaticName`): the languages this
+ * phone's recognizer can be asked for, by name. Automatic is the phone's own languages, in its order.
+ */
+object LiveWordsLanguage {
+    /** One choice: its BCP-47 tag and its name ("English (United States)"). */
+    data class Choice(val id: String, val name: String)
+
+    /**
+     * The languages to try, best first: the one chosen in Settings, the phone's languages (the first four), and last
+     * the app's own locale, each once. Input modes ("dictation", "emoji") are not languages.
+     */
+    fun wanted(chosen: String?, preferred: List<String>, current: java.util.Locale): List<java.util.Locale> {
+        val ids = buildList {
+            if (!chosen.isNullOrEmpty()) add(chosen)
+            addAll(preferred.take(4))
+            add(current.toLanguageTag())
+        }
+        val seen = HashSet<String>()
+        return ids.mapNotNull { id ->
+            val locale = java.util.Locale.forLanguageTag(id.replace('_', '-'))
+            val language = locale.language
+            if (language.isEmpty() || language.length > 3 || id.lowercase() == "dictation" || id.lowercase() == "emoji") return@mapNotNull null
+            if (!seen.add(locale.toLanguageTag().lowercase())) null else locale
+        }
+    }
+
+    /** The languages a person can pick: theirs, each once, by name. */
+    fun choices(preferred: List<String>, naming: java.util.Locale = java.util.Locale.getDefault()): List<Choice> =
+        wanted(null, preferred, java.util.Locale.ROOT).mapNotNull { locale ->
+            val id = locale.toLanguageTag()
+            val name = locale.getDisplayName(naming)
+            if (id.isEmpty() || id == "und" || name.isEmpty()) null else Choice(id, name)
+        }
+
+    /**
+     * Every language this phone can write words in, by name: the person's own first ([mine], in their order), then
+     * the rest of what the recognizer offers, by name.
+     */
+    fun allChoices(mine: List<Choice>, offered: List<String>, naming: java.util.Locale = java.util.Locale.getDefault()): List<Choice> {
+        val seen = mine.map { it.id.lowercase() }.toHashSet()
+        val rest = offered.mapNotNull { tag ->
+            val locale = java.util.Locale.forLanguageTag(tag)
+            val id = locale.toLanguageTag()
+            val name = locale.getDisplayName(naming)
+            if (id.isEmpty() || id == "und" || name.isEmpty() || !seen.add(id.lowercase())) null else Choice(id, name)
+        }
+        return mine + rest.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    /** The language Automatic listens for now: the first of the person's languages, by name. */
+    fun automaticName(preferred: List<String>, current: java.util.Locale, naming: java.util.Locale = java.util.Locale.getDefault()): String? {
+        val first = wanted(null, preferred, current).firstOrNull() ?: return null
+        return java.util.Locale(first.language).getDisplayLanguage(naming).ifEmpty { null }
+    }
+
+    /** "Automatic (English)": the Automatic choice, naming the language it listens for now. */
+    fun automaticTitle(language: String?): String = if (language.isNullOrEmpty()) AUTOMATIC else "$AUTOMATIC ($language)"
+
+    const val TITLE = "Language"
+    const val AUTOMATIC = "Automatic"
+
+    /** The phone's languages, in its order (Android's `LocaleList`). */
+    fun phoneLanguages(): List<String> {
+        val list = android.os.LocaleList.getDefault()
+        return (0 until list.size()).map { list[it].toLanguageTag() }
+    }
+
+    /** A chosen tag's name: the one in [choices], else the tag's own name, else the tag. */
+    fun name(tag: String, choices: List<Choice>, naming: java.util.Locale = java.util.Locale.getDefault()): String =
+        choices.firstOrNull { it.id == tag }?.name ?: java.util.Locale.forLanguageTag(tag).getDisplayName(naming).ifEmpty { tag }
 }
