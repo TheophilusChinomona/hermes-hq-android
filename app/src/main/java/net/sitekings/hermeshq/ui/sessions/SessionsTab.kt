@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Settings
@@ -680,13 +681,13 @@ private fun LazyListScope.sessionGroups(
 @Composable
 private fun HeaderCapsule(filterLabel: String, filterOn: Boolean, onFilter: () -> Unit, onSearch: () -> Unit, onCompose: () -> Unit) {
     ListActions {
-        listOf(Triple(Icons.Rounded.FilterList, filterLabel, onFilter), Triple(Icons.Rounded.Search, "Search", onSearch), Triple(Icons.Outlined.Edit, "New Chat", onCompose))
+        listOf(Triple(Icons.Rounded.FilterList, filterLabel, onFilter), Triple(Icons.Rounded.Search, "Search", onSearch), Triple(Icons.Outlined.EditNote, "New Chat", onCompose))
             .forEachIndexed { i, (icon, label, action) ->
                 val on = i == 0 && filterOn
                 Box(
                     Modifier.size(44.dp).clip(CircleShape).let { if (on) it.background(HQColors.tint) else it }.tap(onClick = action).testTag("sessions.header.$i"),
                     Alignment.Center,
-                ) { Icon(icon, label, tint = if (on) Color.White else HQColors.label, modifier = Modifier.size(23.dp)) }
+                ) { Icon(icon, label, tint = if (on) Color.White else HQColors.label, modifier = Modifier.size(25.dp)) }
             }
     }
 }

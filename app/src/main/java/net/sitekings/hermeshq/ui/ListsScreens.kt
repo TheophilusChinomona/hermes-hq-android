@@ -391,7 +391,7 @@ fun BotsScreen(
 @Composable
 private fun CapsuleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, active: Boolean = false, onClick: () -> Unit) {
     Box(Modifier.size(44.dp).clip(CircleShape).tap(onClick = onClick), Alignment.Center) {
-        Icon(icon, description, tint = if (active) HQColors.tint else HQColors.label, modifier = Modifier.size(23.dp))
+        Icon(icon, description, tint = if (active) HQColors.tint else HQColors.label, modifier = Modifier.size(25.dp))
     }
 }
 
@@ -521,7 +521,7 @@ private fun BotRow(
     val preview = RosterRules.rowPreview(c?.preview).ifEmpty { bot.role?.takeIf { it.isNotBlank() } ?: "No messages yet" }
     val time = if (c != null) RosterRules.listTime(((c.lastActive ?: 0.0) * 1000).toLong()) else ""
     Row(
-        Modifier.fillMaxWidth().workingArc(working, RoundedCornerShape(WorkingArc.ROW_CORNER), WorkingArc.ROW_INSET_H, WorkingArc.ROW_INSET_V)
+        Modifier.fillMaxWidth().workingArc(working, RoundedCornerShape(WorkingArc.ROW_CORNER), WorkingArc.ROW_INSET_H, WorkingArc.ROW_INSET_V, halo = true)
             .clip(RoundedCornerShape(22.dp)).combinedTap(onClick, onLongClick).heightIn(min = m.minHeight).padding(horizontal = m.leading, vertical = m.padV),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -534,7 +534,7 @@ private fun BotRow(
             )
         }
         Spacer(Modifier.width(m.gap))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, style = if (compact) HQType.callout.copy(fontWeight = FontWeight.SemiBold) else HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (time.isNotEmpty()) Text(time, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 6.dp))

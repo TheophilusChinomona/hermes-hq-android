@@ -1,6 +1,11 @@
 package net.sitekings.hermeshq.ui.kit
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
@@ -21,6 +26,27 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
 class ListChromeTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun panelClearsFloatingTabsAndOptionalVoicePill() {
+        val pill = mutableStateOf(0.dp)
+        val inset = mutableStateOf(16.dp)
+        rule.setContent {
+            Box(Modifier.fillMaxSize().padding(bottom = inset.value)) {
+                CompositionLocalProvider(LocalAwayPillHeight provides pill.value) {
+                    Box(Modifier.listPanel().fillMaxSize().testTag("panel"))
+                }
+                Box(Modifier.align(Alignment.BottomCenter).testTag("bar")) {
+                    FloatingTabBar(emptyList(), 0) {}
+                }
+            }
+        }
+        for (navigation in listOf(16.dp, 48.dp)) for (voice in listOf(0.dp, 56.dp)) {
+            rule.runOnIdle { inset.value = navigation; pill.value = voice }
+            val panel = rule.onNodeWithTag("panel").fetchSemanticsNode().boundsInRoot
+            val bar = rule.onNodeWithTag("bar").fetchSemanticsNode().boundsInRoot
+            assertEquals(with(rule.density) { (voice + 10.dp).toPx() }, bar.top - panel.bottom, 2f)
+        }
+    }
 
     @Test fun gatewayAndTitleShareAColumnBesideActions() {
         rule.setContent {

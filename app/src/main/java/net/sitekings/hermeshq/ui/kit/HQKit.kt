@@ -142,13 +142,19 @@ private fun Modifier.listSurface(shape: Shape, fill: Color, elevation: Dp, panel
             1f - lip to Color.Transparent, 1f to Color.White.copy(alpha = 0.06f * strength),
         )
     }
-    return shadow(elevation, shape, ambientColor = Color(0x33000000), spotColor = Color(0x44000000))
-        .clip(shape).background(fill).background(sheen).border(0.5.dp, rim, shape)
+    return shadow(elevation, shape, clip = false, ambientColor = Color(0x33000000), spotColor = Color(0x44000000))
+        .clip(shape).background(fill).background(sheen).border(0.7.dp, rim, shape)
 }
 
 @Composable
-internal fun Modifier.listCapsule(elevation: Dp = 6.dp): Modifier =
-    listSurface(CircleShape, HQColors.glass.copy(alpha = 0.97f), elevation, panel = false)
+internal fun Modifier.listCapsule(elevation: Dp = 6.dp): Modifier {
+    val plate = when {
+        net.sitekings.hermeshq.ui.LocalHQSkinned.current -> MaterialTheme.colorScheme.surfaceContainerHigh
+        net.sitekings.hermeshq.ui.LocalHQDark.current -> Color(0xEB24252C)
+        else -> HQColors.glass
+    }
+    return listSurface(CircleShape, plate, elevation, panel = false)
+}
 
 @Composable
 internal fun ListActions(content: @Composable RowScope.() -> Unit) {
@@ -167,10 +173,15 @@ internal fun listPanelColor(): Color {
     }
 }
 
-/** Let LazyColumn wrap short rosters, and keep longer ones scrollable above the floating tabs. */
+private val TabHeight = 64.dp
+private val TabMargin = 8.dp
+internal val LocalAwayPillHeight = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
+/** Both the bar and panel consume system navigation insets; reserve only the app controls here. */
 @Composable
 internal fun Modifier.listPanel(): Modifier {
-    return fillMaxWidth().navigationBarsPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 82.dp)
+    val clearance = TabHeight + TabMargin + LocalAwayPillHeight.current + 10.dp
+    return fillMaxWidth().navigationBarsPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = clearance)
         .listSurface(RoundedCornerShape(26.dp), listPanelColor(), 4.dp, panel = true)
 }
 
@@ -442,8 +453,8 @@ data class TabItem(val title: String, val icon: ImageVector, val badge: Int = 0)
 /** The floating capsule tab bar: icons over small labels; the chosen tab sits in a soft pill, tinted. */
 @Composable
 fun FloatingTabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().height(64.dp).listCapsule(10.dp).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = TabMargin)) {
+        Row(Modifier.fillMaxWidth().height(TabHeight).listCapsule(10.dp).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             items.forEachIndexed { i, item ->
                 val on = i == selected
                 val color = if (on) HQColors.tint else HQColors.label
@@ -459,7 +470,7 @@ fun FloatingTabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit)
                             if (item.badge > 0) Badge(item.badge, Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-4).dp))
                         }
                         Spacer(Modifier.height(2.dp))
-                        Text(item.title, style = HQType.caption2.copy(fontWeight = FontWeight.SemiBold), color = color, maxLines = 1)
+                        Text(item.title, style = HQType.caption2.copy(fontWeight = FontWeight.Medium), color = color, maxLines = 1)
                     }
                 }
             }
