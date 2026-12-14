@@ -28,12 +28,18 @@ class SettingsSync(
 ) : GatewaySynced {
     override val syncName: String = if (library) "library" else "settings"
     private val stampsKey = "hq.gatewaySync.stamps.$syncName|$accountId"
+    private val foreignKey = "hq.gatewaySync.foreign.$syncName|$accountId"
 
     /** The time each synced key was last set, here or taken from another device (ms). */
     private val stamps = HashMap<String, Double>()
     /** Each synced key's value as last seen here (absent: not set). */
     private var values: Map<String, JsonElement> = emptyMap()
     private var writing = false
+    /**
+     * The document's settings this phone has no place for (the iPhone's Mac look, its starred commands …), as the last
+     * copy taken carried them: kept and written back untouched, so this phone never drops another device's settings.
+     */
+    private var foreign: Map<String, JsonElement> = emptyMap()
 
     /** Told when a setting changed here. */
     var syncChanged: (() -> Unit)? = null
@@ -43,6 +49,7 @@ class SettingsSync(
     init {
         bookkeeping.getString(stampsKey, null)?.let { runCatching { HermesJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
             ?.forEach { (k, v) -> (v as? JsonPrimitive)?.doubleOrNull?.let { stamps[k] = it } }
+        foreign = bookkeeping.getString(foreignKey, null)?.let { runCatching { HermesJson.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: emptyMap()
         values = current()
         // A setting made before settings synced has no time: it gets the oldest one there is, so whichever device reaches
         // the gateway first sets the starting point and the other takes it.
@@ -67,7 +74,7 @@ class SettingsSync(
         syncChanged?.invoke()
     }
 
-    override fun syncValue(): JsonElement = JsonObject((values.keys + stamps.keys).associateWith { key ->
+    override fun syncValue(): JsonElement = JsonObject(foreign + (values.keys + stamps.keys).associateWith { key ->
         JsonObject(mapOf("at" to SyncedValue.num(stamps[key] ?: 0.0), "v" to (values[key] ?: JsonNull)))
     })
 
@@ -81,9 +88,11 @@ class SettingsSync(
         val remoteMap = value as? JsonObject ?: return
         val baseMap = base as? JsonObject ?: JsonObject(emptyMap())
         writing = true
+        val unknown = LinkedHashMap<String, JsonElement>()
         try {
             for ((key, entry) in remoteMap) {
-                val localKey = settings.localKey(key, library) ?: continue
+                val localKey = settings.localKey(key, library)
+                if (localKey == null) { unknown[key] = entry; continue }
                 val e = entry as? JsonObject
                 val remoteAt = (e?.get("at") as? JsonPrimitive)?.doubleOrNull ?: 0.0
                 val remoteVal = e?.get("v") ?: JsonNull
@@ -108,6 +117,10 @@ class SettingsSync(
         } finally { writing = false }
         values = current()
         saveStamps()
+        if (unknown != foreign) {
+            foreign = unknown
+            bookkeeping.edit().apply { if (unknown.isEmpty()) remove(foreignKey) else putString(foreignKey, JsonObject(unknown).toString()) }.apply()
+        }
         if (written.isNotEmpty()) onAdopted?.invoke(written)
     }
 
