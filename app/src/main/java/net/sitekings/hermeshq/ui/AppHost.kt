@@ -283,6 +283,11 @@ private fun SignedIn(model: AppModel) {
     }
     LaunchedEffect(account?.key) { runCatching { tools = net.sitekings.hermeshq.pages.toolTabs(model) } }
     var morePage by remember { mutableStateOf<String?>(null) }
+    // [tile-widgets] A widget's tap: Tiles (on More), and its tile over it (TilesScreen opens it).
+    val widgetOpen by net.sitekings.hermeshq.widgets.TileWidgetRoute.pending.collectAsState()
+    LaunchedEffect(widgetOpen) {
+        if (net.sitekings.hermeshq.widgets.TileWidgetRoute.showTiles(widgetOpen)) { stack.clear(); tab = 4; morePage = "pinned"; net.sitekings.hermeshq.widgets.TileWidgetRoute.shown() }
+    }
     val openChat: (String, String, String) -> Unit = { id, profile, title -> stack.add(ChatRoute(id, profile, title)) }
     val kanbanTab = tools.tab == net.sitekings.hermeshq.pages.ToolTabs.KANBAN
     val sessionRows by model.sessions.collectAsState()
