@@ -185,7 +185,7 @@ object SpeechText {
     private val markup = re("""[*_~>#]""")
     private val bullet = re("""(?m)^\s*[-+*]\s+""")
     private val trailingColon = re(""":\s*\z""")
-    private val whitespace = re("""(?U)\s+""")
+    private val whitespace = re("""\s+""")
     /** A full stop left standing alone where a code block was taken out ("Here is the command. . Then…"). */
     private val orphanStop = re("""(?:(?<=[.!?…])\s+|^\s*)\.(?=\s|\z)""")
     private val tableDelimiter = re("""^:?-{3,}:?$""")

@@ -8,6 +8,12 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.23] - 2026-12-14
+
+### Fixed
+- HQ opens again. Since 0.4.21 it closed right at launch on phones, because the new log privacy filter used a
+  text-matching option Android does not support. Logging can no longer stop the app.
+
 ## [0.4.22] - 2026-12-14
 
 ### Fixed

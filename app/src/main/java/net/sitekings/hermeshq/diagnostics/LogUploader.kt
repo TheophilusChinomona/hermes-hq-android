@@ -47,7 +47,10 @@ class LogUploader internal constructor(
     fun interface Sender { suspend fun send(body: JsonObject): Int }
 
     private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "hq-log-upload").apply { isDaemon = true } }.asCoroutineDispatcher()
-    private val scope = CoroutineScope(SupervisorJob() + thread)
+    // A failure while queueing or sending logs is noted and dropped; it never reaches the app's crash handler.
+    private val scope = CoroutineScope(SupervisorJob() + thread + kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.w("HQ", "log upload step dropped: ${e.javaClass.simpleName}")
+    })
 
     // Touched only on [thread].
     private var sender: Sender? = null

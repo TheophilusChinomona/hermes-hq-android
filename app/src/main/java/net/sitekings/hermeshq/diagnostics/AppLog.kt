@@ -62,15 +62,20 @@ object AppLog {
         val now = System.currentTimeMillis()
         val thread = if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) "main" else "bg"
         io.execute {
-            val message = logged(raw, code)
-            dir?.let { d ->
-                runCatching {
-                    val file = File(d, "app.log")
-                    if (file.length() > MAX_BYTES) file.renameTo(File(d, "app.1.log"))
-                    file.appendText("${stamp.get()!!.format(Date(now))} [$category] ($thread) $message\n")
+            // Logging must never take the app down: a line that can't be made safe is dropped, never written as-is.
+            try {
+                val message = logged(raw, code)
+                dir?.let { d ->
+                    runCatching {
+                        val file = File(d, "app.log")
+                        if (file.length() > MAX_BYTES) file.renameTo(File(d, "app.1.log"))
+                        file.appendText("${stamp.get()!!.format(Date(now))} [$category] ($thread) $message\n")
+                    }
                 }
+                LogUploader.shared.noteLine(category, message, now)
+            } catch (e: Throwable) {
+                android.util.Log.w("HQ", "log line dropped: ${e.javaClass.simpleName}")
             }
-            LogUploader.shared.noteLine(category, message, now)
         }
     }
 

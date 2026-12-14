@@ -43,7 +43,8 @@ object DiagnosticRedactor {
     private val UNCLOSED = """(?<!\\)$Q[^$Q]*+\z|(?<!\\)'[^']*+\z|""" + "“[^”]*+\\z|‘[^’]*+\\z|" + """\x60[^\x60]*+\z|\\$Q[^$Q]*+\z"""
 
     private fun regex(pattern: String, insensitive: Boolean = false): Pattern =
-        Pattern.compile(pattern, Pattern.UNICODE_CHARACTER_CLASS or (if (insensitive) Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE else 0))
+        // Android's regex classes are already Unicode-aware, and it refuses the Unicode-class flag the desktop JVM accepts.
+        Pattern.compile(pattern, if (insensitive) Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE else 0)
 
     private val pem = regex("""-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|\z)""")
     private val quotedRun = regex(QUOTED)
