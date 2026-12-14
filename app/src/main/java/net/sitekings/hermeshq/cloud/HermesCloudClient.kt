@@ -44,6 +44,17 @@ data class CloudAgent(
     val version: String = "",
     val health: String = "",
     val lastError: String = "",
+    /** Disk sizes Nous offers this agent, when the row lists them (grow_disk takes one larger than [diskGb]). */
+    val diskChoices: List<Int> = emptyList(),
+    /** Names of the environment variables set on it, when the row lists them (never their values). */
+    val envNames: List<String> = emptyList(),
+    /** Team Gateway (Portal's "relay" feature) on or off, when the row says. */
+    val relay: Boolean? = null,
+    /** Whether Nous has a newer Hermes image for it, when the row says. */
+    val updateAvailable: Boolean? = null,
+    /** Whether Nous allows a new size or a bigger disk right now (`changeSizeAvailable`, `diskExpansionAvailable`). */
+    val canResize: Boolean? = null,
+    val canGrowDisk: Boolean? = null,
 ) {
     private val s get() = status.lowercase()
     val isRunning: Boolean get() = s in setOf("running", "started", "active", "ready", "healthy")
@@ -85,6 +96,15 @@ data class CloudAgent(
                 version = first(value, "hermesVersion", "hermes_version", "imageVersion", "image_version", "version", "imageTag", "image_tag").trimmed ?: "",
                 health = value["health"].trimmed ?: "",
                 lastError = first(value, "lastError", "last_error").trimmed ?: "",
+                diskChoices = (first(value, "diskOptions", "disk_options", "diskSizes", "disk_sizes", "offeredDiskGb", "offered_disk_gb") as? JsonArray)
+                    ?.mapNotNull { it.int ?: it["gb"].int ?: it["sizeGb"].int ?: it["size_gb"].int }.orEmpty(),
+                envNames = (first(value, "envKeys", "env_keys", "envNames", "env_names", "envVarNames", "env_var_names") as? JsonArray)?.mapNotNull { it.string }
+                    ?: (value["env"] as? JsonObject)?.keys?.sorted().orEmpty(),
+                relay = first(value, "relay", "relayEnabled", "relay_enabled", "teamGateway", "team_gateway", "teamGatewayEnabled").bool
+                    ?: value["features"]["relay"].bool ?: (value["features"] as? JsonArray)?.let { list -> list.any { it.string == "relay" } },
+                updateAvailable = first(value, "updateAvailable", "update_available", "imageOutdated", "image_outdated", "outdated").bool,
+                canResize = first(value, "changeSizeAvailable", "change_size_available", "canResize", "can_resize").bool,
+                canGrowDisk = first(value, "diskExpansionAvailable", "disk_expansion_available", "canGrowDisk", "can_grow_disk").bool,
             )
         }
 
@@ -263,13 +283,52 @@ class CloudToolError(message: String) : Exception(message)
 
 /** What `agent` does to an agent that exists (create has its own call). Values are Portal's action names. */
 enum class CloudAction(val wire: String) {
-    START("start"), STOP("stop"), RESTART("restart"), DESTROY("destroy"), RENAME("rename");
+    START("start"), STOP("stop"), RESTART("restart"), DESTROY("destroy"), RENAME("rename"), RESIZE("resize"),
+    UPDATE_IMAGE("update_image"), UPDATE_ENV("update_env"), GROW_DISK("grow_disk"), SET_FEATURE("set_feature");
 
     /** How long the answer may take: these hold it while Nous stops and starts the machine. */
-    val timeoutS: Long get() = when (this) { RENAME -> 60; START, STOP, DESTROY -> 150; RESTART -> 300 }
+    val timeoutS: Long get() = when (this) {
+        RENAME -> 60
+        START, STOP, DESTROY, SET_FEATURE -> 150
+        RESTART, RESIZE, UPDATE_IMAGE, UPDATE_ENV, GROW_DISK -> 300
+    }
 
-    /** The agent restarts to apply it. */
-    val restarts: Boolean get() = this == RESTART
+    /** The agent restarts to apply it (a running one goes down and comes back). */
+    val restarts: Boolean get() = this in setOf(RESTART, RESIZE, UPDATE_IMAGE, UPDATE_ENV)
+}
+
+/** `team_gateway` status: Portal's connector that puts an agent on Discord, Telegram, Slack and WhatsApp. */
+data class CloudTeamGateway(val enabled: Boolean, val platforms: List<String> = emptyList()) {
+    companion object {
+        fun read(value: JsonElement?): CloudTeamGateway? {
+            val roots = listOf(value["teamGateway"], value["team_gateway"], value["status"], value["data"], value).filterIsInstance<JsonObject>()
+            for (root in roots) {
+                val enabled = listOf("enabled", "isEnabled", "is_enabled", "relay", "relayEnabled", "relay_enabled", "on")
+                    .firstNotNullOfOrNull { root[it].bool } ?: continue
+                val platforms = ArrayList<String>()
+                for (key in listOf("platforms", "linkedPlatforms", "linked_platforms", "accounts", "identities", "links", "linked")) {
+                    for (item in (root[key] as? JsonArray).orEmpty()) {
+                        val name = item.string ?: item["platform"].trimmed ?: continue
+                        if (name.lowercase() !in platforms) platforms += name.lowercase()
+                    }
+                }
+                return CloudTeamGateway(enabled, platforms)
+            }
+            return null
+        }
+    }
+}
+
+/** `update_image`'s fields: a version / image / tag field whose choices include "latest", set to it; else nothing. */
+object CloudUpdateImage {
+    fun latest(fields: List<CloudField>): Map<String, JsonElement> {
+        for (field in fields) {
+            val name = field.name.lowercase()
+            if (listOf("version", "image", "tag", "release").none { name.contains(it) }) continue
+            if (field.choices.any { it.lowercase() == "latest" }) return mapOf(field.name to JsonPrimitive("latest"))
+        }
+        return emptyMap()
+    }
 }
 
 /** Everything Hermes Cloud asks of Nous Portal; [HermesCloudClient] in the app, a script in tests. */
@@ -282,6 +341,12 @@ interface CloudPortal {
     suspend fun create(name: String, values: Map<String, JsonElement>): CloudAgent?
     suspend fun act(action: CloudAction, id: String, extra: Map<String, JsonElement> = emptyMap()): CloudAgent?
     suspend fun offered(): Set<CloudAction>
+    /** The sizes resize takes. */
+    suspend fun sizeChoices(): List<String> = CloudPrices.sizes.entries.sortedBy { it.value.perDay }.map { it.key }
+    /** Team Gateway for one agent; null when this Portal has no `team_gateway` tool or doesn't say. */
+    suspend fun teamGateway(id: String): CloudTeamGateway? = null
+    /** The fields an action takes beyond the agent's id, from the server's schema (empty when unread). */
+    suspend fun fields(action: CloudAction): List<CloudField> = emptyList()
 }
 
 /** The Portal's MCP endpoint: initialize once, then `tools/list` and `tools/call`. One session per client. */
@@ -349,6 +414,21 @@ class HermesCloudClient(
         val schema = runCatching { schema("agent") }.getOrNull() ?: return emptySet()
         return CloudAction.entries.filter { it.wire in schema.actions }.toSet()
     }
+
+    /** The sizes resize takes: the schema's size field (its description lists them), else the price table's. */
+    override suspend fun sizeChoices(): List<String> {
+        val field = runCatching { schema("agent").fields("resize").firstOrNull { it.name == "size" } }.getOrNull()
+        return field?.choices?.takeIf { it.isNotEmpty() } ?: CloudPrices.sizes.entries.sortedBy { it.value.perDay }.map { it.key }
+    }
+
+    override suspend fun teamGateway(id: String): CloudTeamGateway? {
+        val schema = runCatching { schema("team_gateway") }.getOrNull() ?: return null
+        if ("status" !in schema.actions) return null
+        val value = runCatching { call("team_gateway", "status", mapOf(schema.idKey("status") to JsonPrimitive(id))) }.getOrNull() ?: return null
+        return CloudTeamGateway.read(value)
+    }
+
+    override suspend fun fields(action: CloudAction): List<CloudField> = runCatching { schema("agent").fields(action.wire) }.getOrDefault(emptyList())
 
     // ---- Tools ---------------------------------------------------------------------------------------------------
 

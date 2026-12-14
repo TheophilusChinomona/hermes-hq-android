@@ -128,9 +128,11 @@ private fun CloudSheet(model: AppModel, agentHost: String?) {
             },
             pending = CloudPending.Prefs(app),
             scope = scope,
+            envStore = CloudEnvNames.Prefs(app),
         ).also { it.openHost = agentHost }
     }
     cloud.onConnected = { signedIn -> GatewaySheets.close(); model.adoptAccount(signedIn) }
+    cloud.onFeedback = { ok -> if (ok) net.sitekings.hermeshq.settings.Haptics.success(app) else net.sitekings.hermeshq.settings.Haptics.error(app) }
     DisposableEffect(Unit) { onDispose { scope.cancel() } }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle

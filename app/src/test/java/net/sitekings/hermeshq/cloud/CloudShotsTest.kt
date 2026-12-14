@@ -51,7 +51,8 @@ class CloudShotsTest {
     }
 
     private val atlas = CloudAgent(id = "a1", name = "Atlas", status = "running", dashboardUrl = "https://atlas-example.agents.nousresearch.com",
-        gatewayState = "active", size = "pro", region = "lhr", version = "v0.23.1")
+        gatewayState = "active", size = "pro", region = "lhr", version = "v0.23.1", memoryMb = 4096, diskGb = 25,
+        envNames = listOf("OPENAI_API_KEY", "TZ"), relay = false, updateAvailable = true)
     private val agents = listOf(
         atlas,
         CloudAgent(id = "a2", name = "Night Shift", status = "stopped", dashboardUrl = null, gatewayState = "down", size = "standard", region = "iad"),
@@ -126,9 +127,29 @@ class CloudShotsTest {
             m.spend["a1"] = CloudSpend(3.24, 32.7)
             m.routes += CloudModel.Route.Agent("a1")
         }
+        shot("resize") { m ->
+            m.show(CloudModel.Phase.HOME, agents, fields)
+            m.routes += CloudModel.Route.Resize("a1")
+        }
+        shot("variables") { m ->
+            m.show(CloudModel.Phase.HOME, agents, fields)
+            m.routes += CloudModel.Route.Variables("a1")
+        }
         shot("delete") { m ->
             m.show(CloudModel.Phase.HOME, agents, fields)
             m.routes += CloudModel.Route.Delete("a2")
+        }
+    }
+
+    /** The whole agent page at once: Power, Settings (size, disk, variables, Team Gateway) and Details. */
+    @Config(qualifiers = "w412dp-h1700dp-xxhdpi")
+    @Test fun agentPageWhole() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent { HermesTheme { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() } } }
+        shot("agent-whole") { m ->
+            m.show(CloudModel.Phase.HOME, agents, fields)
+            m.teamGateways["a1"] = CloudTeamGateway(true, listOf("discord", "telegram"))
+            m.routes += CloudModel.Route.Agent("a1")
         }
     }
 

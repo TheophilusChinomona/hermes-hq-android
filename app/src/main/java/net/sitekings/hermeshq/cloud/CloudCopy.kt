@@ -150,20 +150,36 @@ object CloudCopy {
 
     // Managing an agent (iOS CloudAgentControls)
     const val POWER = "Power"
+    const val SETTINGS_LABEL = "Settings"
     const val DETAILS = "Details"
+    const val VARIABLES = "Variables"
+    const val DISK = "Disk"
     const val VERSION = "Hermes"
+    const val TEAM_GATEWAY = "Team Gateway"
+    const val TEAM_GATEWAY_DETAIL = "Reach it from Discord, Telegram, Slack and WhatsApp. It sleeps while idle and wakes for a message."
+    const val TEAM_GATEWAY_LINK = "On. Link chat accounts on Nous Portal."
+    fun teamGatewayLinked(platforms: List<String>) = "Linked: ${platforms.joinToString(", ") { CloudToolSchema.title(it) }}"
     const val DELETE_TITLE = "Delete Agent"
     const val STOP_WORD = "Stop"
     const val START_WORD = "Start"
     const val RESTART_WORD = "Restart"
+    const val UPDATE_WORD = "Update Hermes"
     const val RENAME_WORD = "Rename"
+    const val CHANGE_SIZE = "Change Size"
+    const val GROW_DISK_WORD = "Grow Disk"
+    const val UNKNOWN_DISK = "Not shown"
 
-    fun doing(action: CloudAction) = when (action) {
+    fun doing(action: CloudAction, enabling: Boolean? = null) = when (action) {
         CloudAction.START -> "Starting…"
         CloudAction.STOP -> "Stopping…"
         CloudAction.RESTART -> "Restarting…"
         CloudAction.DESTROY -> "Deleting…"
         CloudAction.RENAME -> "Renaming…"
+        CloudAction.RESIZE -> "Changing size…"
+        CloudAction.UPDATE_IMAGE -> "Updating Hermes…"
+        CloudAction.UPDATE_ENV -> "Applying variables…"
+        CloudAction.GROW_DISK -> "Growing the disk…"
+        CloudAction.SET_FEATURE -> if (enabling == false) "Turning off Team Gateway…" else "Turning on Team Gateway…"
     }
 
     /** What Nous says while an action settles. */
@@ -171,6 +187,7 @@ object CloudCopy {
         val s = agent.status.lowercase()
         return when {
             s.contains("stopping") || (s.contains("stop") && agent.isChanging) -> "Nous is stopping it…"
+            listOf("resiz", "scal").any { s.contains(it) } -> "Moving to the new size…"
             listOf("deploy", "image", "pull", "install", "updat", "migrat").any { s.contains(it) } -> "Installing Hermes…"
             listOf("start", "boot", "launch", "restart").any { s.contains(it) } -> "Starting Hermes…"
             wantsUp && agent.isStopped -> "Stopped. Starting it again…"
@@ -179,12 +196,17 @@ object CloudCopy {
         }
     }
 
-    fun did(action: CloudAction, name: String) = when (action) {
+    fun did(action: CloudAction, name: String, enabling: Boolean? = null) = when (action) {
         CloudAction.START -> "$name is running"
         CloudAction.STOP -> "$name is stopped"
         CloudAction.RESTART -> "$name restarted"
         CloudAction.DESTROY -> "$name is deleted"
         CloudAction.RENAME -> "Renamed to $name"
+        CloudAction.RESIZE -> "$name has its new size"
+        CloudAction.UPDATE_IMAGE -> "$name is updated"
+        CloudAction.UPDATE_ENV -> "Variables applied"
+        CloudAction.GROW_DISK -> "The disk is bigger"
+        CloudAction.SET_FEATURE -> if (enabling == false) "Team Gateway is off" else "Team Gateway is on"
     }
 
     fun stillWorking(name: String) = "Nous is still working on $name. Pull down on Your Agents in a minute to see where it is."
@@ -200,6 +222,11 @@ object CloudCopy {
         else -> "Paid from your Nous credit while it runs."
     }
     const val RESTART_DETAIL = "Off and on again. Back in a minute or two."
+    fun updateDetail(agent: CloudAgent) = when (agent.updateAvailable) {
+        true -> "A newer Hermes is ready. It restarts to update."
+        false -> "It runs the newest Hermes."
+        null -> "Moves it to Nous’s newest Hermes. It restarts."
+    }
 
     fun stopTitle(name: String) = "Stop $name?"
     fun stopMessage(name: String, size: CloudSize?, current: Boolean): String {
@@ -210,6 +237,43 @@ object CloudCopy {
     }
     fun restartTitle(name: String) = "Restart $name?"
     const val RESTART_MESSAGE = "Anything it’s doing stops. It’s back in a minute or two, with everything kept."
+    fun updateTitle(name: String) = "Update $name?"
+    const val UPDATE_MESSAGE = "Nous moves it to the newest Hermes and restarts it. This can take a few minutes. Chats, files and settings are kept."
+    fun resizeTitle(name: String, to: String) = "Change $name to ${sizeWord(to)}?"
+    fun resizeMessage(from: String, to: String, running: Boolean): String {
+        // The Play build says no price difference (as the iPhone's App Store build).
+        val price = if (storeBuild) "" else priceChange(CloudPrices.size(from), CloudPrices.size(to))?.let { "$it " } ?: ""
+        return price + if (running) "It restarts to change, which takes a minute or two. Everything on it is kept." else "It takes the new size when it next starts."
+    }
+    /** What a new size costs or saves a day; null in the Play build or for a size the table doesn't know. */
+    fun priceChange(from: CloudSize?, to: CloudSize?): String? {
+        if (storeBuild || from == null || to == null) return null
+        val diff = to.perDay - from.perDay
+        if (kotlin.math.abs(diff) < 0.005) return "The same price."
+        return if (diff > 0) "About ${CloudPrices.dollars(diff)} more a day: ${CloudPrices.dollars(to.perDay)} instead of ${CloudPrices.dollars(from.perDay)}."
+        else "Saves about ${CloudPrices.dollars(-diff)} a day: ${CloudPrices.dollars(to.perDay)} instead of ${CloudPrices.dollars(from.perDay)}."
+    }
+    fun diskTitle(gb: Int) = "Grow the disk to $gb GB?"
+    val diskMessage: String get() = if (storeBuild) "A disk can grow but never shrink. $COST_NOTE"
+        else "A disk can grow but never shrink. A bigger one can cost more, running or stopped: see Prices on Nous Portal."
+    const val RESIZE_LEAD = "More memory runs more chats at once. Its chats, files and settings come along."
+    const val NOW = "Now"
+    fun changeTo(size: String) = "Change to ${sizeWord(size)}"
+    fun resizeNote(running: Boolean) = if (running) "It restarts to change, which takes a minute or two." else "It takes the new size when it next starts."
+
+    // Variables
+    const val VARIABLES_LEAD = "Settings Hermes reads when it starts, like API keys. Nous keeps the values; HQ shows only the names. Changing one restarts the agent."
+    const val VARIABLES_NONE = "None yet."
+    const val VARIABLES_FOOT = "Nous may not list every name. Ones you set from this phone show here."
+    const val ADD_VARIABLE = "Add or Replace"
+    const val VARIABLE_NAME = "Name"
+    const val VARIABLE_VALUE = "Value"
+    const val VARIABLE_NAME_PLACEHOLDER = "OPENAI_API_KEY"
+    const val SET_VARIABLE = "Set Variable"
+    const val VARIABLE_BAD_NAME = "Letters, digits and _ only, and not starting with a digit."
+    fun setVariableTitle(key: String, name: String) = "Set $key on $name?"
+    fun removeVariableTitle(key: String) = "Remove $key?"
+    fun restartsToApply(name: String) = "$name restarts to apply it, which takes a minute or two."
 
     fun deleteHeading(name: String) = "Delete $name?"
     const val DELETE_LEAD = "This can’t be undone. Its chats, memory, files, jobs and settings on Nous are deleted, and Nous stops billing for it."

@@ -32,6 +32,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.RemoveCircle
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -114,6 +117,8 @@ fun CloudPage(model: CloudModel, demo: Boolean, onClose: () -> Unit, openUrl: (S
         CloudModel.Route.Compose -> CloudCopy.NEW_AGENT
         is CloudModel.Route.Agent -> model.agent(top.id)?.name ?: CloudCopy.TITLE
         is CloudModel.Route.Delete -> CloudCopy.DELETE_TITLE
+        is CloudModel.Route.Resize -> CloudCopy.CHANGE_SIZE
+        is CloudModel.Route.Variables -> CloudCopy.VARIABLES
         null -> CloudCopy.TITLE
     }
     val modal = model.phase in setOf(CloudModel.Phase.SIGNING_IN, CloudModel.Phase.WORKING, CloudModel.Phase.SUCCESS)
@@ -141,6 +146,8 @@ fun CloudPage(model: CloudModel, demo: Boolean, onClose: () -> Unit, openUrl: (S
                 top == CloudModel.Route.Compose -> ComposeView(model, first = false, openUrl)
                 top is CloudModel.Route.Agent -> model.agent(top.id)?.let { AgentPage(model, it, openUrl) }
                 top is CloudModel.Route.Delete -> model.agent(top.id)?.let { DeletePage(model, it) }
+                top is CloudModel.Route.Resize -> model.agent(top.id)?.let { ResizePage(model, it) }
+                top is CloudModel.Route.Variables -> model.agent(top.id)?.let { VariablesPage(model, it) }
                 else -> when (model.phase) {
                     CloudModel.Phase.START, CloudModel.Phase.SIGNING_IN -> WelcomeView(model)
                     CloudModel.Phase.LOADING -> Centered {
@@ -606,6 +613,7 @@ private fun AgentPage(model: CloudModel, agent: CloudAgent, openUrl: (String) ->
     val now = rememberNow()
     var asking by remember { mutableStateOf<CloudAction?>(null) }
     var renaming by remember { mutableStateOf(false) }
+    var growing by remember { mutableStateOf<Int?>(null) }
     val up = agent.isReady || agent.isRunning || agent.isSleeping
     Paged(bar = if (agent.isFailed) null else ({
         CloudButton(CloudCopy.connectTitle(agent, model.isSaved(agent)), enabled = busy == null) { model.connect(agent) }
@@ -651,18 +659,41 @@ private fun AgentPage(model: CloudModel, agent: CloudAgent, openUrl: (String) ->
                 if (sep()) Hairline(66.dp)
                 ActionRow(Icons.Rounded.Refresh, HQColors.tint, CloudCopy.RESTART_WORD, CloudCopy.RESTART_DETAIL, busy == null) { asking = CloudAction.RESTART }
             }
+            if (model.can(CloudAction.UPDATE_IMAGE)) {
+                if (sep()) Hairline(66.dp)
+                ActionRow(Icons.Rounded.ArrowDownward, HQColors.tint, CloudCopy.UPDATE_WORD, CloudCopy.updateDetail(agent), busy == null) { asking = CloudAction.UPDATE_IMAGE }
+            }
         }
-        Label(CloudCopy.DETAILS, top = 24.dp)
+        Label(CloudCopy.SETTINGS_LABEL, top = 24.dp)
         Column(Modifier.card()) {
             ValueRow(CloudCopy.NAME, agent.name, chevron = model.can(CloudAction.RENAME), enabled = busy == null) { if (model.can(CloudAction.RENAME)) renaming = true }
-            agent.host?.let { Hairline(); ValueRow(CloudCopy.ADDRESS, it) }
-            agent.region.takeIf { it.isNotEmpty() }?.let { Hairline(); ValueRow(CloudCopy.REGION, CloudCopy.regionWord(it)) }
-            agent.size.takeIf { it.isNotEmpty() }?.let { s ->
+            Hairline()
+            val sizeValue = agent.size.takeIf { it.isNotEmpty() }?.let { s ->
+                agent.memoryMb?.takeIf { it > 0 }?.let { "${CloudCopy.sizeWord(s)} · ${it / 1024} GB" } ?: size?.let { "${CloudCopy.sizeWord(s)} · ${it.memory}" } ?: CloudCopy.sizeWord(s)
+            } ?: ""
+            val canResize = busy == null && model.can(CloudAction.RESIZE) && agent.canResize != false
+            ValueRow(CloudCopy.SIZE, sizeValue, chevron = true, enabled = canResize) { if (canResize) model.routes += CloudModel.Route.Resize(agent.id) }
+            Hairline()
+            DiskRow(model, agent, enabled = busy == null) { growing = it }
+            Hairline()
+            val count = model.envNames(agent).size
+            val canEnv = busy == null && model.can(CloudAction.UPDATE_ENV)
+            ValueRow(CloudCopy.VARIABLES, if (count == 0) "" else "$count", chevron = true, enabled = canEnv) { if (canEnv) model.routes += CloudModel.Route.Variables(agent.id) }
+            if (model.can(CloudAction.SET_FEATURE)) {
                 Hairline()
-                ValueRow(CloudCopy.SIZE, agent.memoryMb?.takeIf { it > 0 }?.let { "${CloudCopy.sizeWord(s)} · ${it / 1024} GB" }
-                    ?: size?.let { "${CloudCopy.sizeWord(s)} · ${it.memory}" } ?: CloudCopy.sizeWord(s))
+                TeamGatewayRow(model, agent, enabled = busy == null)
             }
-            agent.version.takeIf { it.isNotEmpty() }?.let { Hairline(); ValueRow(CloudCopy.VERSION, it) }
+        }
+        val details = buildList {
+            agent.host?.let { add(CloudCopy.ADDRESS to it) }
+            agent.region.takeIf { it.isNotEmpty() }?.let { add(CloudCopy.REGION to CloudCopy.regionWord(it)) }
+            agent.version.takeIf { it.isNotEmpty() }?.let { add(CloudCopy.VERSION to it) }
+        }
+        if (details.isNotEmpty()) {
+            Label(CloudCopy.DETAILS, top = 24.dp)
+            Column(Modifier.card()) {
+                details.forEachIndexed { i, (title, value) -> if (i > 0) Hairline(); ValueRow(title, value) }
+            }
         }
         if (model.can(CloudAction.DESTROY)) Box(
             Modifier.padding(top = 24.dp).card().heightIn(min = 50.dp).clickable(enabled = busy == null) { model.routes += CloudModel.Route.Delete(agent.id) },
@@ -676,7 +707,12 @@ private fun AgentPage(model: CloudModel, agent: CloudAgent, openUrl: (String) ->
             destructive = true, onConfirm = { asking = null; model.stop(agent) }, onDismiss = { asking = null })
         CloudAction.RESTART -> ConfirmDialog(CloudCopy.restartTitle(agent.name), CloudCopy.RESTART_MESSAGE, CloudCopy.RESTART_WORD,
             destructive = true, onConfirm = { asking = null; model.restart(agent) }, onDismiss = { asking = null })
+        CloudAction.UPDATE_IMAGE -> ConfirmDialog(CloudCopy.updateTitle(agent.name), CloudCopy.UPDATE_MESSAGE, "Update",
+            onConfirm = { asking = null; model.updateHermes(agent) }, onDismiss = { asking = null })
         else -> Unit
+    }
+    growing?.let { gb ->
+        ConfirmDialog(CloudCopy.diskTitle(gb), CloudCopy.diskMessage, "Grow", onConfirm = { growing = null; model.growDisk(agent, gb) }, onDismiss = { growing = null })
     }
     if (renaming) TextEditDialog(
         title = CloudCopy.renameTitle(agent.name), initial = agent.name, help = CloudCopy.RENAME_MESSAGE, placeholder = CloudCopy.NAME_PLACEHOLDER,
@@ -709,6 +745,160 @@ private fun ValueRow(title: String, value: String, chevron: Boolean = false, ena
         Spacer(Modifier.width(16.dp))
         Text(value, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
         if (chevron) Icon(Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.padding(start = 4.dp).size(20.dp))
+    }
+}
+
+/** Disk: a menu of the sizes larger than the one it has (Grow Disk). */
+@Composable
+private fun DiskRow(model: CloudModel, agent: CloudAgent, enabled: Boolean, grow: (Int) -> Unit) {
+    val offers = model.diskOffers(agent)
+    val can = enabled && offers.isNotEmpty() && model.can(CloudAction.GROW_DISK) && agent.canGrowDisk != false
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = can) { open = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(CloudCopy.DISK, style = HQType.body, color = HQColors.label)
+            Spacer(Modifier.width(16.dp))
+            Text(agent.diskGb?.let { "$it GB" } ?: CloudCopy.UNKNOWN_DISK, style = HQType.body, color = HQColors.label2, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+            if (can) Icon(Icons.Rounded.UnfoldMore, null, tint = HQColors.label3, modifier = Modifier.padding(start = 4.dp).size(18.dp))
+        }
+        HQMenu(open, { open = false }) {
+            net.sitekings.hermeshq.ui.kit.HQMenuHeader(CloudCopy.GROW_DISK_WORD)
+            offers.forEach { gb -> HQMenuItem("$gb GB") { open = false; grow(gb) } }
+        }
+    }
+}
+
+/** Team Gateway: on or off, and the chat apps linked. */
+@Composable
+private fun TeamGatewayRow(model: CloudModel, agent: CloudAgent, enabled: Boolean) {
+    val state = model.teamGateways[agent.id]
+    val on = state?.enabled ?: agent.relay ?: false
+    val platforms = state?.platforms.orEmpty()
+    val note = when {
+        platforms.isNotEmpty() -> CloudCopy.teamGatewayLinked(platforms)
+        on -> CloudCopy.TEAM_GATEWAY_LINK
+        else -> CloudCopy.TEAM_GATEWAY_DETAIL
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(CloudCopy.TEAM_GATEWAY, style = HQType.body, color = HQColors.label)
+            Text(note, style = HQType.footnote, color = HQColors.label2)
+        }
+        Spacer(Modifier.width(12.dp))
+        net.sitekings.hermeshq.ui.kit.HQSwitch(on, if (enabled) ({ model.setTeamGateway(agent, it) }) else null)
+    }
+}
+
+// ---- Change Size -----------------------------------------------------------------------------------------------
+
+@Composable
+private fun ResizePage(model: CloudModel, agent: CloudAgent) {
+    val current = agent.size.lowercase()
+    var choice by remember { mutableStateOf<String?>(null) }
+    val chosen = choice ?: current
+    var asking by remember { mutableStateOf(false) }
+    val up = agent.isReady || agent.isRunning || agent.isSleeping
+    Paged(bar = {
+        CloudButton(if (chosen == current) CloudCopy.CHANGE_SIZE else CloudCopy.changeTo(chosen), enabled = chosen != current && model.busy[agent.id] == null) { asking = true }
+    }) {
+        Lead(CloudCopy.RESIZE_LEAD, top = 0.dp)
+        Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            model.resizeChoices(agent).forEach { key ->
+                Box {
+                    SizeCard(key, CloudToolSchema.title(key), selected = chosen == key, modifier = Modifier.fillMaxWidth()) { choice = key }
+                    if (key == current) Text(CloudCopy.NOW, style = HQType.caption1, color = HQColors.label2,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 46.dp))
+                }
+            }
+        }
+        if (chosen != current) Column(Modifier.padding(top = 20.dp).card().padding(16.dp)) {
+            CloudCopy.priceChange(CloudPrices.size(current), CloudPrices.size(chosen))?.let { change ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CreditCard, null, tint = HQColors.tint, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(change, style = HQType.headline, color = HQColors.label)
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            Text(CloudCopy.resizeNote(up), style = HQType.footnote, color = HQColors.label2)
+        }
+    }
+    if (asking) ConfirmDialog(
+        CloudCopy.resizeTitle(agent.name, chosen), CloudCopy.resizeMessage(agent.size, chosen, up), "Change",
+        onConfirm = { asking = false; model.resize(agent, chosen); model.back() }, onDismiss = { asking = false },
+    )
+}
+
+// ---- Variables -------------------------------------------------------------------------------------------------
+
+/** Names only: Nous keeps the values. The value field is masked and never kept, logged or learned by the keyboard. */
+@Composable
+private fun VariablesPage(model: CloudModel, agent: CloudAgent) {
+    var name by remember { mutableStateOf("") }
+    var value by remember { mutableStateOf("") }
+    var setting by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<String?>(null) }
+    val names = model.envNames(agent)
+    val busy = model.busy[agent.id]
+    val key = name.trim()
+    val nameOk = CloudEnvNames.isValid(key)
+    Paged(bar = { CloudButton(CloudCopy.SET_VARIABLE, enabled = nameOk && value.isNotEmpty() && busy == null) { setting = true } }) {
+        Lead(CloudCopy.VARIABLES_LEAD, top = 0.dp)
+        when {
+            busy != null -> Row(Modifier.padding(top = 14.dp, start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                ActivitySpinner(Modifier.size(14.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(busy.words, style = HQType.subheadline, color = HQColors.tintText)
+            }
+            else -> model.actionFailure[agent.id]?.let { Lead(it, top = 14.dp, color = HQColors.red) }
+        }
+        Label(CloudCopy.VARIABLES, top = 16.dp)
+        Column(Modifier.card()) {
+            if (names.isEmpty()) Text(CloudCopy.VARIABLES_NONE, style = HQType.body, color = HQColors.label2,
+                modifier = Modifier.heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 14.dp))
+            names.forEachIndexed { i, n ->
+                if (i > 0) Hairline()
+                Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(n, style = HQType.body.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = HQColors.label,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.IconButton(onClick = { removing = n }, enabled = busy == null) {
+                        Icon(Icons.Rounded.RemoveCircle, "Remove $n", tint = if (busy == null) HQColors.red else HQColors.label3, modifier = Modifier.size(24.dp))
+                    }
+                }
+            }
+        }
+        Text(CloudCopy.VARIABLES_FOOT, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+        Label(CloudCopy.ADD_VARIABLE, top = 24.dp)
+        val mono = HQType.body.copy(color = HQColors.label, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+        Column(Modifier.card()) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+                if (name.isEmpty()) Text(CloudCopy.VARIABLE_NAME_PLACEHOLDER, style = mono.copy(color = HQColors.label3))
+                BasicTextField(name, { name = it }, singleLine = true, textStyle = mono, cursorBrush = SolidColor(HQColors.tint),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = CloudCopy.VARIABLE_NAME })
+            }
+            Hairline()
+            Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Text(CloudCopy.VARIABLE_VALUE, style = mono.copy(color = HQColors.label3))
+                BasicTextField(value, { value = it }, singleLine = true, textStyle = mono, cursorBrush = SolidColor(HQColors.tint),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = CloudCopy.VARIABLE_VALUE })
+            }
+        }
+        if (key.isNotEmpty() && !nameOk) Text(CloudCopy.VARIABLE_BAD_NAME, style = HQType.footnote, color = HQColors.red,
+            modifier = Modifier.padding(start = 16.dp, top = 6.dp))
+    }
+    if (setting) ConfirmDialog(
+        CloudCopy.setVariableTitle(key, agent.name), CloudCopy.restartsToApply(agent.name), "Set",
+        onConfirm = { setting = false; model.setVariable(agent, key, value); name = ""; value = "" }, onDismiss = { setting = false },
+    )
+    removing?.let { n ->
+        ConfirmDialog(CloudCopy.removeVariableTitle(n), CloudCopy.restartsToApply(agent.name), "Remove", destructive = true,
+            onConfirm = { removing = null; model.removeVariable(agent, n) }, onDismiss = { removing = null })
     }
 }
 

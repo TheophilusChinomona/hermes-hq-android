@@ -48,6 +48,35 @@ interface CloudGateways {
 
 data class CloudBusy(val action: CloudAction, val words: String, val startedMs: Long)
 
+/** Names of the variables this phone set on an agent (never their values): Nous's agent row may not list them. */
+object CloudEnvNames {
+    fun key(id: String) = "hqn.cloud.env.$id"
+
+    interface Store {
+        fun load(id: String): List<String>
+        fun save(names: List<String>, id: String)
+    }
+
+    /** Device preferences: names only. */
+    class Prefs(context: android.content.Context) : Store {
+        private val prefs = context.applicationContext.getSharedPreferences("hq_cloud", android.content.Context.MODE_PRIVATE)
+        override fun load(id: String): List<String> = prefs.getStringSet(key(id), null)?.sorted().orEmpty()
+        override fun save(names: List<String>, id: String) {
+            if (names.isEmpty()) prefs.edit().remove(key(id)).apply() else prefs.edit().putStringSet(key(id), names.toSortedSet()).apply()
+        }
+    }
+
+    class Memory : Store {
+        val held = HashMap<String, List<String>>()
+        override fun load(id: String) = held[id].orEmpty()
+        override fun save(names: List<String>, id: String) { if (names.isEmpty()) held.remove(id) else held[id] = names.toSortedSet().toList() }
+    }
+
+    /** A shell variable name: ASCII letters, digits and underscores, not starting with a digit. */
+    fun isValid(name: String): Boolean =
+        name.isNotEmpty() && !name[0].isDigit() && name.all { (it in 'a'..'z') || (it in 'A'..'Z') || (it in '0'..'9') || it == '_' }
+}
+
 class CloudModel(
     private val portal: CloudPortal,
     private val login: CloudLogin,
@@ -56,6 +85,7 @@ class CloudModel(
     private val pending: CloudPending.Store,
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val envStore: CloudEnvNames.Store = CloudEnvNames.Memory(),
 ) {
     enum class Phase { START, SIGNING_IN, LOADING, HOME, WORKING, SUCCESS, FAILED }
 
@@ -63,6 +93,8 @@ class CloudModel(
         data object Compose : Route()
         data class Agent(val id: String) : Route()
         data class Delete(val id: String) : Route()
+        data class Resize(val id: String) : Route()
+        data class Variables(val id: String) : Route()
     }
 
     data class Step(val id: String, val title: String, val state: State = State.WAITING, val startedMs: Long? = null,
@@ -93,6 +125,12 @@ class CloudModel(
     val actionFailure = mutableStateMapOf<String, String>()
     var offered by mutableStateOf<Set<CloudAction>>(emptySet()); private set
     val routes = mutableStateListOf<Route>()
+    /** The sizes resize takes, and the disk sizes a grow_disk refusal listed. */
+    var sizeChoices by mutableStateOf<List<String>>(emptyList()); private set
+    var diskChoices by mutableStateOf<List<Int>>(emptyList()); private set
+    val teamGateways = mutableStateMapOf<String, CloudTeamGateway>()
+    /** An action finished (true) or failed (false): the sheet plays the haptic. */
+    var onFeedback: (Boolean) -> Unit = {}
     /** The agent to open once the list loads (opened from a Nous gateway's Manage Agent…). */
     var openHost: String? = null
     /** Called with the dashboard's account when Open is tapped: the app saves it and switches to it. */
@@ -226,8 +264,33 @@ class CloudModel(
 
     fun open(agent: CloudAgent) {
         routes += Route.Agent(agent.id)
-        if (offered.isEmpty()) scope.launch { offered = portal.offered() }
-        if (busy[agent.id] == null) scope.launch { runCatching { portal.agent(agent.id, live = true) }.getOrNull()?.let(::update) }
+        loadDetails(agent)
+    }
+
+    /** The actions offered, the sizes resize takes, Team Gateway's state and a live row. */
+    fun loadDetails(agent: CloudAgent) {
+        scope.launch {
+            if (offered.isEmpty()) offered = runCatching { portal.offered() }.getOrDefault(emptySet())
+            if (sizeChoices.isEmpty()) sizeChoices = runCatching { portal.sizeChoices() }.getOrDefault(emptyList())
+            runCatching { portal.teamGateway(agent.id) }.getOrNull()?.let { teamGateways[agent.id] = it }
+            if (busy[agent.id] == null) runCatching { portal.agent(agent.id, live = true) }.getOrNull()?.let(::update)
+        }
+    }
+
+    /** The variable names known for an agent: Nous's row, and the ones this phone set. */
+    fun envNames(agent: CloudAgent): List<String> = (agent.envNames + envStore.load(agent.id)).toSortedSet().toList()
+
+    /** Disk sizes to offer: Nous's when it has said, else the usual steps, all larger than the disk it has. */
+    fun diskOffers(agent: CloudAgent): List<Int> {
+        val known = agent.diskChoices.ifEmpty { diskChoices.ifEmpty { listOf(10, 20, 40, 80, 160) } }
+        return known.filter { it > (agent.diskGb ?: 0) }.sorted()
+    }
+
+    /** The sizes the Change Size page offers, the one it has first when Nous doesn't list it. */
+    fun resizeChoices(agent: CloudAgent): List<String> {
+        val choices = sizeChoices.ifEmpty { CloudPrices.sizes.entries.sortedBy { it.value.perDay }.map { it.key } }
+        val current = agent.size.lowercase()
+        return if (current.isNotEmpty() && current !in choices) listOf(current) + choices else choices
     }
 
     fun back() { if (routes.isNotEmpty()) routes.removeAt(routes.lastIndex) }
@@ -428,6 +491,9 @@ class CloudModel(
             size = fresh.size.ifEmpty { old.size }, region = fresh.region.ifEmpty { old.region },
             diskGb = fresh.diskGb ?: old.diskGb, version = fresh.version.ifEmpty { old.version },
             dashboardUrl = fresh.dashboardUrl ?: if (fresh.isChanging || fresh.isRunning) old.dashboardUrl else null,
+            diskChoices = fresh.diskChoices.ifEmpty { old.diskChoices }, envNames = fresh.envNames.ifEmpty { old.envNames },
+            relay = fresh.relay ?: old.relay, updateAvailable = fresh.updateAvailable ?: old.updateAvailable,
+            canResize = fresh.canResize ?: old.canResize, canGrowDisk = fresh.canGrowDisk ?: old.canGrowDisk,
         )
         if (merged != old) agents = agents.toMutableList().also { it[i] = merged }
     }
@@ -452,10 +518,37 @@ class CloudModel(
         perform(CloudAction.RENAME, agent, mapOf("name" to JsonPrimitive(trimmed)))
     }
 
+    fun resize(agent: CloudAgent, to: String) {
+        if (to.lowercase() == agent.size.lowercase()) return
+        perform(CloudAction.RESIZE, agent, mapOf("size" to JsonPrimitive(to)))
+    }
+
+    fun growDisk(agent: CloudAgent, to: Int) = perform(CloudAction.GROW_DISK, agent, mapOf("disk_gb" to JsonPrimitive(to)))
+
+    fun setTeamGateway(agent: CloudAgent, on: Boolean) =
+        perform(CloudAction.SET_FEATURE, agent, mapOf("feature_key" to JsonPrimitive("relay"), "enabled" to JsonPrimitive(on)))
+
+    /** The value goes to Nous only: never logged, never kept on the phone (only the name is). */
+    fun setVariable(agent: CloudAgent, name: String, value: String) =
+        perform(CloudAction.UPDATE_ENV, agent, mapOf("env" to kotlinx.serialization.json.JsonObject(mapOf(name to JsonPrimitive(value)))))
+
+    fun removeVariable(agent: CloudAgent, name: String) =
+        perform(CloudAction.UPDATE_ENV, agent, mapOf("deleted_keys" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(name)))))
+
+    /** `update_image`, with a "latest" version or image only when Portal's schema clearly offers one. */
+    fun updateHermes(agent: CloudAgent) {
+        if (busy[agent.id] != null) return
+        scope.launch {
+            val extra = CloudUpdateImage.latest(runCatching { portal.fields(CloudAction.UPDATE_IMAGE) }.getOrDefault(emptyList()))
+            perform(CloudAction.UPDATE_IMAGE, agent, extra)
+        }
+    }
+
     /** One action: sent once (a timed-out answer is never re-sent), then the agent is watched until it settles. */
     fun perform(action: CloudAction, agent: CloudAgent, extra: Map<String, JsonElement> = emptyMap()) {
         if (busy[agent.id] != null) return
-        busy[agent.id] = CloudBusy(action, CloudCopy.doing(action), clock())
+        val enabling = (extra["enabled"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
+        busy[agent.id] = CloudBusy(action, CloudCopy.doing(action, enabling), clock())
         actionFailure.remove(agent.id)
         val wasUp = agent.isReady || agent.isRunning || agent.isSleeping
         val saved = savedGateway(agent)
@@ -475,7 +568,9 @@ class CloudModel(
                 busy.remove(agent.id)
                 actionJobs.remove(agent.id)
                 if (e is PortalError && e.kind == PortalError.Kind.SIGNED_OUT) { handle(e); return@launch }
+                if (action == CloudAction.GROW_DISK) diskSizes(words(e))?.let { diskChoices = it }
                 actionFailure[agent.id] = words(e)
+                onFeedback(false)
                 // What it got to, so the card doesn't keep a half-done state under the error.
                 runCatching { portal.agent(agent.id) }.getOrNull()?.let(::update)
             }
@@ -488,6 +583,17 @@ class CloudModel(
             CloudAction.RENAME -> {
                 (extra["name"] as? JsonPrimitive)?.content?.let { renamed(agent.id, it) }
                 runCatching { portal.agent(agent.id) }.getOrNull()?.let(::update)
+                return
+            }
+            CloudAction.SET_FEATURE -> {
+                delay(1_000)
+                val found = runCatching { portal.teamGateway(agent.id) }.getOrNull()
+                val on = (extra["enabled"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
+                when {
+                    found != null -> teamGateways[agent.id] = found
+                    on != null -> teamGateways[agent.id] = CloudTeamGateway(on, teamGateways[agent.id]?.platforms.orEmpty())
+                }
+                runCatching { portal.agent(agent.id, live = true) }.getOrNull()?.let(::update)
                 return
             }
             CloudAction.DESTROY -> {
@@ -539,6 +645,7 @@ class CloudModel(
         when (action) {
             CloudAction.DESTROY -> {
                 drop(agent.id)
+                envStore.save(emptyList(), agent.id)
                 if (pending.load()?.matches(agent) == true) pending.clear()
                 routes.clear()
                 // The deleted agent's saved gateway goes too, unless HQ is using it.
@@ -549,8 +656,17 @@ class CloudModel(
                 val newName = (extra["name"] as? JsonPrimitive)?.content
                 if (saved != null && newName != null && (saved.label.isNullOrBlank() || saved.label == agent.name)) gateways.rename(saved.key, newName)
             }
-            else -> this.agent(agent.id)?.let { loadSpend(listOf(it)) }
+            CloudAction.UPDATE_ENV -> {
+                val added = (extra["env"] as? kotlinx.serialization.json.JsonObject)?.keys.orEmpty()
+                val gone = (extra["deleted_keys"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty().toSet()
+                val names = (envStore.load(agent.id) + added).filter { it !in gone }
+                agents = agents.map { if (it.id == agent.id) it.copy(envNames = it.envNames.filter { n -> n !in gone }) else it }
+                envStore.save(names, agent.id)
+            }
+            else -> Unit
         }
+        if (action != CloudAction.DESTROY) this.agent(agent.id)?.let { loadSpend(listOf(it)) }
+        onFeedback(true)
     }
 
     /** Test and preview states: agents and fields as Portal might list them, nothing sent. */
@@ -575,6 +691,14 @@ class CloudModel(
     companion object {
         /** A sign-in to a just-started agent that answers these is tried again (a 502 for a few seconds). */
         private val RETRIED = setOf("unreachable", "timeout", "gateway-error", "not-hermes", "unavailable")
+
+        /** Disk sizes a grow_disk refusal lists ("one of 10, 20, 50 GB"): offered next time instead of the usual steps. */
+        fun diskSizes(message: String): List<Int>? {
+            val lower = message.lowercase()
+            if (!lower.contains("gb") && !lower.contains("disk")) return null
+            val numbers = Regex("[0-9]+").findAll(message).mapNotNull { it.value.toIntOrNull() }.filter { it in 1..4096 }.toSortedSet().toList()
+            return numbers.takeIf { it.size >= 2 }
+        }
 
         fun words(error: Throwable): String = when (error) {
             is PortalError -> error.message?.takeIf { it.isNotEmpty() } ?: "Nous Portal had a problem. Try again."
