@@ -73,7 +73,7 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 | Keyboard Shortcuts › Dictate with Hermes | key recorder | `hqn.dictationShortcut` | N/A (a hardware-keyboard `UIKeyCommand`. Android phones rarely have one, and the composer is owned elsewhere) |
 | Startup & Models › Reopen Last Chat on Launch | toggle | `display.resume_last_session` via `PUT /api/config`; cache `launchChat.resume.<account>`; chat `launchChat.chat.<account>` | Done. Partial: no crash marker, and the chat reopens over the list it came from only for chats on the stack |
 | Startup & Models › In-App Tips | toggle | `hqn.inAppTips` | Done |
-| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Missing (no model favorites on Android) |
+| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Done (`models/ModelPrefs.kt`; favourites, recents and presets per gateway, synced over `/api/ui-preferences` by `models/UiPreferencesSync.kt`) |
 | Inline Embeds, Text Direction, Chat Font, Vibe Hearts | menu / toggle | local, `desktop.font_family` | Done (upstream rows from its desktop parity) |
 
 ## Sounds & Haptics, Notifications, Device Access
@@ -96,7 +96,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Models › Fallback Models | list | `fallback_providers` | Done, per bot |
 | Models › Auxiliary Models | rows | `/api/model/auxiliary` | Done, per bot |
 | Models › Mixture of Agents | editor | `GET/PUT /api/model/moa`, `/api/model/options?explicit_only=1` | Done (`MixtureOfAgents.kt`, per bot) |
-| Models › Tile Model | page | app-side + cron | Missing |
+| Models › Tile Model | page | app-side + cron | Done (`TileModelPage.kt`, `models/TileModels.kt`; Default and Fallback put on every tile job with `PUT /api/cron/jobs/<id>`, a tile’s own pick under Updates › Model). Partial: no Tile Activity section or Pause All Tile Updates, and a tile’s Model menu offers favourites and recents but no Other Model… chooser |
 | Replies & Attachments › Personality, Time Zone, Reasoning Blocks, Question Timeout, Image Attachments | choice / switch / number | `display.personality`, `timezone`, `display.show_reasoning`, `agent.clarify_timeout`, `agent.image_input_mode` | Done |
 | Memory › Persistent Memory (5 rows), Context & Compression (7 rows) | switch / number / choice / percent | `memory.*`, `context.engine`, `compression.*`, `auxiliary.compression.timeout` | Done |
 | Workspace › Projects, Shell, Files | text / switch / list / choice / number | `terminal.cwd`, `desktop.repo_scan_*`, `terminal.persistent_shell`, `terminal.env_passthrough`, `code_execution.mode`, `file_read_max_chars` | Done |

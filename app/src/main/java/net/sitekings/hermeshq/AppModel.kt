@@ -72,6 +72,8 @@ class AppModel(private val context: Context) {
         private set
     /** The signed-in account's photos and files (spec 1x-attachments). */
     private var attachments: AttachmentCenter? = null
+    /** [ui-prefs-sync] Model favourites, lists and presets shared with Hermes Desktop and Webapp, for the gateway in use. */
+    private var uiPrefs: net.sitekings.hermeshq.models.UiPreferencesSync? = null
 
     data class RosterState(val bots: List<Bot> = emptyList(), val loading: Boolean = true, val error: String? = null, val refreshedAt: Long = 0)
     private val _roster = MutableStateFlow(RosterState())
@@ -383,6 +385,7 @@ class AppModel(private val context: Context) {
         reconcileGateways()
         if (foreground) syncService()
         conn.start()
+        startUiPrefs(http)
         sessionJobs += scope.launch { conn.readyCount.collect { if (it > 0) { refreshRoster(); refreshSessions() } } }
         // [groups] Each new socket lists the rooms again (once the roster names the bots); a roster change may add an owner.
         sessionJobs += scope.launch { conn.readyCount.collect { if (it > 0 && _roster.value.bots.isNotEmpty()) rooms.connectionReady() } }
@@ -423,7 +426,28 @@ class AppModel(private val context: Context) {
 
     private var lastBackgroundRoster = 0L
 
+    // [ui-prefs-sync] Started with each gateway session (upstream SyncHub.activated): pulled at once, on returning to the
+    // app and as rosters arrive (throttled); local changes go out after a short wait.
+    private fun startUiPrefs(http: GatewayHttp) {
+        val key = http.account.key
+        val sync = net.sitekings.hermeshq.models.UiPreferencesSync(
+            key, net.sitekings.hermeshq.models.ModelPrefs.get(context, key), net.sitekings.hermeshq.settings.ProviderPrefs.get(context, key),
+            net.sitekings.hermeshq.models.GatewayUiPreferencesChannel(http), net.sitekings.hermeshq.models.UiPreferencesSync.bookkeeping(context), scope,
+        )
+        uiPrefs = sync
+        sync.start()
+        sessionJobs += scope.launch { _roster.collect { if (it.bots.isNotEmpty()) sync.pullSoon(force = false) } }
+    }
+
+    /** Sign Out and Remove Gateway: the account's model favourites, recents and sync bookkeeping go with it. */
+    private fun forgetModelPrefs(key: String) {
+        net.sitekings.hermeshq.models.ModelPrefs.forget(context, key)
+        net.sitekings.hermeshq.models.UiPreferencesSync.forget(context, key)
+        net.sitekings.hermeshq.models.ModelCatalogCache.forget(key)
+    }
+
     private fun endSession() {
+        uiPrefs?.stop(); uiPrefs = null   // as upstream SyncHub.tearDown: leaving the app is what flushes
         sessionJobs.forEach { it.cancel() }; sessionJobs.clear()
         chats.values.forEach { it.close() }; chats.clear()
         connection?.stop(); connection = null
@@ -443,6 +467,7 @@ class AppModel(private val context: Context) {
             net.sitekings.hermeshq.notify.ConnectionService.stop(context)
             cache.purge(account.key)
             photos.purge(account.key)
+            forgetModelPrefs(account.key)
             withContext(Dispatchers.IO) { vault.remove(account.key) }
             val next = withContext(Dispatchers.IO) { vault.load() }
             _accounts.value = next.accounts
@@ -481,6 +506,7 @@ class AppModel(private val context: Context) {
         scope.launch {
             gatewayPool.release(key)
             cache.purge(key)
+            forgetModelPrefs(key)
             val next = withContext(Dispatchers.IO) { vault.remove(key) }
             _accounts.value = next.accounts
         }
@@ -501,6 +527,7 @@ class AppModel(private val context: Context) {
         if (_phase.value is Phase.SignedIn) syncService()
         // [refresh] Back in front: the lists catch up at once (another device may have read or answered meanwhile).
         if (!was && connection != null) { refreshSessions(); refreshRoster(); sessionsCenterOrNull()?.sessionsChanged() }
+        if (!was) uiPrefs?.pullSoon(force = true)
         publishSessions()
     }
 
@@ -511,6 +538,7 @@ class AppModel(private val context: Context) {
         switcher.appDidEnterBackground()
         gatewayPool.setAppActive(false)
         publishSessions()
+        uiPrefs?.let { s -> scope.launch { s.flushNow() } }
         backgroundJob?.cancel()
         backgroundJob = scope.launch {
             delay(25_000) // grace period (spec 01 §13.7)
@@ -1139,7 +1167,24 @@ class AppModel(private val context: Context) {
     fun chat(storedId: String, profile: String, title: String): ChatSession {
         val conn = connection ?: throw IllegalStateException("not signed in")
         val key = "$profile/$storedId"
-        return chats.getOrPut(key) { ChatSession(storedId, profile, title, conn, cache, scope, attachments).also { it.open() } }
+        return chats.getOrPut(key) {
+            ChatSession(storedId, profile, title, conn, cache, scope, attachments).also {
+                it.onModelSwitched = { before, after -> rememberModels(conn.http.account.key, profile, before, after) }
+                it.open()
+            }
+        }
+    }
+
+    /** [recents] A switch remembers the model left and the one picked, newest first (upstream ModelSwitcher). */
+    private fun rememberModels(account: String, profile: String, before: Pair<String, String>, after: Pair<String, String>) {
+        val prefs = net.sitekings.hermeshq.models.ModelPrefs.get(context, account)
+        val catalog = net.sitekings.hermeshq.models.ModelCatalogCache.cached(account, profile)
+        fun entry(p: Pair<String, String>) = net.sitekings.hermeshq.models.ModelEntry(
+            p.second, net.sitekings.hermeshq.chat.ModelNames.displayName(p.second), p.first,
+            catalog?.firstOrNull { it.slug.equals(p.first, ignoreCase = true) }?.name,
+        )
+        if (before.second.isNotEmpty() && before.first.isNotEmpty()) prefs.remember(entry(before))
+        prefs.remember(entry(after))
     }
 
     fun leaveChat(storedId: String, profile: String) {

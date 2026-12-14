@@ -24,6 +24,14 @@ version section, then run `tools/publish-update.sh`.
   and "Sign in with…" account choices, and install or update the browser add-on right from Watch Browser. Tile widgets
   on the Home Screen now refresh in the background about every 30 minutes, on Wi-Fi or mobile data and never on low
   battery.
+### Added
+- Favorite and recent models, as on the iPhone. Star any model in All Models (Favorites lead the list, and a tap on a
+  provider's heading folds it); the chat's title menu offers your favorites in one tap, and Thinking & Controls lists
+  every favorite, a star for the chat's model and your recent models. Favorites, folded providers, model presets and
+  Hermes Desktop's model lists sync with Hermes Desktop and the Webapp (and your other devices) on gateways that offer
+  them, per gateway. Settings › Chat adds Favorites Wait for Models and Clear Favorite & Recent Models…, and Settings ›
+  Models adds Tile Model: a default and a fallback model for every tile's updates, plus a Model choice in each tile's
+  Updates menu.
 
 ## [0.4.20] - 2026-12-13
 
