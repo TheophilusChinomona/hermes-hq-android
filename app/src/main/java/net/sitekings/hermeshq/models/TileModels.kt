@@ -190,6 +190,13 @@ object TileModels {
         else -> "Use Tile Default ($botName’s Model)"
     }
 
+    /** What a bot with no starred or recent models offers a tile: the first six models of its current (else first ready) provider. */
+    fun catalogPicks(providers: List<net.sitekings.hermeshq.settings.ProviderOption>, limit: Int = 6): List<TileModelPick> {
+        val ready = providers.filter { it.isReady }
+        val first = ready.firstOrNull { it.isCurrent } ?: ready.firstOrNull() ?: return emptyList()
+        return first.models.take(limit).map { TileModelPick.of(first.slug, it) }
+    }
+
     /** A tile's short list: its own pick, the account's starred models, then recent ones, then (none) the catalog's first few. */
     fun shortList(favorites: List<String>, recents: List<TileModelPick>, catalog: List<TileModelPick>, keep: TileModelPick?, limit: Int = 6): List<TileModelPick> {
         val out = ArrayList<TileModelPick>()

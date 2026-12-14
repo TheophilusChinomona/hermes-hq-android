@@ -42,6 +42,24 @@ object ModelPresets {
         return if (row(catalog, provider)?.models?.contains(sibling) == true) sibling else model
     }
 
+    /**
+     * How Fast works for the chat's model (upstream `fastControl`): the model's own tier, a `-fast` sibling id (the
+     * switch goes to [variantSibling] or [variantBase]), or, with neither, only while Fast is already on so it can be
+     * turned off.
+     */
+    data class FastControl(val supported: Boolean, val on: Boolean, val base: String? = null, val sibling: String? = null) {
+        val isVariant: Boolean get() = base != null && sibling != null
+    }
+
+    fun fastControl(catalog: List<ProviderOption>?, provider: String, model: String, fastOn: Boolean): FastControl {
+        if (capabilities(catalog, provider, model)?.fast == true) return FastControl(true, fastOn)
+        val ids = row(catalog, provider)?.models ?: emptyList()
+        val base = model.replace(Regex("-fast$", RegexOption.IGNORE_CASE), "")
+        val sibling = "$base-fast"
+        if (base in ids && sibling in ids) return FastControl(true, model == sibling, base, sibling)
+        return FastControl(fastOn, fastOn)
+    }
+
     /** What to set once the switch went through: the effort (null leaves the session's own) and Fast (null: not offered). */
     data class Restore(val effort: String?, val fast: Boolean?)
 

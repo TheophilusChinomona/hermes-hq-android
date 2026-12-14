@@ -58,6 +58,22 @@ class ModelPresetsTest {
         assertEquals("haiku", ModelPresets.switchTarget(catalog, "anthropic", "haiku", fast, restorePreset = true))
     }
 
+    @Test fun fastWorksThroughTheModelsOwnTierOrAFastSibling() {
+        // Its own tier: on or off as the chat has it.
+        assertEquals(ModelPresets.FastControl(true, false), ModelPresets.fastControl(catalog, "anthropic", "opus", false))
+        assertEquals(ModelPresets.FastControl(true, true), ModelPresets.fastControl(catalog, "anthropic", "opus", true))
+        // A sibling: the base is off, the sibling is on, and the switch goes between them.
+        val base = ModelPresets.fastControl(catalog, "anthropic", "sonnet", false)
+        assertEquals(ModelPresets.FastControl(true, false, "sonnet", "sonnet-fast"), base)
+        assertTrue(base.isVariant)
+        assertEquals(ModelPresets.FastControl(true, true, "sonnet", "sonnet-fast"), ModelPresets.fastControl(catalog, "anthropic", "sonnet-fast", true))
+        // Neither: not supported, unless Fast is already on so it can be turned off.
+        assertEquals(ModelPresets.FastControl(false, false), ModelPresets.fastControl(catalog, "anthropic", "haiku", false))
+        assertEquals(ModelPresets.FastControl(true, true), ModelPresets.fastControl(catalog, "anthropic", "haiku", true))
+        // No catalog yet: the same, from what the chat says.
+        assertEquals(ModelPresets.FastControl(false, false), ModelPresets.fastControl(null, "anthropic", "opus", false))
+    }
+
     @Test fun whatIsRestored() {
         assertEquals(ModelPresets.Restore("high", true), ModelPresets.restore(ModelCaps(true, true), ModelPreset("high", true), "medium"))
         assertEquals(ModelPresets.Restore("medium", false), ModelPresets.restore(ModelCaps(true, true), ModelPreset(), "medium"))
@@ -67,6 +83,29 @@ class ModelPresetsTest {
         assertEquals("none", ModelPresets.normalizeConfigEffort(JsonPrimitive(" Disabled ")))
         assertEquals("xhigh", ModelPresets.normalizeConfigEffort(JsonPrimitive("XHigh")))
         assertNull(ModelPresets.normalizeConfigEffort(JsonPrimitive("")))
+    }
+
+    @Test fun aFastSiblingIsSwitchedToAndFromInTheDemo() = runBlocking {
+        val conn = GatewayConnection(GatewayHttp(DemoGateway.account(), onAccountChanged = {}, onRejected = {}), scope, defaultProfile = { "default" })
+        conn.start()
+        assertTrue(conn.awaitReady(10_000))
+        val chat = ChatSession(DemoState.ATLAS_CHAT, "default", "Atlas", conn, TranscriptCache(Files.createTempDirectory("fast").toFile()), scope)
+        val prefs = ModelPrefs.get(ApplicationProvider.getApplicationContext(), chat.accountKey)
+        prefs.setAllPresets(emptyMap())
+        chat.modelPrefs = prefs
+        withContext(chatThread) { chat.open() }
+        withTimeout(10_000) { chat.state.first { !it.loading && chat.runtimeId != null } }
+        withContext(chatThread) {
+            ModelCatalogCache.store(chat.accountKey, chat.profile, ProviderOption.list(chat.modelOptions()))
+            assertEquals(ChatSession.SwitchResult.Done, chat.switchModel("x-ai/grok-4", "openrouter", restorePreset = false))
+            assertTrue(chat.setFast(true))
+            assertEquals("x-ai/grok-4-fast", chat.state.value.model.model)
+            assertEquals(true, prefs.preset("openrouter", "x-ai/grok-4").fast)
+            assertTrue(chat.setFast(false))
+            assertEquals("x-ai/grok-4", chat.state.value.model.model)
+            assertEquals(false, prefs.preset("openrouter", "x-ai/grok-4").fast)
+        }
+        chat.close(); conn.stop()
     }
 
     @Test fun presetsMergeAndReplacePerModel() {
@@ -114,6 +153,21 @@ class ModelPresetsTest {
             // Thinking picked in the chat is remembered for the model in use.
             assertTrue(chat.setReasoning("low"))
             assertEquals("low", prefs.preset("anthropic", "claude-sonnet-4.5").effort)
+
+            // Fast: Sonnet has none (Not on this model); Opus has its own tier, saved for it and set on the session.
+            assertTrue(chat.state.value.model.fast)   // carried over from Opus, so it can still be turned off
+            assertTrue(chat.setFast(false))
+            assertEquals(false, chat.setFast(true))
+            assertEquals("Fast is unavailable for this model.", chat.state.value.notice)
+            assertEquals(ChatSession.SwitchResult.Done, chat.switchModel("claude-opus-4.5", "anthropic", restorePreset = false))
+            assertTrue(chat.setFast(true))
+            assertTrue(chat.state.value.model.fast)
+            assertEquals(true, prefs.preset("anthropic", "claude-opus-4.5").fast)
+            assertTrue(chat.setFast(false))
+            assertEquals(false, chat.state.value.model.fast)
+            assertEquals(ChatSession.SwitchResult.Done, chat.switchModel("claude-sonnet-4.5", "anthropic", restorePreset = false))
+            assertTrue(chat.setReasoning("low"))
+            prefs.setPreset("anthropic", "claude-opus-4.5", ModelPreset("high", true))
 
             // A pick that doesn't restore leaves the preset and the session alone.
             assertEquals(ChatSession.SwitchResult.Done, chat.switchModel("claude-opus-4.5", "anthropic", restorePreset = false))

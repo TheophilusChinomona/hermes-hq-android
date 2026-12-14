@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -128,6 +129,8 @@ data class CustomProviderDraft(
     val key: String = "",
     /** Remove Key: sends "" so the gateway deletes it. */
     val removeKey: Boolean = false,
+    /** Add Model…: ids typed, sent as `models`, which Hermes adds to the endpoint's saved list (it can't take one away). */
+    val addModels: List<String> = emptyList(),
 ) {
     val isNew: Boolean get() = id.isEmpty()
 
@@ -152,7 +155,7 @@ data class CustomProviderDraft(
 
     private fun compared() = copy(
         name = name.trim(), baseUrl = baseUrl.trim().trimEnd('/'), model = model.trim(), contextLength = contextLength.trim(),
-        key = key.trim(), models = emptyList(), modelDetails = emptyList(),
+        key = key.trim(), models = emptyList(), modelDetails = emptyList(), addModels = emptyList(),
     )
 
     /** Makes [picked] the default model, adding it to the choices when it is new. */
@@ -190,6 +193,8 @@ data class CustomProviderDraft(
             o.str("id")?.trim() == model.trim() && o.keys.any { it != "id" }
         }
         if (chosen.isNotEmpty()) put("model_details", JsonArray(chosen))
+        val added = addModels.map { it.trim() }.filter { it.isNotEmpty() }
+        if (added.isNotEmpty()) put("models", JsonArray(added.map { JsonPrimitive(it) }))
     }
 
     companion object {
@@ -300,10 +305,25 @@ class ProviderPrefs(context: Context, private val account: String) {
      * [hidden] `provider::model` keys (provider lowercased) left out of the model menus: Hermes Desktop's model lists,
      * brought in by the cross-app sync (`UiPreferencesSync`). The model in use still shows.
      */
-    data class State(val off: Set<String> = emptySet(), val names: Map<String, String> = emptyMap(), val hidden: Set<String> = emptySet()) {
+    data class State(
+        val off: Set<String> = emptySet(), val names: Map<String, String> = emptyMap(), val hidden: Set<String> = emptySet(),
+        /** `provider::model` → the name HQ shows for it (Rename Model). */
+        val modelNames: Map<String, String> = emptyMap(),
+        /** Provider key → model ids added by hand (Add Model…), in the order added. */
+        val extras: Map<String, List<String>> = emptyMap(),
+    ) {
         fun isOff(id: String) = ProviderLogic.key(id) in off
         fun name(id: String, original: String) = names[ProviderLogic.key(id)] ?: original
         fun isHidden(id: String, model: String) = "${ProviderLogic.key(id)}::${model.trim()}" in hidden
+        /** The name given to [model] under provider [id]; null when it has none. */
+        fun modelName(id: String, model: String): String? = modelNames["${ProviderLogic.key(id)}::${model.trim()}"]
+        /** A model's name when only its id is known: the one name given to it, if every provider that renamed it agrees. */
+        fun modelNameAny(model: String): String? {
+            val suffix = "::${model.trim()}"
+            if (modelNames.isEmpty() || suffix == "::") return null
+            return modelNames.entries.filter { it.key.endsWith(suffix) }.map { it.value }.toSet().singleOrNull()
+        }
+        fun extraModels(id: String): List<String> = extras[ProviderLogic.key(id)] ?: emptyList()
     }
 
     private fun read(): State {
@@ -311,7 +331,12 @@ class ProviderPrefs(context: Context, private val account: String) {
             ?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
         val names = runCatching { JSONObject(prefs.getString("$account|names", "{}") ?: "{}") }.getOrNull()
             ?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
-        return State(set("off"), names, set("hidden"))
+        val modelNames = runCatching { JSONObject(prefs.getString("$account|modelNames", "{}") ?: "{}") }.getOrNull()
+            ?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
+        val extras = runCatching { JSONObject(prefs.getString("$account|extras", "{}") ?: "{}") }.getOrNull()?.let { o ->
+            o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { a -> (0 until a.length()).map { a.getString(it) } } }
+        } ?: emptyMap()
+        return State(set("off"), names, set("hidden"), modelNames, extras)
     }
 
     private val listeners = mutableListOf<() -> Unit>()
@@ -361,20 +386,72 @@ class ProviderPrefs(context: Context, private val account: String) {
         _state.value = _state.value.copy(names = next)
     }
 
+    /** Rename Model: a name of HQ's own for [model] under provider [id]; null, blank or the [original] resets it. */
+    fun setModelName(id: String, model: String, name: String?, original: String) {
+        val k = "${ProviderLogic.key(id)}::${model.trim()}"
+        val clean = name?.trim()?.takeIf { it.isNotEmpty() && it != original }
+        val next = if (clean == null) _state.value.modelNames - k else _state.value.modelNames + (k to clean)
+        if (next == _state.value.modelNames) return
+        prefs.edit().putString("$account|modelNames", JSONObject(next).toString()).apply()
+        _state.value = _state.value.copy(modelNames = next)
+        publish()
+    }
+
+    /** Add Model… on a built-in provider: [model] joins its list in HQ's menus (a hidden one is shown again). */
+    fun addExtra(id: String, model: String) {
+        val m = model.trim()
+        if (m.isEmpty()) return
+        val k = ProviderLogic.key(id)
+        val list = _state.value.extras[k] ?: emptyList()
+        val extras = if (m in list) _state.value.extras else _state.value.extras + (k to (list + m))
+        val hidden = _state.value.hidden - "$k::$m"
+        if (extras == _state.value.extras && hidden == _state.value.hidden) return
+        prefs.edit().putString("$account|extras", extrasJson(extras)).putString("$account|hidden", JSONArray(hidden.sorted()).toString()).apply()
+        _state.value = _state.value.copy(extras = extras, hidden = hidden)
+        publish()
+        changed()
+    }
+
+    /** Remove Model: an added model goes, with its name and its hidden mark. */
+    fun removeExtra(id: String, model: String) {
+        val m = model.trim()
+        val k = ProviderLogic.key(id)
+        val list = (_state.value.extras[k] ?: return) - m
+        val extras = if (list.isEmpty()) _state.value.extras - k else _state.value.extras + (k to list)
+        val hidden = _state.value.hidden - "$k::$m"
+        val names = _state.value.modelNames - "$k::$m"
+        prefs.edit().putString("$account|extras", extrasJson(extras)).putString("$account|hidden", JSONArray(hidden.sorted()).toString())
+            .putString("$account|modelNames", JSONObject(names).toString()).apply()
+        _state.value = _state.value.copy(extras = extras, hidden = hidden, modelNames = names)
+        publish()
+        changed()
+    }
+
+    private fun extrasJson(extras: Map<String, List<String>>) = JSONObject(extras.mapValues { JSONArray(it.value) }).toString()
+
+    /** The names this account gave models, read from anywhere ([ModelNames.displayName]). */
+    private fun publish() { activeNames = _state.value }
+
+    init { activeNames = _state.value }
+
     companion object {
+        /** The account in use's choices, for names read from any thread (iOS `ProviderPrefs.active`). */
+        @Volatile var activeNames: State = State()
+
         /** The model menus' providers: off ones gone (but [keep], the one in use), HQ's names shown. */
         fun apply(options: List<ProviderOption>, state: State, keep: String? = null, keepModel: String? = null): List<ProviderOption> =
             options.filter { !state.isOff(it.slug) || (keep != null && it.slug.equals(keep, ignoreCase = true)) }
                 .map { p ->
                     val inUse = keep != null && p.slug.equals(keep, ignoreCase = true)
-                    val models = if (state.hidden.isEmpty()) p.models else p.models.filter { m -> !state.isHidden(p.slug, m) || (inUse && m == keepModel) }
+                    val all = (p.models + state.extraModels(p.slug)).distinct()
+                    val models = if (state.hidden.isEmpty()) all else all.filter { m -> !state.isHidden(p.slug, m) || (inUse && m == keepModel) }
                     p.copy(name = state.name(p.slug, p.name), models = models)
                 }
 
         private val cache = HashMap<String, ProviderPrefs>()
 
         fun get(context: Context, account: String): ProviderPrefs = synchronized(cache) {
-            cache.getOrPut(account) { ProviderPrefs(context.applicationContext, account) }
+            cache.getOrPut(account) { ProviderPrefs(context.applicationContext, account) }.also { activeNames = it.state.value }
         }
     }
 }

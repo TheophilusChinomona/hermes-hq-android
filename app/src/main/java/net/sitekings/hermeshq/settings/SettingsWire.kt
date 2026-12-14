@@ -28,6 +28,8 @@ data class ProviderOption(
     val apiUrl: String?,
     /** What the catalog says each model can do (`capabilities`, by model id); empty when it says nothing. */
     val capabilities: Map<String, net.sitekings.hermeshq.models.ModelCaps> = emptyMap(),
+    /** The provider the bot's own model is on (`is_current`). */
+    val isCurrent: Boolean = false,
 ) {
     /** Usable now: signed in, or it lists models. */
     val isReady: Boolean get() = authenticated != false || models.isNotEmpty()
@@ -43,6 +45,7 @@ data class ProviderOption(
                 keyEnv = o.trimmed("key_env"),
                 apiUrl = o.trimmed("api_url"),
                 capabilities = net.sitekings.hermeshq.models.ModelCaps.map(o["capabilities"]),
+                isCurrent = o.bool("is_current") ?: false,
             )
         }
 

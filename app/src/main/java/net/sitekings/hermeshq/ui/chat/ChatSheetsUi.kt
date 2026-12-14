@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.rounded.KeyboardCommandKey
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
@@ -56,7 +57,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -496,7 +499,39 @@ fun ThinkingSheet(chat: ChatSession, head: Head, sheets: ChatSheets, onDismiss: 
             val switcher = rememberModelSwitcher(chat)
             ModelQuickList(chat) { switcher.pick(it) }
             ModelSwitchDialogs(switcher)
+            // The catalog fills in once the list above has read it; Fast waits on it to know what the model offers.
+            var catalogRead by remember(chat) { mutableIntStateOf(0) }
+            DisposableEffect(chat) {
+                val off = net.sitekings.hermeshq.models.ModelCatalogCache.listen(chat.accountKey) { catalogRead++ }
+                onDispose(off)
+            }
+            val fast = remember(catalogRead, state.model.model, state.model.provider, state.model.fast) {
+                net.sitekings.hermeshq.models.ModelPresets.fastControl(
+                    net.sitekings.hermeshq.models.ModelCatalogCache.cached(chat.accountKey, chat.profile),
+                    state.model.provider, state.model.model, state.model.fast,
+                )
+            }
+            var fastBusy by remember { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(24.dp)).background(HQColors.fill3).padding(horizontal = 16.dp, vertical = 6.dp)) {
+                val toggleFast = { on: Boolean ->
+                    fastBusy = true
+                    scope.launch { chat.setFast(on); fastBusy = false }
+                    Unit
+                }
+                Row(
+                    Modifier.fillMaxWidth().alpha(if (fast.supported) 1f else 0.5f)
+                        .clickable(enabled = fast.supported && !fastBusy, role = androidx.compose.ui.semantics.Role.Switch) { toggleFast(!fast.on) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Bolt, null, tint = if (fast.supported && fast.on) HQColors.tintText else HQColors.label2, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Fast", style = HQType.body, color = HQColors.label)
+                        Text(if (fast.supported) "The model's quicker tier, in this chat" else "Not on this model", style = HQType.footnote, color = HQColors.label2)
+                    }
+                    net.sitekings.hermeshq.ui.kit.HQSwitch(fast.supported && fast.on, null)
+                }
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Skip Approvals", style = HQType.body, color = HQColors.label)

@@ -70,6 +70,22 @@ object TileModelSync {
         return any
     }
 
+    private class KeptCatalog(val picks: List<TileModelPick>, val at: Long)
+    private val catalogs = HashMap<String, KeptCatalog>()
+    private const val CATALOG_KEEP_MS = 600_000L
+
+    /**
+     * The bot's own models, for a tile's Model menu when the account has no starred or recent ones (upstream
+     * `shortList`): its catalog's first few, kept ten minutes per account and bot. Empty when the catalog can't be read.
+     */
+    suspend fun catalogFallback(accountId: String, profile: String, now: Long = System.currentTimeMillis(), read: suspend () -> List<net.sitekings.hermeshq.settings.ProviderOption>): List<TileModelPick> {
+        val key = "$accountId|$profile"
+        synchronized(this) { catalogs[key]?.takeIf { now - it.at < CATALOG_KEEP_MS }?.let { return it.picks } }
+        val picks = try { TileModels.catalogPicks(read()) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return emptyList() }
+        synchronized(this) { catalogs[key] = KeptCatalog(picks, now) }
+        return picks
+    }
+
     /** Tests. */
-    fun reset() = synchronized(this) { inFlight.clear(); tried.clear() }
+    fun reset() = synchronized(this) { inFlight.clear(); tried.clear(); catalogs.clear() }
 }

@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Models now match the iPhone app. A Fast switch sits in a chat's Thinking & Controls (it switches the model's quicker
+  tier, or between a model and its "-fast" twin, and says "Not on this model" when there is none). On a provider's page,
+  tap a model's name to Rename Model (only HQ shows the new name, with Reset to Original) and use Add Model… to type an
+  id the provider doesn't list yet; Remove Model takes an added one away again. A tile's Model menu now lists your bot's
+  own models when you have no starred or recent ones yet.
+
 ## [0.4.25] - 2026-12-14
 
 ### Fixed

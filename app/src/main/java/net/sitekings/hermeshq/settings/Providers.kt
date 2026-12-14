@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.OutlinedTextField
@@ -401,8 +402,8 @@ fun ProvidersPage(api: SettingsApi, onKeys: () -> Unit, onBack: () -> Unit, conn
                     rows.forEach { p ->
                         val count = when {
                             chosen.isOff(p.id) -> "Off"
-                            p.models.isEmpty() -> null
-                            else -> "${p.models.size} ${if (p.models.size == 1) "model" else "models"}"
+                            else -> (p.models + chosen.extraModels(p.id)).distinct().size.takeIf { it > 0 }
+                                ?.let { "$it ${if (it == 1) "model" else "models"}" }
                         }
                         NavRow(chosen.name(p.id, p.name), value = count, help = p.sourceLine) { open = p.id }
                     }
@@ -470,6 +471,8 @@ private fun ProviderPage(
     var signIn by remember { mutableStateOf(false) }
     var confirmOut by remember { mutableStateOf<String?>(null) }  // "plain" | "sign_out" | "disconnect"
     var modelQuery by remember(p.id) { mutableStateOf("") }
+    var renamingModel by remember(p.id) { mutableStateOf<String?>(null) }
+    var addingModel by remember(p.id) { mutableStateOf(false) }
 
     terminal?.let { command ->
         androidx.activity.compose.BackHandler { terminal = null; onChanged() }
@@ -523,8 +526,14 @@ private fun ProviderPage(
                 if (custom != null) NavRow("Address, Key and Models", enabled = !busy) { editing = true }
             }
         }
-        if (p.endpoint == null || p.models.isNotEmpty()) {
-            providerModels(p.id, p.models, chosen, prefs, modelQuery) { modelQuery = it }
+        // Add Model…: your own endpoint keeps it on the gateway; a built-in's is HQ's, offered in the model menus.
+        val canAddModel = p.endpoint == null || custom != null
+        if (p.endpoint == null || p.models.isNotEmpty() || canAddModel) {
+            providerModels(
+                p.id, (p.models + chosen.extraModels(p.id)).distinct(), chosen, prefs, modelQuery,
+                onRename = { renamingModel = it }, onAdd = if (canAddModel && !busy) ({ addingModel = true }) else null,
+                ownEndpoint = p.endpoint != null,
+            ) { modelQuery = it }
         }
 
         if (p.keys.isNotEmpty()) {
@@ -601,6 +610,44 @@ private fun ProviderPage(
             extra = if (!own && chosen.names.containsKey(ProviderLogic.key(p.id))) {
                 { TextButton(onClick = { renaming = false; prefs.setName(p.id, null, p.name) }) { Text("Reset to Original") } }
             } else null,
+        )
+    }
+    renamingModel?.let { id ->
+        val original = ProviderModelList.name(id)
+        val own = chosen.modelName(p.id, id)
+        val added = id in chosen.extraModels(p.id)
+        TextEditDialog(
+            title = "Rename Model", initial = own ?: original, placeholder = original, saveLabel = "Rename",
+            help = "The model’s ID stays $id. Only HQ shows the new name.",
+            validate = { if (it.isBlank()) "Give the model a name." else if (it.length > 80) "Keep it to 80 characters." else null },
+            onSave = { name -> renamingModel = null; prefs.setModelName(p.id, id, name, original) },
+            onDismiss = { renamingModel = null },
+            extra = if (own != null || added) {
+                {
+                    Row {
+                        if (own != null) TextButton(onClick = { renamingModel = null; prefs.setModelName(p.id, id, null, original) }) { Text("Reset to Original") }
+                        if (added) TextButton(onClick = { renamingModel = null; prefs.removeExtra(p.id, id) }) { Text("Remove Model") }
+                    }
+                }
+            } else null,
+        )
+    }
+    if (addingModel) {
+        val own = custom?.takeIf { p.endpoint != null }
+        TextEditDialog(
+            title = "Add Model", initial = "", placeholder = "Model ID", saveLabel = "Add",
+            help = if (own != null) "Type the model’s ID as the service spells it. It’s saved with this provider on $host."
+            else "Type the model’s ID as ${chosen.name(p.id, p.name)} spells it. HQ offers it in the model menus.",
+            validate = { if (it.isBlank()) "Type the model’s ID." else if (it.length > 200) "Keep it to 200 characters." else null },
+            onSave = { typed ->
+                addingModel = false
+                val id = typed.trim()
+                if (own != null) run("Couldn’t add the model.", null) {
+                    CustomProviderApi(conn).save(CustomProviderDraft.of(own).copy(addModels = listOf(id)))
+                    prefs.setHidden(p.id, listOf(id), hide = false)
+                } else prefs.addExtra(p.id, id)
+            },
+            onDismiss = { addingModel = false },
         )
     }
     removeEntry?.let { e ->
