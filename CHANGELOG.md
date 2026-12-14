@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Bot Info has an Artifacts tab, as on iPhone: a bot's pinned tiles, its newest pages and pictures, its newest files and
+  links, and All Artifacts for that bot alone.
+- Your App Background now also shows behind Jobs, Artifacts, More and Settings, not just Bots and Sessions.
+- The Cyberpunk theme now draws the whole app in a monospace typeface, like on iPhone.
+- Your default project folder and each bot's message colour now follow you between your devices.
+
 ## [0.4.25] - 2026-12-14
 
 ### Fixed
