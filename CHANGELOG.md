@@ -8,6 +8,15 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- More of live voice and Hermes Cloud, as on the iPhone. When a GPT-Live or Grok Live talk ends, what was said stays in
+  the chat as one "Voice Chat · 4:12" line that opens on the words. A question your bot asks during a live talk is
+  asked aloud, and your spoken answer goes back to it. Bot Info › Settings › Voice picks a live voice for that bot
+  only, and the ElevenLabs row names your voice. The iPhone's connected chime and haptics play. A Hermes Cloud agent's
+  page can now change its size, grow its disk, set or remove variables (values are sent to Nous and never shown or
+  kept on the phone), turn Team Gateway on or off and update Hermes, each asking first. The Play build names no
+  prices.
+
 ## [0.4.14] - 2026-12-13
 
 ### Added
