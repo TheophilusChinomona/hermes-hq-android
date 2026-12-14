@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +74,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+
+import kotlin.math.roundToInt
 import net.sitekings.hermeshq.chat.ChatSession
 import net.sitekings.hermeshq.chat.CommandsCatalog
 import net.sitekings.hermeshq.chat.LinkText
@@ -87,6 +91,9 @@ import net.sitekings.hermeshq.settings.ProviderOption
 import net.sitekings.hermeshq.ui.HeadView
 import net.sitekings.hermeshq.ui.attachments.ChatMediaContext
 import net.sitekings.hermeshq.ui.attachments.MediaIntents
+import net.sitekings.hermeshq.ui.attachments.RecentPhotos
+import net.sitekings.hermeshq.ui.LocalHQDark
+
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.glass
@@ -113,34 +120,90 @@ fun AddSheet(chat: ChatSession, media: ChatMediaContext?, head: Head, sheets: Ch
     val ctx = LocalContext.current
     val state by chat.state.collectAsState()
     val scope = rememberCoroutineScope()
-    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    var cameraUri by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Uri?>(null) }
+    var recent by remember(media) { mutableStateOf(media?.recentPhotos.orEmpty()) }
+    var selected by remember(media) { mutableStateOf(emptyList<Uri>()) }
+    var notice by remember(media) { mutableStateOf<String?>(null) }
+    val ids = media?.center?.tray(media.chatKey)?.collectAsState()?.value.orEmpty()
+    val room = (AttachmentLimits.MAX_PER_MESSAGE - ids.size).coerceIn(0, AttachmentLimits.MAX_PER_PICK)
+    fun choose(uris: List<Uri>) {
+        val picks = uris.distinct()
+        selected = picks.take(room)
+        notice = if (picks.size > room) "Only $room more can be selected. Deselect a photo or add these first." else null
+    }
+    fun launchPicker(action: () -> Unit) {
+        notice = null
+        try { action() } catch (_: android.content.ActivityNotFoundException) {
+            notice = "No app is available for this action. Try Files instead."
+        } catch (_: SecurityException) {
+            notice = "Access denied. Choose another source or check permissions."
+        }
+    }
     fun add(uris: List<Uri>, origin: AttachmentImporter.Origin) {
         if (media != null && uris.isNotEmpty()) media.center.add(media.chatKey, media.profile, uris, origin)
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AttachmentLimits.MAX_PER_PICK)) { add(it, AttachmentImporter.Origin.PHOTOS); onDismiss() }
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it.take(AttachmentLimits.MAX_PER_PICK), AttachmentImporter.Origin.FILES); onDismiss() }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AttachmentLimits.MAX_PER_PICK)) { picks ->
+        if (picks.isNotEmpty()) {
+            choose(selected + picks)
+            recent = (selected + picks + recent).distinct().take(AttachmentLimits.MAX_PER_MESSAGE)
+            media?.recentPhotos = recent
+        }
+    }
+    fun browse() = launchPicker { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it, AttachmentImporter.Origin.FILES); onDismiss() }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = cameraUri
         cameraUri = null
         if (saved && uri != null) add(listOf(uri), AttachmentImporter.Origin.CAMERA)
         onDismiss()
     }
-    HQSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
-            SheetHeader("Add", onDismiss, action = if (media != null) "Photos" else null) {
-                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AddTile("Camera", Icons.Outlined.CameraAlt, Color(0xFF0A84FF), enabled = media != null) {
-                    val uri = MediaIntents.uri(ctx, MediaIntents.cameraFile(ctx))
-                    cameraUri = uri
-                    runCatching { camera.launch(uri) }.onFailure { cameraUri = null }
+    val shape = RoundedCornerShape(34.dp)
+    val surface = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh
+    val wash = if (LocalHQDark.current) Color(0xFF202431) else Color(0xFFE7EAF2)
+    HQSheet(onDismissRequest = onDismiss, containerColor = Color.Transparent, grabber = false) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp).clip(shape)
+            .background(Brush.verticalGradient(listOf(surface,
+                if (net.sitekings.hermeshq.ui.LocalHQSkinned.current) surface else wash)))
+            .border(1.dp, HQColors.glassEdge, shape).verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
+            SheetHeader(if (selected.isEmpty()) "Add" else "Photos", onDismiss, action = when {
+                media == null -> null
+                selected.isNotEmpty() -> "Add (${selected.size})"
+                else -> "Photos"
+            }) {
+                if (selected.isEmpty()) browse() else {
+                    add(selected, AttachmentImporter.Origin.PHOTOS)
+                    onDismiss()
                 }
-                AddTile("Files", Icons.Outlined.Description, Color(0xFF30D158), enabled = media != null) { files.launch(arrayOf("*/*")) }
-                AddTile("Link", Icons.Rounded.Link, Color(0xFF64D2FF)) { onDismiss(); sheets.link = true }
-                AddTile("Commands", Icons.Rounded.KeyboardCommandKey, Color(0xFFFF9F0A)) { onDismiss(); sheets.commands = true }
             }
-            ModelCard(chat, state.model.model, state.model.provider, state.model.reasoningEffort, head, onAllModels = { onDismiss(); sheets.models = true }) { level ->
+            if (media != null) {
+                RecentPhotos(recent, selected, ::browse) { uri ->
+                    choose(if (uri in selected) selected - uri else selected + uri)
+                }
+                val hint = notice ?: when {
+                    room == 0 -> "Remove an attachment to add more."
+                    selected.isNotEmpty() -> "${selected.size} of $room selected · Tap Add to attach"
+                    else -> null
+                }
+                if (hint != null) Text(hint, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(horizontal = 18.dp))
+            }
+            val available = selected.isEmpty()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                AddTile("Camera", Icons.Outlined.CameraAlt, Color(0xFF0A84FF), enabled = available && media != null && room > 0) {
+                    launchPicker {
+                        val uri = MediaIntents.uri(ctx, MediaIntents.cameraFile(ctx))
+                        cameraUri = uri
+                        camera.launch(uri)
+                    }
+                }
+                AddTile("Files", Icons.Outlined.Description, Color(0xFF30D158), enabled = available && media != null && room > 0) {
+                    launchPicker { files.launch(arrayOf("*/*")) }
+                }
+                AddTile("Link", Icons.Rounded.Link, Color(0xFF64D2FF), available) { onDismiss(); sheets.link = true }
+                AddTile("Commands", Icons.Rounded.KeyboardCommandKey, Color(0xFFFF9F0A), available) { onDismiss(); sheets.commands = true }
+            }
+            ModelCard(chat, state.model.model, state.model.provider, state.model.reasoningEffort, head, onAllModels = {
+                if (available) { onDismiss(); sheets.models = true } else notice = "Add or deselect your photos before changing models."
+            }) { level ->
                 scope.launch { chat.setReasoning(level) }
             }
         }
@@ -150,25 +213,30 @@ fun AddSheet(chat: ChatSession, media: ChatMediaContext?, head: Head, sheets: Ch
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.AddTile(title: String, icon: ImageVector, tint: Color, enabled: Boolean = true, onClick: () -> Unit) {
     Column(
-        Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(22.dp)).background(HQColors.fill3).clickable(enabled = enabled, onClick = onClick),
+        Modifier.weight(1f).height(84.dp).addSurface().clickable(enabled = enabled, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, tint = if (enabled) tint else HQColors.label3, modifier = Modifier.size(26.dp))
         Spacer(Modifier.height(8.dp))
-        Text(title, style = HQType.subheadline, color = if (enabled) HQColors.label else HQColors.label3, maxLines = 1)
+        Text(title, style = HQType.footnote, color = if (enabled) HQColors.label else HQColors.label3, maxLines = 2, textAlign = TextAlign.Center)
     }
 }
 
 /** The model card: head, model name, provider, All Models; then Thinking with its eight stops. */
 @Composable
 fun ModelCard(chat: ChatSession, model: String, provider: String, effort: String, head: Head, onAllModels: () -> Unit, onThinking: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(24.dp)).background(HQColors.fill3).padding(16.dp)) {
+    var context by remember(chat, model) { mutableStateOf<String?>(null) }
+    LaunchedEffect(chat, model) {
+        val percent = runCatching { chat.activeContextPercent() }.getOrNull()
+        if (percent != null) context = "${percent.roundToInt()}% context"
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).addSurface().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             HeadView(head, 34.dp)
             Spacer(Modifier.width(12.dp))
-            Text(if (model.isBlank()) "Model" else ModelNames.displayName(model), style = HQType.title3, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(if (model.isBlank()) "Model" else ModelNames.displayName(model), style = HQType.headline, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Row(
-                Modifier.clip(CircleShape).background(HQColors.tint.copy(alpha = 0.15f)).clickable(onClick = onAllModels).padding(horizontal = 12.dp, vertical = 7.dp),
+                Modifier.clip(CircleShape).background(HQColors.tint.copy(alpha = 0.15f)).border(1.dp, HQColors.tint.copy(alpha = 0.4f), CircleShape).clickable(onClick = onAllModels).padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Search, null, tint = HQColors.tintText, modifier = Modifier.size(17.dp))
@@ -179,14 +247,22 @@ fun ModelCard(chat: ChatSession, model: String, provider: String, effort: String
         if (provider.isNotBlank()) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.AutoAwesome, null, tint = HQColors.label2, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
-            Text(providerName(provider), style = HQType.subheadline, color = HQColors.label2)
+            val balance = net.sitekings.hermeshq.chat.UsageLimitsModel.menuSubtitle(chat.usageCatalog, provider)
+            Text(listOfNotNull(providerName(provider), context, balance).joinToString(" · "), style = HQType.footnote, color = HQColors.label2)
         }
         ThinkingSlider(effort, onThinking)
     }
 }
 
+@Composable
+private fun Modifier.addSurface(): Modifier {
+    val shape = RoundedCornerShape(22.dp)
+    return clip(shape).background(HQColors.fill3).border(1.dp, Brush.verticalGradient(listOf(HQColors.label.copy(alpha = 0.18f), HQColors.glassEdge)), shape)
+}
+
 private fun providerName(slug: String) = slug.split('-', '_').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThinkingSlider(effort: String, onPick: (String) -> Unit) {
     var index by remember(effort) { mutableFloatStateOf(ThinkingLevels.index(effort.ifEmpty { "medium" }).toFloat()) }
@@ -215,7 +291,8 @@ fun ThinkingSlider(effort: String, onPick: (String) -> Unit) {
             },
             valueRange = 0f..top,
             steps = ThinkingLevels.stops.size - 2,
-            onValueChangeFinished = { onPick(ThinkingLevels.stops[index.toInt()]) },
+            onValueChangeFinished = { onPick(ThinkingLevels.stops[index.roundToInt()]) },
+            thumb = { Box(Modifier.size(30.dp).clip(CircleShape).background(HQColors.tint).border(2.5.dp, Color.White, CircleShape)) },
             colors = SliderDefaults.colors(
                 activeTrackColor = if (drive == net.sitekings.hermeshq.settings.ThinkingDrive.CALM) HQColors.tint else Color.Transparent,
                 thumbColor = Color.White,

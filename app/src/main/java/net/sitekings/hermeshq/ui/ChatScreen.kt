@@ -353,7 +353,9 @@ fun ChatScreen(
             }
             return
         }
-        val items = if (tray.isEmpty || !tray.ready) emptyList() else media?.center?.takeForSend(media.chatKey).orEmpty()
+        if (!tray.ready) return
+        val items = media?.center?.takeForSend(media.chatKey).orEmpty()
+        if (items.isEmpty() && (!tray.isEmpty || media?.center?.tray(media.chatKey)?.value?.isNotEmpty() == true)) return
         val text = LinkText.withLinks(composer.text.trim(), composer.links)
         if (text.isBlank() && items.isEmpty()) return
         chat.send(text, items, mode)
