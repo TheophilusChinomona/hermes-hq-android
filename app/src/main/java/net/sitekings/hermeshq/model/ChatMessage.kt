@@ -63,6 +63,8 @@ sealed class Part {
         /** Settled at turn end without ever getting a result. */
         val unavailable: Boolean = false,
         val interrupted: Boolean = false,
+        /** [output-risk] "Output risk: high" / "Output redacted (high)" from `tool.output_risk` (iOS the row's note). */
+        val outputRisk: String? = null,
     ) : Part() {
         val running: Boolean get() = result == null && completedAt == null && !unavailable && !interrupted
     }

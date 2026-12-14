@@ -488,7 +488,8 @@ class DemoGateway {
         val s = state
         when (method) {
             "ping", "gateway.ping", "clarify.lock", "clarify.respond", "prompt.cancel", "session.close", "reload.mcp", "mcp.servers.remove",
-            "projects.create", "projects.delete", "session.save" -> buildJsonObject { put("ok", true) }
+            "projects.create", "projects.delete", "session.save", "approval.respond", "approval.received" -> buildJsonObject { put("ok", true) }
+            "approval.pending" -> buildJsonObject { put("approvals", JsonArray(emptyList())) }
             "client.capabilities" -> buildJsonObject { put("server_requests", true); put("declines_not_shown", false) }
             "profiles.list" -> profilesList()
             "profiles.configure" -> configure(p)

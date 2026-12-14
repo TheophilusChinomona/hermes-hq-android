@@ -404,7 +404,7 @@ class AppModel(private val context: Context) {
                     lastChangeEvent = System.currentTimeMillis()
                     sessionsChangedSoon()
                     sessionsCenterOrNull()?.sessionsChanged()
-                }
+                } else if (e.type == "projects.changed") sessionsCenterOrNull()?.projectsChanged(e.payload)
             }
         }
         // [refresh] Polls stand in for a gateway that doesn't broadcast `sessions.changed` (upstream SessionStoreTiming:

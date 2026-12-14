@@ -165,6 +165,14 @@ class TasksStore(private val api: TasksApi, private val scope: CoroutineScope) {
 
     fun refresh() = scope.launch { reload() }
 
+    private var changedJob: kotlinx.coroutines.Job? = null
+
+    /** A live `tasks.changed` (another device or a bot edited the list): read again, at most once a second (iOS). */
+    fun tasksChanged() {
+        if (changedJob?.isActive == true) return
+        changedJob = scope.launch { kotlinx.coroutines.delay(1_000); reload() }
+    }
+
     suspend fun reload() {
         try {
             val a = api.list(_state.value.rev.takeIf { _state.value.loaded })
