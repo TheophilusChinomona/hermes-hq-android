@@ -139,14 +139,16 @@ private fun SignedIn(model: AppModel) {
             val launch = net.sitekings.hermeshq.settings.LaunchChat
             if (!launch.consumed && accountKey != null) {
                 launch.consumed = true
-                if (hqPrefs.resumeLastChat(accountKey)) launch.parse(hqPrefs.lastChat(accountKey))?.let { list.add(ChatRoute(it.id, it.profile, it.title, it.botChat)) }
+                // [restore] The run before ended with this chat on screen: the lists show instead (it may crash again).
+                if (hqPrefs.takeLaunchCrash(accountKey)) net.sitekings.hermeshq.diagnostics.AppLog.note("restore", "the last run ended with a chat on screen: it is not reopened")
+                else if (hqPrefs.resumeLastChat(accountKey)) launch.parse(hqPrefs.lastChat(accountKey))?.let { list.add(ChatRoute(it.id, it.profile, it.title, it.botChat)) }
             }
         }
     }
     LaunchedEffect(stack.lastOrNull(), accountKey) {
         val key = accountKey ?: return@LaunchedEffect
         val last = stack.lastOrNull()
-        hqPrefs.setLastChat(key, last?.let { net.sitekings.hermeshq.settings.LaunchChat.line(net.sitekings.hermeshq.settings.LaunchChat.Remembered(it.storedId, it.profile, it.title, it.botChat)) })
+        hqPrefs.setLastChat(key, last?.let { net.sitekings.hermeshq.settings.LaunchChat.line(net.sitekings.hermeshq.settings.LaunchChat.Remembered(it.storedId, it.profile, it.title, it.botChat)) }, model.foreground)
     }
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }

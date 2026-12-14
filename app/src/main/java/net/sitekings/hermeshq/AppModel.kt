@@ -532,6 +532,7 @@ class AppModel(private val context: Context) {
         // [perf-returns] The dial after a return says how long the app was away.
         if (!was) backgroundAt?.let { at -> connection?.noteReturn(System.currentTimeMillis() - at) }
         backgroundAt = null
+        if (!was) net.sitekings.hermeshq.settings.AppPrefs.get(context).launchCameToFront(connection?.http?.account?.key) // [restore]
         connection?.resume()
         switcher.appDidBecomeActive()   // [all-gateways]
         gatewayPool.setAppActive(true)
@@ -547,6 +548,7 @@ class AppModel(private val context: Context) {
     fun onBackground() {
         foreground = false
         backgroundAt = System.currentTimeMillis()
+        net.sitekings.hermeshq.settings.AppPrefs.get(context).launchWentToBackground() // [restore]
         // [all-gateways] Other gateways' sockets close as HQ leaves the screen (no service keeps them), and their news waits.
         switcher.appDidEnterBackground()
         gatewayPool.setAppActive(false)
