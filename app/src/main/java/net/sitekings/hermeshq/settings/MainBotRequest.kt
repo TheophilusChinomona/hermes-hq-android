@@ -1,7 +1,7 @@
 package net.sitekings.hermeshq.settings
 
 import net.sitekings.hermeshq.AppModel
-import net.sitekings.hermeshq.chat.SendMode
+import net.sitekings.hermeshq.chat.SentTitles
 import net.sitekings.hermeshq.model.Bot
 import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.more.MoreWire
@@ -37,11 +37,28 @@ object MainBotRequest {
     /** The main bot's name, for the buttons ("Your Main Bot" while it is unknown). */
     fun mainBotName(model: AppModel): String = model.roster.value.bots.firstOrNull { it.profile == "default" }?.name ?: "Your Main Bot"
 
+    /** What the bubble and the queue row say for Watch Browser's requests (upstream QUEUE_TITLE). */
+    const val BROWSER_TITLE = "Install the HQ browser add-on on this Hermes."
+    const val BROWSER_UPDATE_TITLE = "Update the HQ browser add-on on this Hermes."
+
+    /** "Restart Hermes so <page> opens in Hermes HQ." (upstream `PluginPageRestart.title`). */
+    fun restartTitle(page: String): String = "Restart Hermes so $page opens in $APP."
+
+    /** The browser requests' titles, known from launch so a request sent before keeps its title (upstream AppModel+Presence). */
+    fun noteStandingTitles() {
+        SentTitles.note(net.sitekings.hermeshq.browser.BrowserAddOn.request(update = false), BROWSER_TITLE)
+        SentTitles.note(net.sitekings.hermeshq.browser.BrowserAddOn.request(update = true), BROWSER_UPDATE_TITLE)
+    }
+
+    /** The title for a Watch Browser request: install or update. */
+    fun browserTitle(prompt: String): String =
+        if (prompt == net.sitekings.hermeshq.browser.BrowserAddOn.request(update = true)) BROWSER_UPDATE_TITLE else BROWSER_TITLE
+
     /**
-     * Sends [text] to the main bot's Bot Chat (queued behind a running reply) and opens that chat. Throws [Failure]
-     * with the words to show.
+     * Sends [text] to the main bot's Bot Chat (queued behind a running reply) and opens that chat; the bubble and the
+     * queue row show [title], the stored row keeps the whole request. Throws [Failure] with the words to show.
      */
-    suspend fun queue(model: AppModel, text: String) {
+    suspend fun queue(model: AppModel, text: String, title: String) {
         val bot = mainBot(model.roster.value.bots)
         val accountKey = model.connection?.http?.account?.key ?: throw Failure(COULD_NOT_OPEN)
         val id = try { model.botChatId(bot) } catch (e: Exception) {
@@ -49,7 +66,10 @@ object MainBotRequest {
             throw Failure(COULD_NOT_OPEN)
         }
         val chat = try { model.chat(id, bot.profile, bot.name) } catch (e: IllegalStateException) { throw Failure(COULD_NOT_SEND) }
-        if (step(chat.state.value.queuedText, text) == Step.SEND) chat.send(text, mode = SendMode.QUEUE)
+        if (step(chat.queuedPrompts, text) == Step.SEND) {
+            SentTitles.note(text, title)
+            chat.send(text, display = title)
+        }
         model.pendingBot.value = AppModel.PendingBot(accountKey, bot.profile)
     }
 
@@ -65,7 +85,7 @@ object MainBotRequest {
             problem = { if (model.roster.value.bots.none { it.profile == "default" }) noMainBot else null },
         ) { prompt ->
             scope.launch {
-                try { queue(model, prompt) } catch (e: Exception) {
+                try { queue(model, prompt, browserTitle(prompt)) } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     model.linkNotice.value = (e as? Failure)?.message ?: COULD_NOT_SEND
                 }

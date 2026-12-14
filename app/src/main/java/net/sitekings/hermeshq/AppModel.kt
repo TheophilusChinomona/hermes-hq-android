@@ -181,6 +181,7 @@ class AppModel(private val context: Context) {
     }
 
     init {
+        net.sitekings.hermeshq.settings.MainBotRequest.noteStandingTitles() // [presence]
         // Links held while signed out (or launching) are replayed once, after signing in.
         scope.launch {
             _phase.collect { p ->
@@ -452,6 +453,7 @@ class AppModel(private val context: Context) {
         net.sitekings.hermeshq.models.UiPreferencesSync.forget(context, key)
         net.sitekings.hermeshq.sync.SettingsSyncHub.forget(context, key)
         net.sitekings.hermeshq.models.ModelCatalogCache.forget(key)
+        net.sitekings.hermeshq.models.ModelPresets.forget(key)
     }
 
     private fun endSession() {
@@ -1185,6 +1187,7 @@ class AppModel(private val context: Context) {
         return chats.getOrPut(key) {
             ChatSession(storedId, profile, title, conn, cache, scope, attachments).also {
                 it.onModelSwitched = { before, after -> rememberModels(conn.http.account.key, profile, before, after) }
+                it.modelPrefs = net.sitekings.hermeshq.models.ModelPrefs.get(context, conn.http.account.key) // [model-presets]
                 it.open()
             }
         }

@@ -19,6 +19,8 @@ version section, then run `tools/publish-update.sh`.
   change on one device shows up on the others. The newer change to each setting wins, and settings only another device
   has are left untouched. Tile Model now shows Tile Activity, with Pause All Tile Updates and Resume All, and a tile's
   Model menu has Other Model… to pick any model your bot can use.
+### Added
+- Chats and models now match the iPhone more closely. A model you pick again gets back the Thinking and Fast settings you last used with it, and a bot's own default applies when it has none. Each provider's page lists its models with a Show switch, plus Show All and Hide All, so you choose which ones appear in model menus; this syncs with Hermes Desktop. Cards that a plugin posts while a reply is still coming in now show right away. Requests HQ sends to your main bot show a short title in the chat instead of the whole request. After Say Hello, three starter questions sit above the message bar, and once Hermes has said hello a "Get a Ping When It’s Done" card offers to turn on notifications.
 
 ## [0.4.22] - 2026-12-14
 

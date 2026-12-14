@@ -73,7 +73,7 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 | Keyboard Shortcuts › Dictate with Hermes | key recorder | `hqn.dictationShortcut` | N/A (a hardware-keyboard `UIKeyCommand`. Android phones rarely have one, and the composer is owned elsewhere) |
 | Startup & Models › Reopen Last Chat on Launch | toggle | `display.resume_last_session` via `PUT /api/config`; cache `launchChat.resume.<account>`; chat `launchChat.chat.<account>` | Done. Partial: no crash marker, and the chat reopens over the list it came from only for chats on the stack |
 | Startup & Models › In-App Tips | toggle | `hqn.inAppTips` | Done |
-| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Done (`models/ModelPrefs.kt`; favourites, recents and presets per gateway, synced over `/api/ui-preferences` by `models/UiPreferencesSync.kt`) |
+| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Done (`models/ModelPrefs.kt`; favourites, recents and presets per gateway, synced over `/api/ui-preferences` by `models/UiPreferencesSync.kt`; presets re-applied on a model switch by `models/ModelPresets.kt` and `ChatSession.switchModel`) |
 | Inline Embeds, Text Direction, Chat Font, Vibe Hearts | menu / toggle | local, `desktop.font_family` | Done (upstream rows from its desktop parity) |
 
 ## Sounds & Haptics, Notifications, Device Access
@@ -119,6 +119,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Provider › Sign In (Nous device code) | sheet | the same routes, device-code flow | Done |
 | Provider › Sign Out / Disconnect | button | `DELETE /api/providers/oauth/<id>` | Done |
 | Provider › Show in Model Menus, rename | switch / text | app-local (`ProviderPrefs`); your own endpoint renames on the gateway | Done. Settings model menus honour it; the chat model sheet (`ui/chat/ChatSheetsUi.kt`, the chat agent's) still needs `ProviderPrefs.apply` |
+| Provider › Models (Show per model, Show All / Hide All, Search Models past 12) | switches | app-local `ProviderPrefs` hidden list, synced as `visible-models` over `/api/ui-preferences` | Done (`settings/ProviderModels.kt`). Partial: no Rename Model or Add Model… |
 | Providers › Add Provider (presets, custom endpoint editor), Select mode | chooser / form | `/api/providers/custom-endpoints` (+ `/validate`, `DELETE /{id}`), `/api/env` | Done (`CustomProviders.kt`: Popular, On Your Network, Other Service…, Built Into Hermes; editor with Test Connection, key, default model, Connection mode, context window, Remove Provider) |
 | Provider › Sign In in Terminal | button | terminal | Done (Add Account… shows the command to copy and Sign In in Terminal, which opens More › Terminal in a new tab, runs it once the shell answers, and reads the accounts again on the way back; not offered on the demo gateway) |
 | Keys (Tools, Providers; add, edit, delete, reveal) | rows | `/api/env`, `/api/env/reveal` | Done (masked; values never logged) |

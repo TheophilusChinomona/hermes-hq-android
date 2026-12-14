@@ -185,7 +185,7 @@ fun BrowserCloudPage(model: AppModel, onUpdateAddOn: () -> Unit, onBack: () -> U
                         if (MainBotRequest.canAsk(model)) Box(Modifier.testTag("settings.cloud.setup")) {
                             ActionRow("Ask ${MainBotRequest.mainBotName(model)} to Install It", enabled = working == null) {
                                 scope.launch {
-                                    try { MainBotRequest.queue(model, MainBotRequest.browserInstall) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                                    try { MainBotRequest.queue(model, MainBotRequest.browserInstall, MainBotRequest.BROWSER_TITLE) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                                         failure = (e as? MainBotRequest.Failure)?.message ?: MainBotRequest.COULD_NOT_SEND
                                     }
                                 }

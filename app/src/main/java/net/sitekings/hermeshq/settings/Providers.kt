@@ -469,6 +469,7 @@ private fun ProviderPage(
     var terminal by remember { mutableStateOf<String?>(null) }
     var signIn by remember { mutableStateOf(false) }
     var confirmOut by remember { mutableStateOf<String?>(null) }  // "plain" | "sign_out" | "disconnect"
+    var modelQuery by remember(p.id) { mutableStateOf("") }
 
     terminal?.let { command ->
         androidx.activity.compose.BackHandler { terminal = null; onChanged() }
@@ -522,8 +523,8 @@ private fun ProviderPage(
                 if (custom != null) NavRow("Address, Key and Models", enabled = !busy) { editing = true }
             }
         }
-        if (p.endpoint == null && p.models.isNotEmpty()) {
-            group("models") { InfoRow("Models", "${p.models.size}") }
+        if (p.endpoint == null || p.models.isNotEmpty()) {
+            providerModels(p.id, p.models, chosen, prefs, modelQuery) { modelQuery = it }
         }
 
         if (p.keys.isNotEmpty()) {

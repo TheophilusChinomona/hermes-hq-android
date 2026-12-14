@@ -613,6 +613,7 @@ class DemoGateway {
         val turn = (turns[c.id] ?: 0) + 1
         turns[c.id] = turn
         stream(c.id, turn, DemoTiles.reply(state, text) ?: REPLY)
+        if (DemoPluginCards.wanted(text)) postCard(c.id, turn)
         return buildJsonObject { put("status", "streaming"); put("user_row_id", user.long("row_id") ?: 0) }
     }
 
@@ -646,6 +647,17 @@ class DemoGateway {
             }
         }
         later(at + WORD_MS) { finish(chatId, turn, text) }
+    }
+
+    /** [plugin-card] An invented CI plugin posts its card a moment into the reply. */
+    private fun postCard(chatId: String, turn: Int) {
+        val cardId = synchronized(lock) { state.newId("build-card") }
+        later(THINK_MS + 3 * WORD_MS) {
+            val go = synchronized(lock) {
+                live(chatId, turn).also { if (it) state.chats[chatId]?.let { c -> state.append(c, "system", DemoPluginCards.TEXT, DemoPluginCards.row(cardId)) } }
+            }
+            if (go) emit("plugin.card", runtime(chatId), DemoPluginCards.event(cardId))
+        }
     }
 
     private fun live(chatId: String, turn: Int): Boolean = synchronized(lock) { state.chats[chatId]?.running == true && (turns[chatId] ?: 0) == turn }
