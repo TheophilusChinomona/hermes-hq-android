@@ -43,7 +43,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PushPin
@@ -67,7 +67,8 @@ import net.sitekings.hermeshq.ui.kit.HQMenu
 import net.sitekings.hermeshq.ui.kit.HQMenuDivider
 import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQSubmenu
-import net.sitekings.hermeshq.ui.kit.glass
+import net.sitekings.hermeshq.ui.kit.ListActions
+import net.sitekings.hermeshq.ui.kit.listPanel
 import net.sitekings.hermeshq.ui.kit.tap
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
@@ -238,9 +239,9 @@ fun BotsScreen(
     val botsList = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
         LargeTitleHeader("Bots", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(botsList), subtitle = { GatewaySubtitle(model) }) {
-            Row(Modifier.height(44.dp).glass(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ListActions {
                 Box {
-                    CapsuleButton(Icons.AutoMirrored.Rounded.Sort, "Filter", active = activity != BotActivity.ALL) { filterOpen = true }
+                    CapsuleButton(Icons.Rounded.FilterList, "Filter", active = activity != BotActivity.ALL) { filterOpen = true }
                     HQMenu(filterOpen, { filterOpen = false }) {
                         HQSubmenu("Activity", Icons.Rounded.History, value = activity.title) {
                             BotActivity.entries.forEach { a -> HQMenuItem(a.title, checked = a == activity) { filterOpen = false; activity = a; store.edit().putString("activity", a.wire).apply() } }
@@ -289,7 +290,7 @@ fun BotsScreen(
         }
         if (searching) SearchField(query, { query = it }, "Search bots", autoFocus = true)
         when {
-            unified != null -> LazyColumn(Modifier.fillMaxSize(), state = botsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
+            unified != null -> LazyColumn(Modifier.listPanel(), state = botsList, contentPadding = PaddingValues(vertical = 8.dp)) {
                 if (unified.isFiltered) {
                     unified.search.forEach { b -> item("u-s-" + b.wireKey) { Column { scopedBlock(b) } } }
                     if (unified.search.isEmpty()) item("u-none") {
@@ -324,7 +325,7 @@ fun BotsScreen(
             roster.loading && roster.bots.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             roster.bots.isEmpty() && roster.error != null -> ErrorState(roster.error!!) { model.refreshRoster() }
             roster.bots.isEmpty() -> EmptyState("No Bots Yet", "Create a Hermes profile on your computer and it shows up here.")
-            else -> LazyColumn(Modifier.fillMaxSize(), state = botsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
+            else -> LazyColumn(Modifier.listPanel(), state = botsList, contentPadding = PaddingValues(vertical = 8.dp)) {
                 if (roster.error != null) item { StaleCard(roster.error!!) { model.refreshRoster() } }
                 if (pinned.isNotEmpty() && pinnedLook == PinnedLook.FACES) item("pinned") {
                     LazyRow(

@@ -8,6 +8,9 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Changed
+- Bots and Sessions now use inset cards, roomier controls and highlighted edges, with a clearer selected tab.
+
 ## [0.4.20] - 2026-12-13
 
 ### Added

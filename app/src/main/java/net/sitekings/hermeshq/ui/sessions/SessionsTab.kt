@@ -120,6 +120,10 @@ import net.sitekings.hermeshq.ui.kit.HQSubmenu
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.LargeTitleHeader
 import net.sitekings.hermeshq.ui.kit.glass
+import net.sitekings.hermeshq.ui.kit.listCapsule
+import net.sitekings.hermeshq.ui.kit.listPanel
+import net.sitekings.hermeshq.ui.kit.listPanelColor
+import net.sitekings.hermeshq.ui.kit.ListActions
 import net.sitekings.hermeshq.ui.kit.tap
 import net.sitekings.hermeshq.ui.menus.LocalActionUi
 import net.sitekings.hermeshq.ui.menus.SessionRowMenu
@@ -410,7 +414,10 @@ fun SessionsTab(
                     val detail = prefs.shownDetail
                     val showBot = botFilter == null && bots.size > 1
                     val byProject = prefs.groupBy == SessionGroupBy.PROJECT || place is SessionsPlace.Project
-                    LazyColumn(Modifier.fillMaxSize().testTag("sessions.list"), state = sessionsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
+                    val rootList = place == SessionsPlace.List
+                    val listModifier = if (rootList) Modifier.listPanel() else Modifier.fillMaxSize()
+                    LazyColumn(listModifier.testTag("sessions.list"), state = sessionsList,
+                        contentPadding = PaddingValues(bottom = if (rootList) 10.dp else TabBarClearance)) {
                         // The list keeps its first visible row in place; this fixed top row keeps a list at the top at
                         // the top when Needs You or Working appears above Pinned.
                         item("top") { Spacer(Modifier.fillMaxWidth().height(1.dp)) }
@@ -469,6 +476,7 @@ fun SessionsTab(
                                 ) {
                                     val rowPr = pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(it.profile, it.id)]?.takeIf { _ -> center.isCoding(it.cwd, it.profile) }
                                     SessionRowLine(it, head, botName, projectName, detail, prefs.botFaces || !prefs.recentRows, onClick = { open(it) }, onLongClick = openMenu,
+                                        rowColor = if (rootList) listPanelColor() else androidx.compose.material3.MaterialTheme.colorScheme.background,
                                         pr = rowPr, onPr = rowPr?.takeIf { p -> p.drawsMark }?.let { { prCard = row to net.sitekings.hermeshq.sessions.PullRequestCard.Focus.Lead } })
                                 }
                             }
@@ -671,7 +679,7 @@ private fun LazyListScope.sessionGroups(
 /** The header capsule: Filter & Sort (filled while a filter is on), Search, Compose. */
 @Composable
 private fun HeaderCapsule(filterLabel: String, filterOn: Boolean, onFilter: () -> Unit, onSearch: () -> Unit, onCompose: () -> Unit) {
-    Row(Modifier.height(44.dp).glass(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    ListActions {
         listOf(Triple(Icons.Rounded.FilterList, filterLabel, onFilter), Triple(Icons.Rounded.Search, "Search", onSearch), Triple(Icons.Outlined.Edit, "New Chat", onCompose))
             .forEachIndexed { i, (icon, label, action) ->
                 val on = i == 0 && filterOn
@@ -703,13 +711,13 @@ private fun ControlsRow(
 ) {
     val projectsSide = showPills && pills == SessionPills.PROJECTS
     val segments: @Composable () -> Unit = {
-        if (showPills) Row(Modifier.height(34.dp).glass(CircleShape, 2.dp).padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (showPills) Row(Modifier.height(34.dp).listCapsule(2.dp).padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
             Segment("Chats", Icons.Outlined.Forum.takeIf { !projectsSide }, pills == SessionPills.BOTS) { onPills(SessionPills.BOTS) }
             Segment("Projects", Icons.Outlined.Folder.takeIf { !projectsSide }, pills == SessionPills.PROJECTS) { onPills(SessionPills.PROJECTS) }
         }
     }
     val botPicker: @Composable () -> Unit = {
-        if (bots.size > 1 && (!projectsSide || botFilter != null)) Box {
+        if (bots.size > 1 && (!projectsSide || botFilter != null)) Box(Modifier.widthIn(max = 160.dp)) {
             var open by remember { mutableStateOf(false) }
             val name = botFilter?.let { p -> bots.firstOrNull { it.profile == p }?.name ?: p } ?: "All Bots"
             Capsule(Modifier.testTag("sessions.bots"), onClick = { open = true }) {
@@ -750,11 +758,11 @@ private fun ControlsRow(
     val first = if (projectsSide) emptyList() else shownChips.filter { it == SessionStatusChip.NEW }
     val second = shownChips - first.toSet()
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("sessions.controls"), verticalArrangement = spacing) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Wrap whole controls rather than squeezing the last chip down to its count.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = spacing, verticalArrangement = spacing) {
             segments()
-            Spacer(Modifier.weight(1f).widthIn(min = 6.dp))
-            Box(Modifier.widthIn(max = 160.dp)) { botPicker() }
-            if (first.isNotEmpty()) { Spacer(Modifier.width(8.dp)); chips(first) }
+            botPicker()
+            chips(first)
         }
         if (second.isNotEmpty()) Row(horizontalArrangement = spacing) { chips(second) }
     }
@@ -766,7 +774,10 @@ private val PillText = HQType.subheadline.copy(fontWeight = FontWeight.Medium)
 @Composable
 private fun Segment(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, on: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.height(30.dp).clip(CircleShape).let { if (on) it.background(HQColors.tint) else it }.tap(onClick = onClick).padding(horizontal = 10.dp)
+        Modifier.height(30.dp).clip(CircleShape).let {
+            if (!on) it else if (net.sitekings.hermeshq.ui.LocalHQDark.current) it.background(HQColors.tint.copy(alpha = 0.62f))
+            else it.background(HQColors.tint)
+        }.tap(onClick = onClick).padding(horizontal = 10.dp)
             .testTag("sessions.pills.${label.lowercase()}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -781,7 +792,7 @@ private fun Segment(label: String, icon: androidx.compose.ui.graphics.vector.Ima
 @Composable
 private fun Capsule(modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit, content: @Composable () -> Unit) {
     Row(
-        modifier.height(34.dp).let { if (selected) it.clip(CircleShape).background(HQColors.tint) else it.glass(CircleShape, 2.dp) }
+        modifier.height(34.dp).let { if (selected) it.clip(CircleShape).background(HQColors.tint) else it.listCapsule(2.dp) }
             .tap(onClick = onClick).padding(start = 12.dp, end = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }

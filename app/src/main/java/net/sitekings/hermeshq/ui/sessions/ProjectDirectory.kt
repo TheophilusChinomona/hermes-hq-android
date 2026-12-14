@@ -103,7 +103,7 @@ internal fun ProjectTile(key: String, home: Boolean, size: Dp, color: Int? = nul
 @Composable
 internal fun ProjectsCaption(count: Int?, action: String?, onAction: (() -> Unit)?, onCreate: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp).testTag("sessions.projects.caption"),
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("sessions.projects.caption"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Projects", style = HQType.callout.copy(fontWeight = FontWeight.Medium), color = HQColors.label2)
@@ -140,11 +140,11 @@ internal fun ProjectDirectoryRow(
     working: Boolean = false,
 ) {
     Row(
-        Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).testTag("sessions.project.$title"),
+        Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp).testTag("sessions.project.$title"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ProjectTile(key, home, 36.dp, color, name = title, emoji = emoji)
-        Spacer(Modifier.width(12.dp))
+        ProjectTile(key, home, 38.dp, color, name = title, emoji = emoji)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = HQType.body.copy(fontWeight = FontWeight.Medium), color = HQColors.label, maxLines = 1,
@@ -166,7 +166,7 @@ internal fun ProjectDirectoryRow(
             color = HQColors.label2, strokeWidth = 2.dp,
         )
         if (onNewChat != null) Box(Modifier.padding(start = 6.dp).size(44.dp).tap(onClick = onNewChat).testTag("sessions.project.new.$title"), Alignment.Center) {
-            Icon(Icons.Rounded.Add, "New Chat in $title", tint = HQColors.label, modifier = Modifier.size(24.dp))
+            Icon(Icons.Rounded.Add, "New Chat in $title", tint = HQColors.label2, modifier = Modifier.size(22.dp))
         }
         else Spacer(Modifier.width(50.dp))
     }

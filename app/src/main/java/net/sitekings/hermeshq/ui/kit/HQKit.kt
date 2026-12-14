@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -109,7 +110,7 @@ object HQColors {
     val glass @Composable get() = if (dark) Color(0xE0262628) else Color(0xE6FFFFFF)
     val glassEdge @Composable get() = if (dark) Color(0x24FFFFFF) else Color(0x14000000)
     /** The chosen segment's or tab's soft pill inside a glass capsule. */
-    val glassSelected @Composable get() = if (dark) Color(0x2EFFFFFF) else Color(0x14000000)
+    val glassSelected @Composable get() = if (dark) Color(0xB300020B) else Color(0x14000000)
 }
 
 /** A frosted surface: translucent fill, hairline edge and a soft shadow, like iOS 26's glass controls. */
@@ -119,6 +120,59 @@ fun Modifier.glass(shape: Shape, elevation: Dp = 6.dp): Modifier = this
     .clip(shape)
     .background(HQColors.glass)
     .border(0.5.dp, HQColors.glassEdge, shape)
+
+/** A brighter lip at the top and a reflected lower edge, without a live blur over scrolling rows. */
+@Composable
+private fun Modifier.listSurface(shape: Shape, fill: Color, elevation: Dp, panel: Boolean): Modifier {
+    val dark = net.sitekings.hermeshq.ui.LocalHQDark.current
+    val edge = if (dark) Color.White else Color.Black
+    val strength = if (panel) 0.6f else 1f
+    val rim = remember(dark, panel) {
+        Brush.verticalGradient(
+            0f to edge.copy(alpha = (if (dark) 0.33f else 0.08f) * strength),
+            0.22f to edge.copy(alpha = 0.08f * strength),
+            0.78f to edge.copy(alpha = 0.06f * strength),
+            1f to edge.copy(alpha = (if (dark) 0.26f else 0.16f) * strength),
+        )
+    }
+    val sheen = remember(panel) {
+        val lip = if (panel) 0.025f else 0.12f
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.08f * strength), lip to Color.Transparent,
+            1f - lip to Color.Transparent, 1f to Color.White.copy(alpha = 0.06f * strength),
+        )
+    }
+    return shadow(elevation, shape, ambientColor = Color(0x33000000), spotColor = Color(0x44000000))
+        .clip(shape).background(fill).background(sheen).border(0.5.dp, rim, shape)
+}
+
+@Composable
+internal fun Modifier.listCapsule(elevation: Dp = 6.dp): Modifier =
+    listSurface(CircleShape, HQColors.glass.copy(alpha = 0.97f), elevation, panel = false)
+
+@Composable
+internal fun ListActions(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.height(44.dp).listCapsule().padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        content = content)
+}
+
+@Composable
+internal fun listPanelColor(): Color {
+    val colors = MaterialTheme.colorScheme
+    return when {
+        net.sitekings.hermeshq.ui.LocalHQSkinned.current -> colors.surfaceContainer
+        net.sitekings.hermeshq.ui.LocalHQDark.current -> Color(0xFF111218)
+        else -> colors.surfaceContainerLow
+    }
+}
+
+/** Let LazyColumn wrap short rosters, and keep longer ones scrollable above the floating tabs. */
+@Composable
+internal fun Modifier.listPanel(): Modifier {
+    return fillMaxWidth().navigationBarsPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 82.dp)
+        .listSurface(RoundedCornerShape(26.dp), listPanelColor(), 4.dp, panel = true)
+}
 
 /** The grey a pressed row or button takes on iOS (a cell's highlight), over whatever it is drawn on. */
 val HQPressColor @Composable get() = if (net.sitekings.hermeshq.ui.LocalHQDark.current) Color(0x2BFFFFFF) else Color(0x1F000000)
@@ -217,16 +271,17 @@ fun LargeTitleHeader(
     subtitle: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 6.dp, bottom = 6.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp)
+        .heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 6.dp)) {
             Text(
-                title, style = HQType.largeTitle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).semantics { heading() },
+                title, style = if (subtitle != null) HQType.title2 else HQType.largeTitle,
+                color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
             )
-            actions()
+            subtitle?.invoke()
         }
-        // [gateways] The gateway switcher's line (iOS's large subtitle), set with two or more saved gateways.
-        subtitle?.invoke()
+        actions()
     }
 }
 
@@ -388,7 +443,7 @@ data class TabItem(val title: String, val icon: ImageVector, val badge: Int = 0)
 @Composable
 fun FloatingTabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().height(64.dp).glass(CircleShape, 10.dp).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(64.dp).listCapsule(10.dp).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             items.forEachIndexed { i, item ->
                 val on = i == selected
                 val color = if (on) HQColors.tint else HQColors.label
