@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -108,6 +109,8 @@ private sealed class BotRoute {
     data object Voice : BotRoute()
     /** The Screen tile: the bot's screen, over Bot Info (closing it comes back here, upstream UX study #94). */
     data object Screen : BotRoute()
+    /** All Artifacts: Artifacts for this bot alone, opening [start] first when a tile or row was tapped. */
+    data class Artifacts(val start: net.sitekings.hermeshq.pages.artifacts.ArtifactRecord?) : BotRoute()
 }
 
 /**
@@ -135,7 +138,7 @@ fun BotInfoSheet(
 }
 
 /**
- * Bot Info and the pages inside it (upstream `BotInfoSheet`): the header, then About, Brain, Chats and Settings tabs;
+ * Bot Info and the pages inside it (upstream `BotInfoSheet`): the header, then About, Brain, Chats, Artifacts and Settings tabs;
  * Edit Bot, Edit Head, the bot's settings, its model pages, Skills and Connectors push inside it. Back steps out of the
  * page open inside it, then calls [onClose].
  */
@@ -162,6 +165,18 @@ fun BotInfoFlow(
         BotRoute.Edit -> EditBotPage(model, bot, headSaved, onClose = { headSaved = false; pop() }, onEditHead = { stack.add(BotRoute.Head) })
         BotRoute.Head -> EditHeadScreen(model, bot, onCancel = ::pop, onSaved = { headSaved = true; pop() })
         BotRoute.Settings -> BotSettingsScreen(model, profile, onClose = ::pop)
+        is BotRoute.Artifacts -> Column(Modifier.fillMaxSize().background(SettingsColors.page)) {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                net.sitekings.hermeshq.ui.kit.GlassBackButton("Bot Info", ::pop)
+            }
+            Box(Modifier.weight(1f)) {
+                // Show in Chat closes Bot Info and opens the chat behind it.
+                net.sitekings.hermeshq.pages.artifacts.ArtifactsScreen(
+                    model, { id, p, title -> model.pendingOpen.value = net.sitekings.hermeshq.notify.ChatTarget(id, p, title); onClose() },
+                    showTitle = false, fixedProfile = profile, startWith = top.start,
+                )
+            }
+        }
         is BotRoute.Capabilities -> CapabilitiesScreen(model, profile, top.tab, onBack = ::pop)
         is BotRoute.Config -> {
             val conn = model.connection
@@ -187,8 +202,8 @@ fun BotInfoFlow(
     lifecycle?.Dialogs()
 }
 
-/** Bot Info's tabs (upstream `BotInfoTab`; Artifacts lives on its own tab on Android). */
-enum class BotInfoTab(val title: String) { ABOUT("About"), BRAIN("Brain"), CHATS("Chats"), SETTINGS("Settings") }
+/** Bot Info's tabs (upstream `BotInfoTab`). */
+enum class BotInfoTab(val title: String) { ABOUT("About"), BRAIN("Brain"), CHATS("Chats"), ARTIFACTS("Artifacts"), SETTINGS("Settings") }
 
 /** Bot Info's words (upstream `BotInfoWords`, `SettingsWords.botModelScope`). */
 object BotInfoWords {
@@ -280,6 +295,8 @@ private fun BotInfoPage(
         onClose()
     }
 
+    val artifacts = net.sitekings.hermeshq.pages.artifacts.rememberBotArtifacts(model, bot.profile, tab == BotInfoTab.ARTIFACTS)
+
     SettingsPage("Bot Info", onClose, actions = { BarButton("Edit", enabled = online) { open(BotRoute.Edit) } }) {
         item(key = "header") {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -369,6 +386,14 @@ private fun BotInfoPage(
                         Haptics.selection(context)
                         if (unread) model.markRead(bot) else model.markUnread(bot)
                     }
+                }
+            }
+            BotInfoTab.ARTIFACTS -> item(key = "artifacts") {
+                Column {
+                    net.sitekings.hermeshq.pages.artifacts.BotArtifactsTab(
+                        artifacts, bot.name,
+                        open = { r -> open(BotRoute.Artifacts(r)) }, seeAll = { open(BotRoute.Artifacts(null)) },
+                    )
                 }
             }
             BotInfoTab.SETTINGS -> {

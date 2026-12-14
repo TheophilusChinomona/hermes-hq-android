@@ -134,7 +134,13 @@ private enum class Segment(val label: String, val kind: ArtifactKind?) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: String, title: String) -> Unit, showTitle: Boolean = true) {
+fun ArtifactsScreen(
+    model: AppModel, openChat: (storedId: String, profile: String, title: String) -> Unit, showTitle: Boolean = true,
+    /** Bot Info › Artifacts › All Artifacts: this bot's alone (no bot pill), as upstream's `fixedProfile`. */
+    fixedProfile: String? = null,
+    /** An artifact to open as the page appears (a tile or row tapped in Bot Info). */
+    startWith: ArtifactRecord? = null,
+) {
     val http = model.connection?.http
     if (http == null) {
         EmptyState("Not Connected", "Artifacts shows once this gateway is connected.")
@@ -145,7 +151,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
     val roster by model.roster.collectAsState()
     val stack = remember { mutableStateListOf<ArtifactRoute>() }
     BackHandler(enabled = stack.isNotEmpty()) { stack.removeAt(stack.lastIndex) }
-    var scopeName by rememberSaveable(http.account.key) { mutableStateOf("all") }
+    var scopeName by rememberSaveable(http.account.key, fixedProfile) { mutableStateOf(fixedProfile ?: "all") }
     var segment by rememberSaveable(http.account.key) { mutableStateOf(Segment.ALL) }
     var query by remember { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -198,6 +204,8 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
             else -> copied = "Android can’t preview this file here. Its path is in the ⋯ menu."
         }
     }
+
+    LaunchedEffect(startWith?.id) { startWith?.let(::open) }
 
     // [linked-notes] A link in a note: the web outside, another file on the stack, a heading in the same note stays.
     fun follow(from: ArtifactRecord, kind: ArtifactLinks.Kind) {
@@ -257,7 +265,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
     val artifactsList = rememberLazyListState()
     Box(Modifier.fillMaxSize().pageColour(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
-            val pill: @Composable () -> Unit = { if (profiles.size >= 2) ScopePill(model, profiles, if (scopeValid) scopeName else "all") { scopeName = it } }
+            val pill: @Composable () -> Unit = { if (profiles.size >= 2 && fixedProfile == null) ScopePill(model, profiles, if (scopeValid) scopeName else "all") { scopeName = it } }
             val searchButton: @Composable () -> Unit = {
                 net.sitekings.hermeshq.ui.kit.GlassCircleButton(androidx.compose.material.icons.Icons.Filled.Search, "Search Artifacts") {
                     searching = !searching; if (!searching) query = ""
@@ -418,7 +426,7 @@ private fun groupByDay(rows: List<ArtifactRecord>): List<Pair<String, List<Artif
     return out
 }
 
-private fun glyph(r: ArtifactRecord): androidx.compose.ui.graphics.vector.ImageVector {
+internal fun glyph(r: ArtifactRecord): androidx.compose.ui.graphics.vector.ImageVector {
     val i = androidx.compose.material.icons.Icons.Outlined
     return if (r.kind == ArtifactKind.LINK) i.Link else when (ArtifactWords.extension(r.value)) {
         "csv", "xlsx", "xls" -> i.TableChart
@@ -507,7 +515,7 @@ private fun rememberPicture(store: ArtifactsStore, r: ArtifactRecord): Loaded {
 }
 
 @Composable
-private fun ImageTile(store: ArtifactsStore, r: ArtifactRecord, modifier: Modifier, open: () -> Unit) {
+internal fun ImageTile(store: ArtifactsStore, r: ArtifactRecord, modifier: Modifier, open: () -> Unit) {
     Box(modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable(onClick = open), Alignment.Center) {
         if (r.value.startsWith("http")) {
             // A picture on another site isn't fetched with the gateway's sign-in: it opens in the browser.

@@ -14,7 +14,19 @@ internal object DemoRich {
     /** The files the demo gateway serves for this chat, by gateway path (bundled resources). */
     private val files = mapOf(CLIP to "demo/launch-teaser.mp4", PAGE to "demo/signups-dashboard.html")
 
+    /** A note the demo's Artifacts tab can open (invented text, served from memory). */
+    const val NOTE = "/home/demo/notes/launch-checklist.md"
+    private const val NOTE_TEXT = "# Launch checklist\n\n- Confirm the teaser clip is on the landing page\n- Send the newsletter on Tuesday\n- Review the signups dashboard with the team\n"
+    const val NOTES_CHAT = "chat-launch-notes"
+    const val NOTES_REPLY = "The checklist is saved as $NOTE. The dashboard is at https://example.com/launch."
+
+    fun notesRows(state: DemoState): List<JsonObject> = listOf(
+        state.row("user", "Write the launch checklist down and give me the dashboard link.", 11 * 60.0),
+        state.row("assistant", NOTES_REPLY, 10 * 60.0),
+    )
+
     fun file(path: String?): ByteArray? {
+        if (path == NOTE) return NOTE_TEXT.toByteArray()
         val resource = files[path ?: return null] ?: return null
         return DemoRich::class.java.classLoader?.getResourceAsStream(resource)?.use { it.readBytes() }
     }
