@@ -2,12 +2,12 @@ name: HQ Dev APK
 run-name: Build ${{ github.ref_name }}
 on:
   push:
-    branches: ['apk/*']
+    branches: ['apk/*', 'shots/*']
 permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'TheophilusChinomona/hermes-hq-android' && github.actor == github.repository_owner
+    if: github.repository == 'TheophilusChinomona/hermes-hq-android' && github.actor == github.repository_owner && startsWith(github.ref_name, 'apk/')
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -68,5 +68,55 @@ jobs:
         with:
           path: HQ-Dev-*.apk
           archive: false
+          if-no-files-found: error
+          retention-days: 14
+  screenshots:
+    needs: package
+    if: >-
+      always() && !cancelled() && github.repository == 'TheophilusChinomona/hermes-hq-android' &&
+      github.actor == github.repository_owner && (needs.package.result == 'success' || startsWith(github.ref_name, 'shots/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/hq
+      - name: Fetch and verify the exact HQ Dev APK
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$GITHUB_RUN_ID
+          if [[ $GITHUB_REF_NAME == shots/* ]]; then
+            [[ $GITHUB_REF_NAME =~ ^shots/([0-9]+)-[0-9]+$ ]]
+            run=${BASH_REMATCH[1]}
+          fi
+          api="repos/$GITHUB_REPOSITORY/actions"
+          ref=$(gh api "$api/runs/$run" --jq 'select(.path == ".github/workflows/hq-dev.yml" and .event == "push") | .head_branch')
+          [[ $ref =~ ^apk/([0-9a-f]{40})$ ]]
+          sha=${BASH_REMATCH[1]}
+          short=${sha:0:12}
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          gh api "$api/runs/$run/artifacts" > artifacts.json
+          id=$(jq -er --arg name "HQ-Dev-$short.apk" '[.artifacts[] | select(.name == $name and .expired == false)] | select(length == 1) | .[0].id' artifacts.json)
+          digest=$(jq -er --argjson id "$id" '.artifacts[] | select(.id == $id) | .digest' artifacts.json)
+          gh api "$api/artifacts/$id/zip" > candidate.apk
+          test "sha256:$(sha256sum candidate.apk | cut -d' ' -f1)" = "$digest"
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs candidate.apk | grep -F 'certificate SHA-256 digest: 4a66020569acf5b47bc847a6c41321aa72e3038cc45167fca3be4980fcf11102'
+          mkdir gallery
+          printf '# HQ Dev · Play debug\n\nSource: `%s`  \nAPK: `%s`  \nBuild: %s/%s/actions/runs/%s  \nAndroid 11 · x86_64 · 720×1280 · 300 dpi · KVM · offline demo\n' "$sha" "$digest" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run" > gallery/README.md
+      - name: Run the installed app on KVM
+        run: bash .github/hq/emulator.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.candidate.outcome == 'success'
+        with:
+          name: HQ-demo-${{ steps.candidate.outputs.short }}-attempt-${{ github.run_attempt }}
+          path: gallery/
           if-no-files-found: error
           retention-days: 14
