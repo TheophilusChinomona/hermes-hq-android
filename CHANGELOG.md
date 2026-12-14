@@ -8,6 +8,13 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Several gateways at once, as on the iPhone. With two or more saved gateways the Bots and Sessions title menu says
+  what's new on the others ("3 New", "Signed Out", "Can’t Reach"), read with each gateway's own saved sign-in, and a dot
+  before the gateway's name when another one has news. Settings › Gateways › Show All Gateways Together (or All
+  Gateways in the title menu) shows every gateway's bots in one Bots list, each under its own header; picking a bot on
+  another gateway switches to it and opens its chat there. Other gateways' connections close when HQ leaves the screen.
+
 ## [0.4.19] - 2026-12-13
 
 ### Added
