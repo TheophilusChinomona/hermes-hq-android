@@ -118,6 +118,10 @@ class ReadmeShotsTest {
         val prefs = AppPrefs.get(app)
         prefs.setThemeMode(ThemeMode.DARK)
         net.sitekings.hermeshq.settings.AppearancePrefs.get(app).setWorkingRing(true)
+        // The README shows the sign-in form: this phone has signed in before (no welcome, no arrival).
+        net.sitekings.hermeshq.onboarding.FirstRun.resetForTests()
+        net.sitekings.hermeshq.onboarding.FirstRun.init(app)
+        net.sitekings.hermeshq.onboarding.FirstRun.signedInBefore = true
         val model = AppModel(app)
         rule.setContent { HermesTheme { AppHost(model) } }
         model.launch()
