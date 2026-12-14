@@ -188,7 +188,8 @@ fun ChatComposer(
                             imeAction = if (sendOnEnter) ImeAction.Send else ImeAction.Default,
                         ),
                         keyboardActions = KeyboardActions(onSend = { if (canSend) onSend(defaultMode) }),
-                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).semantics { contentDescription = "Message" }
+                        // The field scrolls itself (capped to the box), so it keeps the caret in view as you type; an outer scroll did not.
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 162.dp).semantics { contentDescription = "Message" }
                             .onPreviewKeyEvent { e ->
                                 // A hardware Enter sends when the setting is on (Shift+Enter is a new line); Ctrl+Enter queues.
                                 if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && !e.isShiftPressed && (sendOnEnter || e.isCtrlPressed)) {

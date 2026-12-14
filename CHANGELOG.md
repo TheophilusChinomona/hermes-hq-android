@@ -8,6 +8,10 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Fixed
+- The message box follows what you type: once it is full, it keeps the line you are typing in view instead of
+  making you scroll down to see it.
+
 ## [0.4.17] - 2026-12-13
 
 ### Changed
