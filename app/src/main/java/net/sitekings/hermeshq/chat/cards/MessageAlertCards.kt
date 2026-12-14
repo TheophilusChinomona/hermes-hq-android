@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import net.sitekings.hermeshq.model.ChatMessage
 import net.sitekings.hermeshq.model.Part
+import net.sitekings.hermeshq.model.PluginCard
 import java.net.URI
 
 /**
@@ -12,14 +13,18 @@ import java.net.URI
  * HermesKit/Alerts/MessageAlertCards.swift: messaging (Slack, Discord, Teams, Messages, WhatsApp…), email, calendars and
  * meetings, code and issues, ops and deploys, commerce and CRM, social and calls.
  *
- * A card comes from a structured tool call (`notify_message`, `slack_notification`, `notification_card`,
- * `email_notification`, `calendar_alert`, `github_notification`, `incident_alert`, …) with its metadata, facts,
- * attachments, reactions, thread, link and a tailored action (Reply / Respond / Investigate / Follow Up / the bot's own
- * / none). Everything reads the transcript alone. A quick action goes back as an ordinary message of yours starting
- * with `[Hermes HQ alert n-<8hex>: <verb>]`, whose bubble shows only your words.
+ * Three ways in feed the same card, as on the iPhone:
+ * 1. A structured tool call (`notify_message`, `slack_notification`, `notification_card`, `email_notification`,
+ *    `calendar_alert`, `github_notification`, `incident_alert`, …) with its metadata, facts, attachments, reactions,
+ *    thread, link and a tailored action (Reply / Respond / Investigate / Follow Up / the bot's own / none).
+ * 2. A settled assistant reply's plain words that read as one forwarded notification or a digest of up to
+ *    [MAX_BATCH_CARDS] (headers, key-value lines, quotes, natural prose ending in an action link): the card takes the
+ *    alert's words and the bot's own words before and after stay its bubbles ([MessageAlertPlainText]). Ordinary prose
+ *    is never read as a card.
+ * 3. A plugin card (`display_kind: "plugin_card"`) carrying an alert directive or posted by a notification plugin.
  *
- * Not ported here: the iPhone also reads alerts out of plain assistant prose and plugin cards; on Android only the
- * tool-call cards are drawn (the bot's prose stays its bubble).
+ * Everything reads the transcript alone. A quick action goes back as an ordinary message of yours starting
+ * with `[Hermes HQ alert n-<8hex>: <verb>]`, whose bubble shows only your words.
  */
 object MessageAlertCards {
     const val TOOL = "notify_message"
@@ -31,6 +36,9 @@ object MessageAlertCards {
     const val MAX_ATTACHMENTS = 4
     const val MAX_REACTIONS = 6
     const val MAX_META = 4
+    const val MAX_PLAIN_TEXT_CHARS = 2800
+    const val MAX_BATCH_PLAIN_TEXT_CHARS = 6400
+    const val MAX_BATCH_CARDS = 6
 
     enum class Category { MESSAGING, EMAIL, CALENDAR, ISSUE, OPS, COMMERCE, SOCIAL, CALL, GENERAL }
     enum class Severity { NORMAL, POSITIVE, WARNING, CRITICAL }
@@ -130,6 +138,12 @@ object MessageAlertCards {
 
     data class RowReply(val text: String, val delivery: CardDelivery)
 
+    /** One notification read from plain words, with the bot's own words before and after it. */
+    data class ExtractedPlainText(val before: String, val alert: Alert, val after: String)
+
+    /** One or more notifications read from a settled reply or a digest, with the bot's own words around them. */
+    data class ExtractedPlainTextBatch(val before: String, val alerts: List<Alert>, val after: String)
+
     // ---- Service registry ----
 
     data class ServiceDef(val canonical: String, val aliases: List<String>, val hosts: List<String>, val category: Category, val defaultAction: ActionKind)
@@ -219,16 +233,16 @@ object MessageAlertCards {
     }
 
     /** Lowercased runs of letters and digits: "Acme Slack (DM)" -> ["acme", "slack", "dm"]. */
-    private fun wordTokens(text: String): List<String> = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    internal fun wordTokens(text: String): List<String> = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
 
-    private val ALIAS_TOKENS: List<Pair<ServiceDef, List<Pair<String, List<String>>>>> = SERVICES.map { d -> d to d.aliases.map { it to wordTokens(it) } }
+    internal val ALIAS_TOKENS: List<Pair<ServiceDef, List<Pair<String, List<String>>>>> = SERVICES.map { d -> d to d.aliases.map { it to wordTokens(it) } }
 
-    private fun containsRun(words: List<String>, run: List<String>): Boolean {
+    internal fun containsRun(words: List<String>, run: List<String>): Boolean {
         if (run.isEmpty() || run.size > words.size) return false
         return (0..words.size - run.size).any { words.subList(it, it + run.size) == run }
     }
 
-    private fun serviceByWords(text: String, minAliasLength: Int, hostedOnly: Boolean = false): ServiceDef? {
+    internal fun serviceByWords(text: String, minAliasLength: Int, hostedOnly: Boolean = false): ServiceDef? {
         val words = wordTokens(text)
         if (words.isEmpty()) return null
         for ((def, aliases) in ALIAS_TOKENS) {
@@ -347,7 +361,7 @@ object MessageAlertCards {
         val severityText = listOf(effectiveBody, note).filter { it.isNotEmpty() }.joinToString(" ")
 
         val category = parseCategory(o["category"], def, app, normalizedBadge)
-        val severity = parseSeverity(o["severity"] ?: o["level"], normalizedBadge, category, effectiveTitle)
+        val severity = parseSeverity(o["severity"] ?: o["level"], normalizedBadge, category, effectiveTitle, severityText)
         val meta = parseMeta(o, place, `when`, normalizedBadge, note)
         val idSeed = effectiveBody.ifEmpty { note }
         val base = Alert(
@@ -363,7 +377,7 @@ object MessageAlertCards {
         return base.copy(replyTo = parseReplyTo(o["reply_to"], base))
     }
 
-    private fun normalizeBadge(raw: String): String {
+    internal fun normalizeBadge(raw: String): String {
         val t = CardText.trim(raw)
         if (t.isEmpty()) return ""
         return when (t.lowercase()) {
@@ -410,7 +424,7 @@ object MessageAlertCards {
         return Category.GENERAL
     }
 
-    private fun parseSeverity(v: JsonElement?, badge: String, category: Category, title: String): Severity {
+    private fun parseSeverity(v: JsonElement?, badge: String, category: Category, title: String, body: String): Severity {
         CardText.str(v)?.let(CardText::trim)?.lowercase()?.takeIf { it.isNotEmpty() }?.let { raw ->
             when (raw) {
                 "critical", "error", "failed", "failure", "urgent", "high", "danger", "red" -> return Severity.CRITICAL
@@ -419,6 +433,12 @@ object MessageAlertCards {
                 "normal", "info", "low" -> return Severity.NORMAL
             }
         }
+        return inferSeverity(badge, category, title, body)
+    }
+
+    /** The iPhone's `inferSeverity`: the badge, an ops "Alert", then the headline's words (the body is not read). */
+    @Suppress("UNUSED_PARAMETER")
+    internal fun inferSeverity(badge: String, category: Category, title: String, body: String): Severity {
         val fromBadge = severityFromBadge(badge)
         if (fromBadge != Severity.NORMAL) return fromBadge
         if (category == Category.OPS && badge.lowercase() == "alert") return Severity.CRITICAL
@@ -428,7 +448,7 @@ object MessageAlertCards {
         return Severity.NORMAL
     }
 
-    private fun severityFromBadge(badge: String): Severity = when (badge.lowercase()) {
+    internal fun severityFromBadge(badge: String): Severity = when (badge.lowercase()) {
         "urgent", "critical", "error", "failed", "ci failed", "deploy failed", "payment failed", "incident", "outage", "dispute", "missed call" -> Severity.CRITICAL
         "warning", "reminder", "overdue", "expiring", "pending" -> Severity.WARNING
         "merged", "deployed", "resolved", "approved", "paid", "ci passed" -> Severity.POSITIVE
@@ -449,13 +469,15 @@ object MessageAlertCards {
             else -> ActionKind.Custom(CardText.prefix(kind, 1).uppercase() + kind.substring(CardText.prefix(kind, 1).length))
         }
         if (hasExplicitReplyTo) return ActionKind.Reply
-        return defaultAction(category, severity, badge)
+        return defaultAction(category, severity, badge, null)
     }
 
-    private fun defaultAction(category: Category, severity: Severity, badge: String): ActionKind {
+    /** A failure badge asks to investigate, a good ops event to follow up; else the service's own action, else the kind's. */
+    internal fun defaultAction(category: Category, severity: Severity, badge: String, def: ServiceDef?): ActionKind {
         val b = badge.lowercase()
         if (b == "ci failed" || b == "deploy failed" || b == "incident" || b == "outage" || b == "error") return ActionKind.Investigate
         if (category == Category.OPS && severity == Severity.POSITIVE) return ActionKind.FollowUp
+        if (def != null) return def.defaultAction
         return when (category) {
             Category.MESSAGING, Category.EMAIL, Category.ISSUE, Category.SOCIAL, Category.CALL -> ActionKind.Reply
             Category.CALENDAR -> ActionKind.Respond
@@ -515,7 +537,7 @@ object MessageAlertCards {
     }
 
     /** Foundation's `capitalized`: each word's first letter upper, the rest lower. */
-    private fun capitalized(s: String): String = s.split(" ").joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
+    internal fun capitalized(s: String): String = s.split(" ").joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
 
     /** Cleans raw Slack mrkdwn angle-bracket tokens (`<#C123|launch>`, `<@U123|dana>`, `<https://x|label>`, `<!here>`). */
     fun cleanSlackMrkdwn(text: String): String = text
@@ -652,8 +674,81 @@ object MessageAlertCards {
         }
     }
 
-    /** Every alert card in an assistant message as (row id, alert); a call repeated with the same words is one card. */
+    // ---- Plugin cards ----
+
+    private val ALERT_DIRECTIVES = setOf(
+        TOOL, SLACK_TOOL, "notification_card", "alert_card", "notify_alert", "show_notification",
+        "message_alert", "slack_alert", "email_notification", "email_alert", "calendar_alert",
+        "event_notification", "event_alert", "github_notification", "github_alert", "incident_alert",
+        "alert", "notification",
+    )
+
+    /** The alert a plugin card holds: an alert directive's attributes, or a notification plugin's own words. */
+    fun parsePluginCard(card: PluginCard, text: String): Alert? {
+        val directive = (card.directiveName ?: "").lowercase()
+        val pluginLower = card.pluginId.lowercase()
+        val isAlertDirective = directive in ALERT_DIRECTIVES
+        // Whole words: "context-saver" is not Messages ("text"), "frontend-preview" not Front.
+        val matched = serviceByWords(pluginLower, minAliasLength = 4)
+        val isNotifyPlugin = matched != null || listOf("notify", "alert", "inbox", "mail", "calendar").any { pluginLower.contains(it) }
+        if (!isAlertDirective && !isNotifyPlugin) return null
+        if (card.directiveAttrs.isNotEmpty()) {
+            // Attributes make an alert only under an alert directive; any other plugin card stays its notice.
+            if (!isAlertDirective) return null
+            val obj = LinkedHashMap<String, JsonElement>()
+            for ((k, v) in card.directiveAttrs) obj[k] = JsonPrimitive(v)
+            if (obj["body"] == null && obj["text"] == null && obj["message"] == null && CardText.trim(text).isNotEmpty()) obj["body"] = JsonPrimitive(text)
+            return parse(JsonObject(obj), matched?.canonical ?: "")
+        }
+        return extractPlainText(text)?.alert
+    }
+
+    // ---- Plain words ----
+
+    /** One plain-text notification (the first of [extractPlainTextBatch]). */
+    fun extractPlainText(raw: String): ExtractedPlainText? {
+        val batch = extractPlainTextBatch(raw) ?: return null
+        val first = batch.alerts.firstOrNull() ?: return null
+        return ExtractedPlainText(batch.before, first, batch.after)
+    }
+
+    /** One or more notifications in a settled reply or a digest, with the bot's own words before and after; nil for prose. */
+    fun extractPlainTextBatch(raw: String): ExtractedPlainTextBatch? = MessageAlertPlainText.extractBatch(raw)
+
+    /** "Show Original": the text part a card was read from draws as the bot's plain bubble again. */
+    fun originalKey(messageId: String, partIndex: Int): String = "$messageId|orig|$partIndex"
+
+    /** The key for a card read from plain text (row suffix `t3`, or `t3_1` in a digest); nil for tool and plugin cards. */
+    fun originalKey(rowId: String, messageId: String): String? {
+        val lead = rowId(messageId, "t")
+        if (!rowId.startsWith(lead)) return null
+        val rest = rowId.substring(lead.length).split("_")
+        if (rest.size !in 1..2 || rest.any { r -> r.isEmpty() || !r.all { it.isDigit() } }) return null
+        return originalKey(messageId, rest[0].toIntOrNull() ?: return null)
+    }
+
+    /**
+     * Whether a reply draws a card of its own (an alert, a draft, an ask, a deck, products or an order, flights or
+     * hotels): its plain words are then never read as alerts.
+     */
+    fun hasSpecialCard(m: ChatMessage): Boolean = CardText.tools(m).any { c ->
+        (c.toolName in TOOLS && parse(c) != null) || DraftCards.draft(c) != null || AskCards.parse(c) != null ||
+            c.toolName == ProactiveDeckCards.TOOL || c.toolName in ShoppingCards.TOOLS || c.toolName in TravelCards.TOOLS
+    }
+
+    /** Whether a reply's words may be read as alerts: settled, and no card of its own. */
+    fun readsText(m: ChatMessage): Boolean = m.role == ChatMessage.Role.ASSISTANT && !CardText.streaming(m) && !m.pending && !hasSpecialCard(m)
+
+    /**
+     * Every alert card in a message as (row id, alert): a plugin card's, then the tool calls' (a call repeated with
+     * the same words is one card), then a settled reply's plain words when it draws no card of its own.
+     */
     fun alerts(m: ChatMessage): List<Pair<String, Alert>> {
+        if (m.role == ChatMessage.Role.SYSTEM) {
+            val card = m.pluginCard ?: return emptyList()
+            val a = parsePluginCard(card, CardText.texts(m).joinToString("\n")) ?: return emptyList()
+            return listOf(rowId(m.id, "pcard") to a)
+        }
         if (m.role != ChatMessage.Role.ASSISTANT) return emptyList()
         val out = ArrayList<Pair<String, Alert>>()
         val seen = HashSet<String>()
@@ -661,6 +756,11 @@ object MessageAlertCards {
             if (c.toolName !in TOOLS) continue
             val a = parse(c) ?: continue
             if (seen.add(a.id)) out += rowId(m.id, c.toolCallId) to a
+        }
+        if (readsText(m)) m.parts.forEachIndexed { i, p ->
+            val batch = (p as? Part.Text)?.let { extractPlainTextBatch(it.text) } ?: return@forEachIndexed
+            if (batch.alerts.size == 1) out += rowId(m.id, "t$i") to batch.alerts[0]
+            else batch.alerts.forEachIndexed { j, a -> out += rowId(m.id, "t${i}_$j") to a }
         }
         return out
     }
