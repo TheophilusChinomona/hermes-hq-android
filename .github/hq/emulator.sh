@@ -6,7 +6,10 @@ sudo chown "$(id -u)" /dev/kvm
 image='system-images;android-30;google_apis;x86_64'
 sdkmanager --install emulator platform-tools "$image" >/dev/null
 emulator -accel-check
-avdmanager create avd --name hq-ci --package "$image" <<< no
+export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avdmanager create avd --name hq-ci --device pixel_2 --package "$image" --path "$ANDROID_AVD_HOME/hq-ci.avd" <<< no
+emulator -list-avds | grep -Fx hq-ci
 adb start-server
 emulator -avd hq-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-audio -no-snapshot -no-boot-anim -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
