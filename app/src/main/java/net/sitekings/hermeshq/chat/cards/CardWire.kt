@@ -26,6 +26,7 @@ object CardWire {
     fun bubbleWords(text: String): String? =
         DraftCards.bubbleWords(text) ?: AskCards.bubbleWords(text) ?: MessageAlertCards.bubbleWords(text) ?: ShoppingCards.bubbleWords(text)
             ?: TravelCards.bubbleWords(text) ?: ProactiveDeckCards.bubbleWords(text)
+            ?: net.sitekings.hermeshq.ui.render.PageTalk.bubbleWords(text) // [page-talk] a page comment, read back from history
 
     private val OWNED = Regex("open in another Hermes window|another live owner|SESSION_NOT_OWNED|session has another", RegexOption.IGNORE_CASE)
     private val OWNER_BUSY = Regex("send it again when the current turn ends|SESSION_OWNER_BUSY", RegexOption.IGNORE_CASE)

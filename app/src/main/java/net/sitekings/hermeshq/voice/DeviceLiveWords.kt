@@ -36,7 +36,7 @@ class DeviceLiveWords private constructor(private val onText: (LiveWordsText) ->
     private val done = CompletableDeferred<Unit>()
     private val bytes = ByteArray(LiveWords.SAMPLE_RATE / 5 * 2)
 
-    private fun begin(context: Context): Boolean {
+    private fun begin(context: Context, language: String?): Boolean {
         if (Build.VERSION.SDK_INT < 33) return false
         val pipe = try { ParcelFileDescriptor.createPipe() } catch (e: IOException) { return false }
         val r = try { SpeechRecognizer.createOnDeviceSpeechRecognizer(context.applicationContext) } catch (e: Exception) {
@@ -45,6 +45,8 @@ class DeviceLiveWords private constructor(private val onText: (LiveWordsText) ->
         r.setRecognitionListener(listener)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            // Settings › Voice › Language; Automatic leaves the recognizer on the phone's own language.
+            language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
@@ -144,10 +146,42 @@ class DeviceLiveWords private constructor(private val onText: (LiveWordsText) ->
         fun available(context: Context): Boolean = Build.VERSION.SDK_INT >= 33 &&
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context.applicationContext) }.getOrDefault(false)
 
-        /** Starts listening (main thread); null when the recognizer won't start. */
-        fun start(context: Context, onText: (LiveWordsText) -> Unit): LiveWordsListener? {
+        /** Starts listening (main thread) for [language] (null: the phone's); null when the recognizer won't start. */
+        fun start(context: Context, language: String?, onText: (LiveWordsText) -> Unit): LiveWordsListener? {
             val words = DeviceLiveWords(onText)
-            return if (words.begin(context)) words else null
+            return if (words.begin(context, language)) words else null
+        }
+
+        private fun ask(language: String?) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
+        }
+
+        /**
+         * The languages this phone's on-device recognizer offers (installed or to download), for Settings › Voice ›
+         * Language; [done] gets them on the main thread (empty where it can't say: before Android 13, or no recognizer).
+         * With [language] given and offered but not installed yet, its model's download is asked for too.
+         */
+        fun offered(context: Context, language: String? = null, done: (List<String>) -> Unit) {
+            if (Build.VERSION.SDK_INT < 33 || !available(context)) { done(emptyList()); return }
+            val main = Handler(Looper.getMainLooper())
+            main.post {
+                val r = try { SpeechRecognizer.createOnDeviceSpeechRecognizer(context.applicationContext) } catch (e: Exception) { done(emptyList()); return@post }
+                var answered = false
+                fun answer(tags: List<String>) = main.post { if (!answered) { answered = true; runCatching { r.destroy() }; done(tags) } }
+                try {
+                    r.checkRecognitionSupport(ask(language), { it.run() }, object : android.speech.RecognitionSupportCallback {
+                        override fun onSupportResult(support: android.speech.RecognitionSupport) {
+                            val installed = support.installedOnDeviceLanguages
+                            val tags = (installed + support.pendingOnDeviceLanguages + support.supportedOnDeviceLanguages).distinct()
+                            if (language != null && language in support.supportedOnDeviceLanguages && language !in installed) {
+                                main.post { runCatching { r.triggerModelDownload(ask(language)) }; answer(tags) }
+                            } else answer(tags)
+                        }
+                        override fun onError(error: Int) { VoiceEvents.note("languages on this phone unknown (error $error)"); answer(emptyList()) }
+                    })
+                } catch (e: Exception) { answer(emptyList()) }
+            }
         }
     }
 }

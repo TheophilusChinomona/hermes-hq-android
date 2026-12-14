@@ -51,7 +51,10 @@ data class CardState(
         private val CARD_TOOLS = setOf(AskCards.TOOL, DraftCards.TOOL, ProactiveDeckCards.TOOL) + MessageAlertCards.TOOLS + ShoppingCards.TOOLS + TravelCards.TOOLS
 
         fun of(messages: List<ChatMessage>, queued: List<String>): CardState {
-            if (messages.none { m -> m.parts.any { it is net.sitekings.hermeshq.model.Part.Tool && it.toolName in CARD_TOOLS } }) return CardState()
+            // [alerts] A reply to a card read from plain words or a plugin card carries the alert mark.
+            fun marked(t: String) = CardText.dropLeadingWhite(t).startsWith(MessageAlertCards.MARK_LEAD)
+            if (messages.none { m -> m.parts.any { it is net.sitekings.hermeshq.model.Part.Tool && it.toolName in CARD_TOOLS } } &&
+                messages.none { m -> m.role == ChatMessage.Role.USER && CardText.texts(m).any(::marked) } && queued.none(::marked)) return CardState()
             val hidden = HashSet<String>()
             messages.forEachIndexed { i, m ->
                 if (m.role != ChatMessage.Role.USER || m.error != null || m.unconfirmed || m.reactions.isNotEmpty()) return@forEachIndexed

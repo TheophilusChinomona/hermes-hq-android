@@ -53,14 +53,21 @@ fun groupLabels(model: AppModel): Map<String, String> = model.roster.value.bots.
 /** A member's face: its bot's head, else the default head for the profile. */
 fun memberHead(model: AppModel, profile: String): Head = model.botFor(profile)?.let { Head.forBot(it) } ?: Head.default(profile)
 
-/** A room's picture (iOS `GroupAvatarView`): up to three member faces overlapped in a circle the row's face size. */
+/**
+ * A room's picture (iOS `GroupAvatarView`): up to three member faces overlapped in a circle the row's face size.
+ * [heads]: [all-gateways] another gateway's room draws its members from that gateway's own roster (no photo looked up
+ * by profile here).
+ */
 @Composable
-fun GroupAvatar(model: AppModel, room: HostedRoom, size: Dp) {
+fun GroupAvatar(model: AppModel, room: HostedRoom, size: Dp, heads: ((String) -> Head)? = null) {
+    @Composable
+    fun face(profile: String, side: Dp) =
+        if (heads != null) HeadView(heads(profile), side) else HeadView(memberHead(model, profile), side, profile = profile)
     val faces = room.members.take(3)
     Box(Modifier.size(size).semantics { contentDescription = "${room.name} group" }) {
         when (faces.size) {
             0 -> Box(Modifier.size(size).clip(CircleShape).background(HQColors.fill3))
-            1 -> HeadView(memberHead(model, faces[0].profile), size, profile = faces[0].profile)
+            1 -> face(faces[0].profile, size)
             else -> {
                 val small = size * 0.62f
                 faces.forEachIndexed { i, m ->
@@ -70,7 +77,7 @@ fun GroupAvatar(model: AppModel, room: HostedRoom, size: Dp) {
                         else -> Modifier.align(Alignment.BottomStart).offset(y = (-2).dp)
                     }
                     Box(at.size(small).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(1.5.dp)) {
-                        HeadView(memberHead(model, m.profile), small - 3.dp, profile = m.profile)
+                        face(m.profile, small - 3.dp)
                     }
                 }
             }
@@ -86,18 +93,20 @@ fun GroupAvatar(model: AppModel, room: HostedRoom, size: Dp) {
 fun GroupRow(
     model: AppModel, room: HostedRoom, labels: Map<String, String>, compact: Boolean,
     onOpen: () -> Unit, onInfo: () -> Unit, onDelete: () -> Unit,
+    /** [all-gateways] Another gateway's room: its own members' heads, its name with the gateway, and no menu (a tap switches first). */
+    heads: ((String) -> Head)? = null, name: String = room.name,
 ) {
     var menu by remember { mutableStateOf(false) }
     val line = GroupWords.secondLine(room, labels)
     val face = if (compact) 34.dp else 46.dp
     Box {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).combinedTap(onOpen) { menu = true }
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).combinedTap(onOpen) { if (heads == null) menu = true else onOpen() }
                 .heightIn(min = if (compact) 46.dp else 66.dp).padding(horizontal = 18.dp, vertical = if (compact) 5.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box {
-                GroupAvatar(model, room, face)
+                GroupAvatar(model, room, face, heads)
                 if (room.unread) Box(
                     Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(13.dp).clip(CircleShape)
                         .background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape).background(HQColors.tint),
@@ -106,7 +115,7 @@ fun GroupRow(
             Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(room.name, style = if (compact) HQType.callout.copy(fontWeight = FontWeight.SemiBold) else HQType.headline, color = HQColors.label,
+                    Text(name, style = if (compact) HQType.callout.copy(fontWeight = FontWeight.SemiBold) else HQType.headline, color = HQColors.label,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     val time = RosterRules.listTime(room.lastAt)
                     if (time.isNotEmpty()) Text(time, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 6.dp))

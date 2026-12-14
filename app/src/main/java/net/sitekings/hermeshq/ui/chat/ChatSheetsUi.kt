@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -62,6 +66,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +77,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+
+import kotlin.math.roundToInt
 import net.sitekings.hermeshq.chat.ChatSession
 import net.sitekings.hermeshq.chat.CommandsCatalog
 import net.sitekings.hermeshq.chat.LinkText
@@ -87,6 +94,9 @@ import net.sitekings.hermeshq.settings.ProviderOption
 import net.sitekings.hermeshq.ui.HeadView
 import net.sitekings.hermeshq.ui.attachments.ChatMediaContext
 import net.sitekings.hermeshq.ui.attachments.MediaIntents
+import net.sitekings.hermeshq.ui.attachments.RecentPhotos
+import net.sitekings.hermeshq.ui.LocalHQDark
+
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.glass
@@ -113,34 +123,90 @@ fun AddSheet(chat: ChatSession, media: ChatMediaContext?, head: Head, sheets: Ch
     val ctx = LocalContext.current
     val state by chat.state.collectAsState()
     val scope = rememberCoroutineScope()
-    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    var cameraUri by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Uri?>(null) }
+    var recent by remember(media) { mutableStateOf(media?.recentPhotos.orEmpty()) }
+    var selected by remember(media) { mutableStateOf(emptyList<Uri>()) }
+    var notice by remember(media) { mutableStateOf<String?>(null) }
+    val ids = media?.center?.tray(media.chatKey)?.collectAsState()?.value.orEmpty()
+    val room = (AttachmentLimits.MAX_PER_MESSAGE - ids.size).coerceIn(0, AttachmentLimits.MAX_PER_PICK)
+    fun choose(uris: List<Uri>) {
+        val picks = uris.distinct()
+        selected = picks.take(room)
+        notice = if (picks.size > room) "Only $room more can be selected. Deselect a photo or add these first." else null
+    }
+    fun launchPicker(action: () -> Unit) {
+        notice = null
+        try { action() } catch (_: android.content.ActivityNotFoundException) {
+            notice = "No app is available for this action. Try Files instead."
+        } catch (_: SecurityException) {
+            notice = "Access denied. Choose another source or check permissions."
+        }
+    }
     fun add(uris: List<Uri>, origin: AttachmentImporter.Origin) {
         if (media != null && uris.isNotEmpty()) media.center.add(media.chatKey, media.profile, uris, origin)
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AttachmentLimits.MAX_PER_PICK)) { add(it, AttachmentImporter.Origin.PHOTOS); onDismiss() }
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it.take(AttachmentLimits.MAX_PER_PICK), AttachmentImporter.Origin.FILES); onDismiss() }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AttachmentLimits.MAX_PER_PICK)) { picks ->
+        if (picks.isNotEmpty()) {
+            choose(selected + picks)
+            recent = (selected + picks + recent).distinct().take(AttachmentLimits.MAX_PER_MESSAGE)
+            media?.recentPhotos = recent
+        }
+    }
+    fun browse() = launchPicker { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it, AttachmentImporter.Origin.FILES); onDismiss() }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = cameraUri
         cameraUri = null
         if (saved && uri != null) add(listOf(uri), AttachmentImporter.Origin.CAMERA)
         onDismiss()
     }
-    HQSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
-            SheetHeader("Add", onDismiss, action = if (media != null) "Photos" else null) {
-                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AddTile("Camera", Icons.Outlined.CameraAlt, Color(0xFF0A84FF), enabled = media != null) {
-                    val uri = MediaIntents.uri(ctx, MediaIntents.cameraFile(ctx))
-                    cameraUri = uri
-                    runCatching { camera.launch(uri) }.onFailure { cameraUri = null }
+    val shape = RoundedCornerShape(34.dp)
+    val surface = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh
+    val wash = if (LocalHQDark.current) Color(0xFF202431) else Color(0xFFE7EAF2)
+    HQSheet(onDismissRequest = onDismiss, containerColor = Color.Transparent, grabber = false) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp).clip(shape)
+            .background(Brush.verticalGradient(listOf(surface,
+                if (net.sitekings.hermeshq.ui.LocalHQSkinned.current) surface else wash)))
+            .border(1.dp, HQColors.glassEdge, shape).verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
+            SheetHeader(if (selected.isEmpty()) "Add" else "Photos", onDismiss, action = when {
+                media == null -> null
+                selected.isNotEmpty() -> "Add (${selected.size})"
+                else -> "Photos"
+            }) {
+                if (selected.isEmpty()) browse() else {
+                    add(selected, AttachmentImporter.Origin.PHOTOS)
+                    onDismiss()
                 }
-                AddTile("Files", Icons.Outlined.Description, Color(0xFF30D158), enabled = media != null) { files.launch(arrayOf("*/*")) }
-                AddTile("Link", Icons.Rounded.Link, Color(0xFF64D2FF)) { onDismiss(); sheets.link = true }
-                AddTile("Commands", Icons.Rounded.KeyboardCommandKey, Color(0xFFFF9F0A)) { onDismiss(); sheets.commands = true }
             }
-            ModelCard(chat, state.model.model, state.model.provider, state.model.reasoningEffort, head, onAllModels = { onDismiss(); sheets.models = true }) { level ->
+            if (media != null) {
+                RecentPhotos(recent, selected, ::browse) { uri ->
+                    choose(if (uri in selected) selected - uri else selected + uri)
+                }
+                val hint = notice ?: when {
+                    room == 0 -> "Remove an attachment to add more."
+                    selected.isNotEmpty() -> "${selected.size} of $room selected · Tap Add to attach"
+                    else -> null
+                }
+                if (hint != null) Text(hint, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(horizontal = 18.dp))
+            }
+            val available = selected.isEmpty()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                AddTile("Camera", Icons.Outlined.CameraAlt, Color(0xFF0A84FF), enabled = available && media != null && room > 0) {
+                    launchPicker {
+                        val uri = MediaIntents.uri(ctx, MediaIntents.cameraFile(ctx))
+                        cameraUri = uri
+                        camera.launch(uri)
+                    }
+                }
+                AddTile("Files", Icons.Outlined.Description, Color(0xFF30D158), enabled = available && media != null && room > 0) {
+                    launchPicker { files.launch(arrayOf("*/*")) }
+                }
+                AddTile("Link", Icons.Rounded.Link, Color(0xFF64D2FF), available) { onDismiss(); sheets.link = true }
+                AddTile("Commands", Icons.Rounded.KeyboardCommandKey, Color(0xFFFF9F0A), available) { onDismiss(); sheets.commands = true }
+            }
+            ModelCard(chat, state.model.model, state.model.provider, state.model.reasoningEffort, head, onAllModels = {
+                if (available) { onDismiss(); sheets.models = true } else notice = "Add or deselect your photos before changing models."
+            }) { level ->
                 scope.launch { chat.setReasoning(level) }
             }
         }
@@ -150,25 +216,30 @@ fun AddSheet(chat: ChatSession, media: ChatMediaContext?, head: Head, sheets: Ch
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.AddTile(title: String, icon: ImageVector, tint: Color, enabled: Boolean = true, onClick: () -> Unit) {
     Column(
-        Modifier.weight(1f).height(96.dp).clip(RoundedCornerShape(22.dp)).background(HQColors.fill3).clickable(enabled = enabled, onClick = onClick),
+        Modifier.weight(1f).height(84.dp).addSurface().clickable(enabled = enabled, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, tint = if (enabled) tint else HQColors.label3, modifier = Modifier.size(26.dp))
         Spacer(Modifier.height(8.dp))
-        Text(title, style = HQType.subheadline, color = if (enabled) HQColors.label else HQColors.label3, maxLines = 1)
+        Text(title, style = HQType.footnote, color = if (enabled) HQColors.label else HQColors.label3, maxLines = 2, textAlign = TextAlign.Center)
     }
 }
 
 /** The model card: head, model name, provider, All Models; then Thinking with its eight stops. */
 @Composable
 fun ModelCard(chat: ChatSession, model: String, provider: String, effort: String, head: Head, onAllModels: () -> Unit, onThinking: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(24.dp)).background(HQColors.fill3).padding(16.dp)) {
+    var context by remember(chat, model) { mutableStateOf<String?>(null) }
+    LaunchedEffect(chat, model) {
+        val percent = runCatching { chat.activeContextPercent() }.getOrNull()
+        if (percent != null) context = "${percent.roundToInt()}% context"
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).addSurface().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             HeadView(head, 34.dp)
             Spacer(Modifier.width(12.dp))
-            Text(if (model.isBlank()) "Model" else ModelNames.displayName(model), style = HQType.title3, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(if (model.isBlank()) "Model" else ModelNames.displayName(model), style = HQType.headline, color = HQColors.label, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Row(
-                Modifier.clip(CircleShape).background(HQColors.tint.copy(alpha = 0.15f)).clickable(onClick = onAllModels).padding(horizontal = 12.dp, vertical = 7.dp),
+                Modifier.clip(CircleShape).background(HQColors.tint.copy(alpha = 0.15f)).border(1.dp, HQColors.tint.copy(alpha = 0.4f), CircleShape).clickable(onClick = onAllModels).padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Search, null, tint = HQColors.tintText, modifier = Modifier.size(17.dp))
@@ -179,14 +250,22 @@ fun ModelCard(chat: ChatSession, model: String, provider: String, effort: String
         if (provider.isNotBlank()) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.AutoAwesome, null, tint = HQColors.label2, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
-            Text(providerName(provider), style = HQType.subheadline, color = HQColors.label2)
+            val balance = net.sitekings.hermeshq.chat.UsageLimitsModel.menuSubtitle(chat.usageCatalog, provider)
+            Text(listOfNotNull(providerName(provider), context, balance).joinToString(" · "), style = HQType.footnote, color = HQColors.label2)
         }
         ThinkingSlider(effort, onThinking)
     }
 }
 
+@Composable
+private fun Modifier.addSurface(): Modifier {
+    val shape = RoundedCornerShape(22.dp)
+    return clip(shape).background(HQColors.fill3).border(1.dp, Brush.verticalGradient(listOf(HQColors.label.copy(alpha = 0.18f), HQColors.glassEdge)), shape)
+}
+
 private fun providerName(slug: String) = slug.split('-', '_').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThinkingSlider(effort: String, onPick: (String) -> Unit) {
     var index by remember(effort) { mutableFloatStateOf(ThinkingLevels.index(effort.ifEmpty { "medium" }).toFloat()) }
@@ -215,7 +294,8 @@ fun ThinkingSlider(effort: String, onPick: (String) -> Unit) {
             },
             valueRange = 0f..top,
             steps = ThinkingLevels.stops.size - 2,
-            onValueChangeFinished = { onPick(ThinkingLevels.stops[index.toInt()]) },
+            onValueChangeFinished = { onPick(ThinkingLevels.stops[index.roundToInt()]) },
+            thumb = { Box(Modifier.size(30.dp).clip(CircleShape).background(HQColors.tint).border(2.5.dp, Color.White, CircleShape)) },
             colors = SliderDefaults.colors(
                 activeTrackColor = if (drive == net.sitekings.hermeshq.settings.ThinkingDrive.CALM) HQColors.tint else Color.Transparent,
                 thumbColor = Color.White,
@@ -278,16 +358,21 @@ private fun SearchField(value: String, placeholder: String, onChange: (String) -
 }
 
 /**
- * All Models (spec 1x-menus §2): `model.options`' providers and their models with search; a pick is `config.set model`
- * on this chat (applies to this chat only). An expensive model asks first.
+ * All Models (spec 1x-menus §2; upstream ModelSheetViewController): Favorites first, then `model.options`' providers and
+ * their models with search, a star on each row, and each provider's heading folding its section (folds follow the
+ * owner to Hermes Desktop). A pick is `config.set model` on this chat (applies to this chat only). An expensive model asks first.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelsSheet(chat: ChatSession, botName: String, initialQuery: String?, onDismiss: () -> Unit) {
     val state by chat.state.collectAsState()
     val scope = rememberCoroutineScope()
-    var providers by remember { mutableStateOf<List<ProviderOption>?>(null) }
-    val providerPrefs = net.sitekings.hermeshq.settings.ProviderPrefs.get(LocalContext.current, chat.accountKey)
+    val context = LocalContext.current
+    var raw by remember { mutableStateOf(net.sitekings.hermeshq.models.ModelCatalogCache.cached(chat.accountKey, chat.profile)) }
+    val providerPrefs = net.sitekings.hermeshq.settings.ProviderPrefs.get(context, chat.accountKey)
+    val chosen by providerPrefs.state.collectAsState()
+    val modelPrefs = remember(chat.accountKey) { net.sitekings.hermeshq.models.ModelPrefs.get(context, chat.accountKey) }
+    val prefsVersion by modelPrefs.version.collectAsState()
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf(initialQuery ?: "") }
     var attempt by remember { mutableStateOf(0) }
@@ -300,15 +385,18 @@ fun ModelsSheet(chat: ChatSession, botName: String, initialQuery: String?, onDis
         repeat(2) {
             val r = runCatching { ProviderOption.list(chat.modelOptions()) }
             if (r.isSuccess) {
-                // Settings › Providers › Show in Model Menus; the provider in use always stays.
-                providers = net.sitekings.hermeshq.settings.ProviderPrefs.apply(
-                    r.getOrThrow(), providerPrefs.state.value, keep = state.model.provider.ifBlank { null })
+                val read = r.getOrThrow()
+                net.sitekings.hermeshq.models.ModelCatalogCache.store(chat.accountKey, chat.profile, read)
+                net.sitekings.hermeshq.models.ModelMenus.noteCatalog(modelPrefs, chat.profile, read)
+                raw = read
                 return@LaunchedEffect
             }
             last = r.exceptionOrNull()
         }
         error = "Couldn’t load the models. ${(last as? net.sitekings.hermeshq.net.GatewayError)?.friendly ?: last?.message ?: ""}".trim()
     }
+    // Settings › Providers › Show in Model Menus and the lists from Hermes Desktop; the model in use always stays.
+    val providers = raw?.let { net.sitekings.hermeshq.settings.ProviderPrefs.apply(it, chosen, keep = state.model.provider.ifBlank { null }, keepModel = state.model.model) }
     fun pick(model: String, provider: String, confirmed: Boolean = false) {
         scope.launch {
             when (val r = chat.switchModel(model, provider, confirmed)) {
@@ -331,21 +419,47 @@ fun ModelsSheet(chat: ChatSession, botName: String, initialQuery: String?, onDis
                         TextButton(onClick = { attempt++ }) { Text("Try Again") }
                     }
                     list == null -> net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.align(Alignment.Center))
-                    else -> LazyColumn {
-                        val words = query.lowercase().split(' ').filter { it.isNotBlank() }
-                        list.filter { it.isReady }.forEach { p ->
-                            val models = p.models.filter { m -> "${m} ${ModelNames.displayName(m)} ${p.name}".lowercase().let { t -> words.all { it in t } } }
-                            if (models.isEmpty()) return@forEach
-                            item(key = "p" + p.slug) { Text(p.name, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label2, modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 2.dp)) }
-                            models.forEach { m ->
-                                item(key = p.slug + "/" + m) {
-                                    val current = m == state.model.model && (state.model.provider.isBlank() || state.model.provider.equals(p.slug, true))
-                                    Row(Modifier.fillMaxWidth().clickable { if (!current) pick(m, p.slug) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(ModelNames.displayName(m), style = HQType.body, color = HQColors.label)
-                                            Text(m, style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else -> {
+                        // Favourites resolve against the whole catalog (hidden models included), as Hermes Desktop does.
+                        val favorites = remember(raw, chosen, prefsVersion) {
+                            val named = raw.orEmpty().map { it.copy(name = chosen.name(it.slug, it.name)) }
+                            net.sitekings.hermeshq.models.ModelMenus.favoriteRows(net.sitekings.hermeshq.models.ModelMenus.choices(named), modelPrefs.favorites)
+                        }
+                        val folded = remember(prefsVersion) { modelPrefs.foldedProviders }
+                        val sections = net.sitekings.hermeshq.models.ModelMenus.sheetSections(list, query, favorites)
+                        LazyColumn {
+                            sections.forEach { section ->
+                                val isFolded = net.sitekings.hermeshq.models.ModelMenus.isFolded(section, query, folded)
+                                item(key = "p" + section.provider) {
+                                    val foldable = !section.isFavorites && query.isBlank()
+                                    Row(
+                                        Modifier.fillMaxWidth().then(if (foldable) Modifier.clickable {
+                                            modelPrefs.setFoldedProviders(if (isFolded) folded - section.provider else folded + section.provider)
+                                        } else Modifier).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(section.title, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label2, modifier = Modifier.weight(1f))
+                                        if (foldable) Icon(Icons.Rounded.ChevronRight, if (isFolded) "Show ${section.title}" else "Fold ${section.title}", tint = HQColors.label3,
+                                            modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = if (isFolded) 0f else 90f })
+                                    }
+                                }
+                                if (!isFolded) section.models.forEach { m ->
+                                    item(key = section.provider + "/" + m.provider + "/" + m.id) {
+                                        val current = m.id == state.model.model && (state.model.provider.isBlank() || state.model.provider.equals(m.provider, true))
+                                        val starred = remember(prefsVersion, m.key) { modelPrefs.isFavorite(m) }
+                                        Row(Modifier.fillMaxWidth().clickable { if (!current) pick(m.id, m.provider) }.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                                                Text(m.name, style = HQType.body, color = HQColors.label)
+                                                Text(if (section.isFavorites) (m.providerName ?: m.provider) else m.id, style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            if (current) Icon(Icons.Rounded.Check, "Current", tint = HQColors.tint)
+                                            // Stars or unstars without picking (works offline: favourites live on this phone).
+                                            androidx.compose.material3.IconButton(onClick = { modelPrefs.toggleFavorite(m.provider, m.id) }) {
+                                                Icon(if (starred) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    if (starred) "Remove from Favorites" else "Add to Favorites",
+                                                    tint = if (starred) HQColors.tint else HQColors.label3, modifier = Modifier.size(22.dp))
+                                            }
                                         }
-                                        if (current) Icon(Icons.Rounded.Check, "Current", tint = HQColors.tint)
                                     }
                                 }
                             }
@@ -378,6 +492,10 @@ fun ThinkingSheet(chat: ChatSession, head: Head, sheets: ChatSheets, onDismiss: 
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
             SheetHeader("Thinking & Controls", onDismiss)
             ModelCard(chat, state.model.model, state.model.provider, state.model.reasoningEffort, head, onAllModels = { onDismiss(); sheets.models = true }) { scope.launch { chat.setReasoning(it) } }
+            // [favorites] Switch Model: favourites, the star for this chat's model, recents (upstream ModelPanelModel).
+            val switcher = rememberModelSwitcher(chat)
+            ModelQuickList(chat) { switcher.pick(it) }
+            ModelSwitchDialogs(switcher)
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(24.dp)).background(HQColors.fill3).padding(horizontal = 16.dp, vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

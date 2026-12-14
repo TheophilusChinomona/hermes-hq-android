@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -243,6 +244,13 @@ fun ChatScreen(
     }
     // A thread just started here: its own chat sends the first words once open.
     LaunchedEffect(chat) { net.sitekings.hermeshq.chat.ThreadLinks.takeFirstSend(chat.storedId)?.let { chat.send(it) } }
+    // [first-run] Say Hello opened this chat: once it has loaded, its Hermes is asked (no bubble) to write the first words.
+    LaunchedEffect(chat) {
+        if (!net.sitekings.hermeshq.onboarding.FirstRun.takeGreeting(chat.accountKey, chat.storedId)) return@LaunchedEffect
+        val ready = chat.state.first { !it.loading }
+        if (net.sitekings.hermeshq.onboarding.FirstRun.greets(ready.busy, ready.queued.size, composer.text, ready.messages.lastOrNull()?.role == ChatMessage.Role.USER))
+            chat.sendHidden(net.sitekings.hermeshq.onboarding.FirstRunCopy.GREETING_PROMPT)
+    }
 
     fun toast(text: String) = Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
     LaunchedEffect(state.notice) { state.notice?.let { toast(it); chat.consumeNotice() } }
@@ -335,8 +343,6 @@ fun ChatScreen(
             strip.submit(words)
             return
         }
-        // A picker can stage items after the composer rendered Send. Check before taking the tray.
-        if (media != null && !media.center.ready(media.center.tray(media.chatKey).value)) return
         // Reply in Thread: these words start a thread under the held message and open its chat.
         sheets.threadFrom?.let { from ->
             // A picker can return before the composer has observed the parent chat's tray.
@@ -358,6 +364,7 @@ fun ChatScreen(
             return
         }
         if (!tray.ready) return
+        // takeForSend checks the live tray, including picks staged after Send was rendered.
         val items = media?.center?.takeForSend(media.chatKey).orEmpty()
         if (items.isEmpty() && (!tray.isEmpty || media?.center?.tray(media.chatKey)?.value?.isNotEmpty() == true)) return
         val text = LinkText.withLinks(composer.text.trim(), composer.links)
@@ -400,8 +407,11 @@ fun ChatScreen(
         )
     }
 
-    // [page-talk] A page opened from this chat talks back to it (after the person's Send).
-    val pageTalk = remember(chat, botName) { net.sitekings.hermeshq.ui.render.PageTalkTarget(botName) { words -> chat.send(words) } }
+    // [page-talk] A page opened from this chat talks back to it (after the person's Send): its buttons as a hidden turn
+    // (no bubble, upstream `sendHidden`), a comment as your message with its short words in the bubble.
+    val pageTalk = remember(chat, botName) {
+        net.sitekings.hermeshq.ui.render.PageTalkTarget(botName, send = { words -> chat.sendHidden(words) }, comment = { text, display -> chat.send(text, display) })
+    }
     val threadTint = Color(Head.FILL[head.color] ?: 0xFF078267)
     // Each thread under the message it hangs under (open or folded); threads with nothing to hang under at the foot.
     val threadRows = remember(threads, list) {

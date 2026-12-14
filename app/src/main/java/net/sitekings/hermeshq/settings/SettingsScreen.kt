@@ -1,5 +1,8 @@
 package net.sitekings.hermeshq.settings
 
+import net.sitekings.hermeshq.models.TileModelSettings
+import net.sitekings.hermeshq.models.TileModels
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -107,6 +110,7 @@ internal sealed class SettingsRoute {
     data object Keys : SettingsRoute()
     data object Billing : SettingsRoute()
     data object About : SettingsRoute()
+    data object BrowserCloud : SettingsRoute()
     data object Backup : SettingsRoute()
     data object Diagnostics : SettingsRoute()
     data object TabOrder : SettingsRoute()
@@ -115,6 +119,7 @@ internal sealed class SettingsRoute {
     data object ChatTextSize : SettingsRoute()
     data object ChatsUnderBots : SettingsRoute()
     data object Moa : SettingsRoute()
+    data object TileModel : SettingsRoute()
     data object ChatBubbles : SettingsRoute()
     data object Backgrounds : SettingsRoute()
     data class Section(val id: String) : SettingsRoute()
@@ -182,6 +187,7 @@ fun SettingsScreen(model: AppModel, hooks: SettingsHooks = SettingsHooks(), onCl
         SettingsRoute.Capabilities -> CapabilitiesScreen(model, "default", CapabilityTab.SKILLS, onBack = ::pop)
         SettingsRoute.About -> AboutPage(api, onDiagnostics = { open(SettingsRoute.Diagnostics) }, onBack = ::pop)
         SettingsRoute.Diagnostics -> DiagnosticsPage(model, onBack = ::pop)
+        SettingsRoute.BrowserCloud -> BrowserCloudPage(model, onUpdateAddOn = { open(SettingsRoute.PluginUpdates) }, onBack = ::pop)
         SettingsRoute.TabOrder -> TabOrderPage(model, onBack = ::pop)
         SettingsRoute.AppIcon -> AppIconPage(onBack = ::pop)
         SettingsRoute.Skins -> SkinsPage(onBack = ::pop)
@@ -194,7 +200,8 @@ fun SettingsScreen(model: AppModel, hooks: SettingsHooks = SettingsHooks(), onCl
         SettingsRoute.Keys -> if (api != null) KeysScreen(api, onBack = ::pop) else NotConnected("Keys", ::pop)
         SettingsRoute.Providers -> if (api != null) ProvidersPage(api, onKeys = { open(SettingsRoute.Keys) }, onBack = ::pop, conn = conn) else NotConnected("Providers", ::pop)
         SettingsRoute.Billing -> if (conn != null) BillingPage(conn, onBack = ::pop) else NotConnected("Billing", ::pop)
-        SettingsRoute.Models -> ModelsPage(picker, ::open, onBack = ::pop)
+        SettingsRoute.Models -> ModelsPage(picker, ::open, onBack = ::pop, tileModel = conn?.http?.account?.key?.let { TileModelSettings(LocalContext.current, it).defaultModel.let(TileModels::defaultValue) })
+        SettingsRoute.TileModel -> if (api != null) TileModelPage(model, api, onBack = ::pop) else NotConnected("Tile Model", ::pop)
         SettingsRoute.MainModel -> {
             val roster by model.roster.collectAsState()
             if (scopedApi != null && scopedStore != null) {
@@ -210,7 +217,7 @@ fun SettingsScreen(model: AppModel, hooks: SettingsHooks = SettingsHooks(), onCl
             ConfigPageScreen(page.title, scopedStore, page, scopePicker = picker, onBack = ::pop)
         } else NotConnected("Terminal Backend", ::pop)
         SettingsRoute.Sessions -> if (store != null) SessionsPage(model, store, onBack = ::pop) else NotConnected("Sessions", ::pop)
-        is SettingsRoute.Section -> ConfigSectionPage(top.id, if (top.id == "advanced") picker else ({}), ::open, onBack = ::pop)
+        is SettingsRoute.Section -> ConfigSectionPage(top.id, if (top.id == "advanced") picker else ({}), ::open, onBack = ::pop, model = model)
         is SettingsRoute.Config -> {
             val pageStore = if (perBot(top.page)) scopedStore else store
             if (pageStore != null) {
@@ -395,20 +402,22 @@ private fun GatewayCard(conn: GatewayConnection?, bots: Int, version: String?, o
 
 /** Settings › Models (per bot: the picker on top, SettingsBotScope): the main model, then its other model pages. */
 @Composable
-private fun ModelsPage(picker: @Composable () -> Unit, open: (SettingsRoute) -> Unit, onBack: () -> Unit) {
+private fun ModelsPage(picker: @Composable () -> Unit, open: (SettingsRoute) -> Unit, onBack: () -> Unit, tileModel: String? = null) {
     SettingsPage("Models", onBack) {
         item(key = "scope") { picker() }
-        group("main", footer = "Models for the selected bot.") {
+        group("main", footer = if (tileModel != null) "Models for the selected bot. Tile Model applies to all bots on this gateway." else "Models for the selected bot.") {
             NavRow("Main Model") { open(SettingsRoute.MainModel) }
             listOf(ConfigCatalog.contextWindow, ConfigCatalog.fallback, ConfigCatalog.auxiliary).forEach { p -> NavRow(p.title) { open(SettingsRoute.Config(p)) } }
             NavRow("Mixture of Agents") { open(SettingsRoute.Moa) }
+            // [tile-models] Per gateway account, not per bot.
+            if (tileModel != null) NavRow("Tile Model", tileModel) { open(SettingsRoute.TileModel) }
         }
     }
 }
 
 /** A Hermes section (Chat Behavior, Safety, …): its pages. */
 @Composable
-private fun ConfigSectionPage(id: String, picker: @Composable () -> Unit, open: (SettingsRoute) -> Unit, onBack: () -> Unit) {
+private fun ConfigSectionPage(id: String, picker: @Composable () -> Unit, open: (SettingsRoute) -> Unit, onBack: () -> Unit, model: AppModel? = null) {
     val section = ConfigCatalog.section(id) ?: return NotConnected(id, onBack)
     SettingsPage(section.title, onBack) {
         item(key = "scope") { picker() }
@@ -416,7 +425,9 @@ private fun ConfigSectionPage(id: String, picker: @Composable () -> Unit, open: 
             section.pages.forEach { p -> NavRow(p.title) { open(SettingsRoute.Config(p)) } }
             if (id == "advanced") NavRow("Terminal Backend") { open(SettingsRoute.Terminal) }
             if (id == "workspace") NavRow("Sessions") { open(SettingsRoute.Sessions) }
+            if (id == "browser") NavRow("Browser Use Cloud") { open(SettingsRoute.BrowserCloud) }
         }
+        if (id == "workspace" && model != null) item(key = "tasks") { TasksSwitch.Group(model) }
     }
 }
 
@@ -447,6 +458,11 @@ internal object SettingsSearch {
             Hit("Power Saver", "App › Sounds & Haptics", SettingsRoute.Sounds), Hit("Device Access", "App", SettingsRoute.DeviceAccess),
             Hit("About", "Backup & About", SettingsRoute.About), Hit("Check for Updates", "About", SettingsRoute.About),
             Hit("Update Address", "About › Updates", SettingsRoute.About),
+            Hit("Browser Use Cloud", "Tools & Workspace › Browser", SettingsRoute.BrowserCloud),
+            Hit("Tasks", "Tools & Workspace › Workspace & Tasks", SettingsRoute.Section("workspace")),
+            Hit("Send Performance Logs to Hermes", "About › Troubleshooting", SettingsRoute.About),
+            Hit("Detailed Logging", "About › Troubleshooting", SettingsRoute.About),
+            Hit(MARK_SLOW_MOMENT, "About › Troubleshooting", SettingsRoute.About),
             Hit("Chat Bubbles", "App › Appearance", SettingsRoute.ChatBubbles), Hit("Backgrounds", "App › Appearance", SettingsRoute.Backgrounds),
             Hit("Thinking Bar", "App › Appearance", SettingsRoute.Appearance), Hit("Message Bar", "App › Chat", SettingsRoute.Chat),
             Hit("Open Links In", "App › Chat", SettingsRoute.Chat), Hit("Swipe Left in a Bot’s Chat", "App › Chat", SettingsRoute.Chat),
@@ -472,7 +488,8 @@ internal object SettingsSearch {
         }
         val models = listOf(ConfigCatalog.contextWindow, ConfigCatalog.fallback, ConfigCatalog.auxiliary)
             .map { Hit(it.title, "Models & Providers › Models", SettingsRoute.Config(it)) } +
-            listOf(Hit("Mixture of Agents", "Models & Providers › Models", SettingsRoute.Moa), Hit("Diagnostics", "About", SettingsRoute.Diagnostics),
+            listOf(Hit("Mixture of Agents", "Models & Providers › Models", SettingsRoute.Moa), Hit("Tile Model", "Models & Providers › Models", SettingsRoute.TileModel),
+            Hit("Favorites Wait for Models", "App › Chat", SettingsRoute.Chat), Hit("Clear Favorite & Recent Models", "App › Chat", SettingsRoute.Chat), Hit("Diagnostics", "About", SettingsRoute.Diagnostics),
                 Hit("Tabs", "App › Appearance", SettingsRoute.TabOrder), Hit("App Icon", "App › Appearance", SettingsRoute.AppIcon),
                 Hit("Reopen Last Chat on Launch", "App › Chat", SettingsRoute.Chat))
         return app + hermes + sections + models

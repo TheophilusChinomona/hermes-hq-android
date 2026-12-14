@@ -88,7 +88,7 @@ internal object DemoExtras {
     }
 
     val MCP_CONFIG = json("""
-        {"example-docs":{"url":"https://mcp.example.com/docs","headers":{"Authorization":"Bearer demo-not-a-real-token"},"tools":{"exclude":["list_sections"]}},
+        {"example-docs":{"url":"https://mcp.example.com/docs","headers":{"Authorization":"Bearer demo-not-a-real-token"},"tools":{"exclude":["list_sections"],"permissions":{"read_page":"needs_approval"}}},
          "tasks-board":{"url":"https://mcp.example.com/tasks","auth":"oauth"},
          "files":{"command":"npx","args":["-y","example-files-server","--root","/home/demo"]}}
     """)

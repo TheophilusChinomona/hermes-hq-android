@@ -114,7 +114,21 @@ class ChatSession(
     private var streamSeq = 0
     private var parked = false
     /** A send waiting for the turn to end, with its attachments (spec 1x-attachments §6.4 step 1). */
-    private class Outgoing(var text: String, val items: List<DraftAttachment> = emptyList(), val voice: VoiceSend? = null) // [voice] voice: a memo or a spoken turn
+    private class Outgoing(
+        var text: String, val items: List<DraftAttachment> = emptyList(), val voice: VoiceSend? = null, // [voice] voice: a memo or a spoken turn
+        /** [page-talk] Sent with `display_kind: "hidden"` (no bubble), upstream `QueuedMessage.hidden`. */
+        val hidden: Boolean = false,
+        /** [page-talk] What the bubble (or a hidden send's queue card) shows in place of [text]. */
+        val display: String? = null,
+    ) {
+        /** The queue card's words (upstream: a hidden send shows `display ?? "Continue toward goal"`). */
+        fun label(): String = when {
+            voice?.label != null -> voice.label
+            hidden -> display ?: HIDDEN_QUEUE_LABEL
+            display != null -> display
+            else -> AttachmentSender.queueLabel(text, items)
+        }
+    }
     private val queue = ArrayDeque<Outgoing>()
     // /btw and /bg (SideTasks.kt): tasks out by task id, and the ids whose result already landed.
     private val sideTasks = HashMap<String, SideTask>()
@@ -153,8 +167,8 @@ class ChatSession(
 
     private fun publish() {
         _state.value = _state.value.copy(
-            busy = busy, status = statusWords(), queued = queue.map { it.voice?.label ?: AttachmentSender.queueLabel(it.text, it.items) }, // [voice] it.voice?.label
-            queuedText = queue.map { it.voice?.label ?: it.text }, // [voice] a memo's path is never put in the field
+            busy = busy, status = statusWords(), queued = queue.map { it.label() }, // [voice] a memo's label; [page-talk] a hidden send's
+            queuedText = queue.map { if (it.voice != null || it.hidden) it.label() else it.display ?: it.text }, // [voice] a memo's path is never put in the field
             queuePaused = parked && queue.isNotEmpty() && !busy,
             serverQueue = serverAdmissions.map { a ->
                 ServerQueued(a.id, a.text, canSteerServerQueued(a), canDiscardServerQueued(a), a.id in steeringIds || a.steering)
@@ -377,6 +391,61 @@ class ChatSession(
         submit(t, queued = false, items)
     }
 
+    /**
+     * [page-talk] A message whose bubble shows [display] while the bot gets [text] (upstream `send(_:display:)`): a
+     * comment on a page. Queued behind a running reply as typed words are (never steered into it).
+     */
+    fun send(text: String, display: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        if (busy || System.currentTimeMillis() < stopHeldUntil) {
+            parked = false
+            queue.addLast(Outgoing(t, display = display)); publish(); return
+        }
+        if (parked && queue.isNotEmpty()) parked = false
+        submit(t, queued = false, display = display)
+    }
+
+    /**
+     * [page-talk] A turn with no bubble (upstream `sendHidden`, the gateway's `prompt.submit … display_kind: "hidden"`):
+     * a page's `window.hermes.send`, the first run's greeting. The reply arrives as a turn another device started; the
+     * stored row is hidden from every transcript (HistoryFold drops `display_kind: "hidden"`). Queued behind a running
+     * reply or a waiting queue.
+     */
+    fun sendHidden(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        if (busy || (queue.isNotEmpty() && !parked)) {
+            queue.addLast(Outgoing(t, hidden = true)); publish(); return
+        }
+        submitHidden(t, queued = false)
+    }
+
+    private fun submitHidden(text: String, queued: Boolean) {
+        sealLive()
+        interrupted = false; stopPending = false; stopRetried = false
+        busy = true; awaitingResponse = true; streamId = null; sawAssistantPayload = false; turnLive = false
+        // No prompt row: the turn starts after the message that was newest when it went out.
+        armedAt = System.currentTimeMillis(); userAnchorId = messages.lastOrNull()?.id
+        publish()
+        armWatchdog()
+        val epoch = stopEpoch
+        scope.launch {
+            try {
+                val rid = runtimeId ?: resume().str("session_id") ?: throw GatewayError("gateway-error", "Couldn't attach to this chat.")
+                if (stopEpoch != epoch) { busy = false; awaitingResponse = false; watchdog?.cancel(); publish(); return@launch }
+                submitWithRetry(runtimeId ?: rid, text, queued, buildJsonObject { put("display_kind", HIDDEN_KIND) })
+            } catch (e: RpcTransportException) {
+                // It may have gone out: Hermes runs it anyway (never resend).
+            } catch (e: Exception) {
+                if (!turnLive && !sawAssistantPayload && stopEpoch == epoch) { busy = false; awaitingResponse = false; watchdog?.cancel() }
+                val msg = (e as? GatewayError)?.friendly ?: e.message ?: "Couldn't send."
+                _state.value = _state.value.copy(notice = "Couldn't send: $msg")
+                publish()
+            }
+        }
+    }
+
     // ---- [voice] Voice memos and spoken turns (voice/MemoSender.kt, voice/Talk.kt) -----------------------------------
 
     /**
@@ -418,10 +487,10 @@ class ChatSession(
     }
     // ---- [/voice] ------------------------------------------------------------------------------------------------
 
-    private fun submit(text: String, queued: Boolean, items: List<DraftAttachment> = emptyList(), rewind: Rewind? = null, voice: VoiceSend? = null) { // [voice] voice
+    private fun submit(text: String, queued: Boolean, items: List<DraftAttachment> = emptyList(), rewind: Rewind? = null, voice: VoiceSend? = null, display: String? = null) { // [voice] voice; [page-talk] display
         val localId = "user-${System.currentTimeMillis()}-${Random.nextInt(0, 999_999)}"
         sealLive()
-        val shown = if (items.isEmpty()) text else AttachmentSender.bubbleText(text, items)
+        val shown = display ?: if (items.isEmpty()) text else AttachmentSender.bubbleText(text, items)
         setMessages(messages + ChatMessage(
             localId, Role.USER, if (shown.isBlank()) emptyList() else listOf(Part.Text(shown, now())), now(),
             localAttachments = items.map { it.asMessageAttachment() },
@@ -605,7 +674,8 @@ class ChatSession(
     private fun drainQueue() {
         if (busy || parked || queue.isEmpty()) return
         val o = queue.removeFirst()
-        submit(o.text, queued = true, o.items, voice = o.voice) // [voice] o.voice
+        if (o.hidden) submitHidden(o.text, queued = true)
+        else submit(o.text, queued = true, o.items, voice = o.voice, display = o.display) // [voice] o.voice
     }
 
     // ---- Stop ------------------------------------------------------------------------------------------------
@@ -1038,6 +1108,18 @@ class ChatSession(
     /** The model picker's catalog: `model.options` for this chat (providers with their models). */
     suspend fun modelOptions(): JsonElement = sessionCall("model.options", 30_000) { }
 
+    /** A model card can read an existing runtime, but opening it must never start or resume one. */
+    suspend fun activeContextPercent(): Double? {
+        val runtime = runtimeId ?: return null
+        if (conn.link.value !is GatewayConnection.Link.Ready) return null
+        val reply = conn.call("session.usage", buildJsonObject { put("session_id", runtime); put("profile", profile) }, 5_000)
+        if (runtimeId != runtime) return null
+        val usage = net.sitekings.hermeshq.sessions.SessionUsage.decode(reply.asObj()?.get("usage") ?: reply) ?: return null
+        return usage.contextPercent ?: usage.contextMax?.takeIf { it > 0 }?.let { max ->
+            usage.contextUsed?.let { it * 100.0 / max }
+        }
+    }
+
     /** The last catalog ⋯ › Usage & Limits or Model Prices read: the ⋯ rows' subtitles come from it. */
     @Volatile var usageCatalog: List<CatalogProvider>? = null
 
@@ -1049,6 +1131,9 @@ class ChatSession(
         data class Confirm(val message: String) : SwitchResult()
         data class Failed(val message: String) : SwitchResult()
     }
+
+    /** [recents] Told after a switch went through: the (provider, model) left and the one picked. */
+    var onModelSwitched: ((before: Pair<String, String>, after: Pair<String, String>) -> Unit)? = null
 
     /** `config.set model` on this chat's session (applies to this chat only); an expensive model asks first. */
     suspend fun switchModel(model: String, provider: String, confirmed: Boolean = false): SwitchResult {
@@ -1071,12 +1156,14 @@ class ChatSession(
                     model = before.copy(model = model, provider = provider.ifBlank { before.provider }),
                     switchNotice = if (deferred) "$label will be used for your next message." else "Model changed to $label.",
                 )
+                onModelSwitched?.invoke(before.provider to before.model, provider.ifBlank { before.provider } to model)
                 SwitchResult.Done
             }
         } catch (e: Exception) {
             val msg = (e as? GatewayError)?.friendly ?: e.message ?: "Couldn’t switch models."
             if (msg.contains("busy", ignoreCase = true)) {
                 _state.value = _state.value.copy(switchNotice = "$label will be used for your next message.")
+                onModelSwitched?.invoke(before.provider to before.model, provider.ifBlank { before.provider } to model)
                 SwitchResult.Done
             } else {
                 _state.value = _state.value.copy(switchNotice = null)
@@ -1430,6 +1517,10 @@ class ChatSession(
         const val SILENCE_TIMEOUT = 45_000L
         const val QUEUE_DRAIN_FALLBACK = 1_500L
         const val SLASH_PREFIX = "slash-"
+        /** [page-talk] `prompt.submit`'s `display_kind` for a turn with no bubble. */
+        const val HIDDEN_KIND = "hidden"
+        /** [page-talk] A hidden send's queue card with no words of its own (upstream). */
+        const val HIDDEN_QUEUE_LABEL = "Continue toward goal"
         private val catalogCache = java.util.concurrent.ConcurrentHashMap<String, CommandsCatalog>()
         private val catalogAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
         /** Side results by chat (`account|profile|stored id`), newest 50 each, for the app run (upstream SideResultStash). */
@@ -1544,7 +1635,7 @@ class ChatSession(
     private fun handOverQueueHead() {
         val o = queue.firstOrNull() ?: return
         if (!conn.sessionAuthority || !queueHoldSupported || serverQueueHeld || !busy || !turnLive || interrupted || parked || handingOver) return
-        if (o.items.isNotEmpty() || o.voice != null || refusedHandOver === o || SlashCatalog.matches(o.text)) return
+        if (o.items.isNotEmpty() || o.voice != null || o.hidden || o.display != null || refusedHandOver === o || SlashCatalog.matches(o.text)) return
         val rid = runtimeId ?: return
         handingOver = true
         val input = PendingAdmission.LOCAL_INPUT + "queued-${System.currentTimeMillis()}-${Random.nextInt(0, 999_999)}"

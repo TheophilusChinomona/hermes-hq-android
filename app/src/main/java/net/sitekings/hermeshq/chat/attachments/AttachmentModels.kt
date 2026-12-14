@@ -210,7 +210,7 @@ object SafeName {
 }
 
 /** Why a pick couldn't become an attachment (alert "Couldn't Attach", spec §4.6). */
-class AttachmentPrepareError(message: String) : Exception(message) {
+class AttachmentPrepareError(override val message: String) : Exception(message) {
     companion object {
         fun tooLarge(name: String, app: String) =
             AttachmentPrepareError("“$name” is larger than ${AttachmentLimits.MAX_ITEM_MB} MB, the most $app can send.")

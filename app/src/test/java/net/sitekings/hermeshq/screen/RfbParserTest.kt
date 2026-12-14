@@ -81,7 +81,7 @@ class RfbParserTest {
         fails(Bytes().text("RFB 003.008\n").u8(1).u8(2).build(), "no-security")
         fails(Bytes().text("RFB 003.008\n").u8(0).u32(4).text("nope").build(), "security-failed")
         fails(handshake() + Bytes().u8(0).u8(0).u16(1).u16(3).u16(0).u16(4).u16(1).u32(0).build(), "rect-outside")
-        fails(handshake() + Bytes().u8(0).u8(0).u16(1).u16(0).u16(0).u16(1).u16(1).u32(7).build(), "unknown-encoding")
+        fails(handshake() + Bytes().u8(0).u8(0).u16(1).u16(0).u16(0).u16(1).u16(1).u32(16).build(), "unknown-encoding")
         fails(handshake() + Bytes().u8(9).build(), "unknown-message")
         assertNull(RfbFramebuffer.create(9000, 10))
         assertNull(RfbFramebuffer.create(0, 10))

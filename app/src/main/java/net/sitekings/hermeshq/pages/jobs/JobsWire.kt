@@ -95,6 +95,8 @@ data class CronJob(
     /** The latest run attempt's status (`latest_execution`, Hermes 0.21+): claimed, running, completed, failed. */
     val latestRunStatus: String? = null,
     val latestRunClaimedAt: String? = null,
+    /** [tile-models] The job's own `fallback_providers` (`[{provider, model}]`); null when the job doesn't say. */
+    val fallbackProviders: JsonElement? = null,
 ) {
     /** The profile that owns the job: per-job calls name it. */
     val owner: String get() = profile?.takeIf { it.isNotEmpty() } ?: profileName?.takeIf { it.isNotEmpty() } ?: "default"
@@ -130,6 +132,7 @@ data class CronJob(
                 hermesHome = o["hermes_home"].jsonString(),
                 latestRunStatus = latest?.get("status").jsonString(),
                 latestRunClaimedAt = latest?.get("claimed_at").jsonString(),
+                fallbackProviders = o["fallback_providers"]?.takeIf { it is kotlinx.serialization.json.JsonArray },
             )
         }
 

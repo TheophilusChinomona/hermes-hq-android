@@ -34,19 +34,23 @@ class ReplyReceiver : BroadcastReceiver() {
         const val KEY_TEXT = "reply_text"
         private const val SCHEME = "hq-reply"
 
-        /** The chat rides in the data (stored id, profile, title), so a fill-in can't point the words elsewhere. */
+        /** The chat rides in the data (stored id, profile, title, gateway), so a fill-in can't point the words elsewhere. */
         fun intent(context: Context, target: ChatTarget): Intent = Intent(context, ReplyReceiver::class.java)
             .setData(Uri.Builder().scheme(SCHEME).authority("chat")
                 .appendQueryParameter("stored", target.storedId)
                 .appendQueryParameter("profile", target.profile)
-                .appendQueryParameter("title", target.title).build())
+                .appendQueryParameter("title", target.title)
+                .apply { target.accountKey?.let { appendQueryParameter("account", it) } }.build())
 
         fun target(intent: Intent): ChatTarget? {
             val data = intent.data ?: return null
             if (data.scheme != SCHEME || data.authority != "chat") return null
             val stored = data.getQueryParameter("stored")?.takeIf { it.isNotBlank() && it.length <= 256 } ?: return null
             val profile = data.getQueryParameter("profile")?.takeIf { it.isNotBlank() && it.length <= 128 } ?: return null
-            return ChatTarget(stored, profile, data.getQueryParameter("title")?.take(120) ?: "")
+            val rawAccount = data.getQueryParameter("account")
+            val account = ChatTarget.account(rawAccount)
+            if (rawAccount != null && account == null) return null
+            return ChatTarget(stored, profile, data.getQueryParameter("title")?.take(120) ?: "", account)
         }
     }
 }

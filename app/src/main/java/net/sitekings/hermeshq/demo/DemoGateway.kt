@@ -252,6 +252,8 @@ class DemoGateway {
                     })
                 })
             } else notAvailable()
+            // [ui-prefs-sync] Hermes Desktop's ui-preferences store, starring two invented demo models.
+            path == "/api/ui-preferences" -> DemoUiPrefs.answer(method, body)
             path == "/api/model/options" -> 200 to JsonObject(
                 HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS).asObj()!! + ("model" to JsonPrimitive(bot.model)) + ("provider" to JsonPrimitive(bot.provider))
             )
@@ -324,12 +326,14 @@ class DemoGateway {
             // The Hermes HQ add-on
             path == net.sitekings.hermeshq.sessions.PullRequests.PATH && method == "POST" -> DemoPullRequests.status(s, body)
             path == net.sitekings.hermeshq.sessions.PrMark.PATH && method == "PUT" -> DemoPullRequests.mark(s, body)
-            path == "$PUSH/status" -> 200 to buildJsonObject { put("ok", true); put("pluginVersion", net.sitekings.hermeshq.settings.PluginWatch.WANTED_VERSION) }
+            path == "$PUSH/status" -> 200 to buildJsonObject { put("ok", true); put("pluginVersion", net.sitekings.hermeshq.settings.PluginWatch.WANTED_VERSION); put("toolPermissions", true) }
             path == "$PUSH/sessions/working" -> 200 to buildJsonObject {
                 put("sessions", JsonArray(s.chats.values.filter { it.running }.map { c ->
                     buildJsonObject { put("id", c.id); put("profile", c.profile); put("status", "running"); put("kind", "turn") }
                 }))
             }
+            // The performance log: a demo gateway takes it and keeps nothing.
+            path == "$PUSH/logs" && method == "POST" -> 200 to buildJsonObject { put("ok", true) }
             path == "$PUSH/serve/working" -> 200 to buildJsonObject { put("sessions", JsonArray(emptyList())) }
             path.startsWith("$PUSH/tasks") || path.startsWith("$PUSH/goals") -> tasks(method, path.removePrefix(PUSH), body)
 
@@ -600,8 +604,10 @@ class DemoGateway {
         if (c.running) throw RpcError(4009, "A reply is still running in this chat.")
         val text = p.str("text")?.trim().orEmpty()
         if (text.isEmpty()) throw RpcError(4000, "text is required")
-        val user = state.append(c, "user", text)
-        if (c.title.isNullOrBlank()) c.title = text.lineSequence().first().take(40)
+        // [page-talk] A hidden turn (a page's button, the first run's greeting) is stored hidden, as the gateway does.
+        val hidden = p.str("display_kind") == "hidden"
+        val user = state.append(c, "user", text, if (hidden) mapOf("display_kind" to JsonPrimitive("hidden")) else emptyMap())
+        if (c.title.isNullOrBlank() && !hidden) c.title = text.lineSequence().first().take(40)
         c.unread = false
         c.running = true; c.partial = ""; c.prompt = text
         val turn = (turns[c.id] ?: 0) + 1
@@ -807,6 +813,29 @@ class DemoGateway {
                 MessageDigest.isEqual(password.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
             if (!matches) throw GatewayError("bad-credentials", "That username or password isn’t right.")
             return account()
+        }
+    }
+}
+
+/** [ui-prefs-sync] The demo's `GET`/`PATCH /api/ui-preferences`: one store in memory, its revision counting each write. */
+internal object DemoUiPrefs {
+    private var revision = 1
+    private val values = linkedMapOf(
+        "hermes.desktop.favorite-models" to """["anthropic::claude-opus-4.5","openrouter::x-ai/grok-4"]""",
+    )
+
+    fun answer(method: String, body: JsonObject): Pair<Int, JsonElement> = synchronized(this) {
+        if (method == "PATCH") {
+            val patch = body["values"] as? JsonObject ?: return 400 to buildJsonObject { put("detail", "values required") }
+            for ((k, v) in patch) {
+                val text = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
+                if (text == null) values.remove(k) else values[k] = text
+            }
+            revision++
+        }
+        200 to buildJsonObject {
+            put("exists", true); put("generation", "demo"); put("revision", revision)
+            put("values", JsonObject(values.mapValues { JsonPrimitive(it.value) }))
         }
     }
 }

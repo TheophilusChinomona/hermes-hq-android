@@ -54,8 +54,25 @@ object FirstRun {
 
     fun arrived() { _arriving.value = false }
 
+    // [first-run] The first words (upstream `ArrivalFirstWords`): once Say Hello has opened the arriving bot's chat, its
+    // own Hermes writes the first message, asked with a turn that shows no bubble. Keyed by gateway account and chat.
+    private val greetings = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Say Hello is opening [storedId] on [account]: that chat greets once, when it shows. */
+    fun expectGreeting(account: String, storedId: String) { greetings += "$account\u001F$storedId" }
+
+    /** True once, for the chat Say Hello opened (the greeting is due there). */
+    fun takeGreeting(account: String, storedId: String): Boolean = greetings.remove("$account\u001F$storedId")
+
+    /**
+     * Whether the greeting goes out (upstream `start`): only into a quiet chat — no reply running, nothing waiting,
+     * nothing typed, and the newest message not yours (it is already waiting for an answer).
+     */
+    fun greets(running: Boolean, queued: Int, typed: String, lastIsMine: Boolean): Boolean =
+        !running && queued == 0 && typed.isEmpty() && !lastIsMine
+
     /** Tests: nothing remembered. */
-    fun resetForTests() { prefs = null; signedInBeforeMemory = false; drawn = false; _arriving.value = false }
+    fun resetForTests() { prefs = null; signedInBeforeMemory = false; drawn = false; _arriving.value = false; greetings.clear() }
 
     /** The bot whose face arrives: the profile named "default", else the one marked default, else the first. */
     fun arriving(bots: List<Bot>): Bot? = bots.firstOrNull { it.profile == "default" } ?: bots.firstOrNull { it.isDefault } ?: bots.firstOrNull()
@@ -119,6 +136,17 @@ object FirstRunCopy {
     const val HERE_LEAD = "The same one that runs on your computer. Now it goes where you go."
     fun others(count: Int) = if (count == 1) "and 1 more agent came with it" else "and $count more agents came with it"
     const val SAY_HELLO = "Say Hello"
+
+    /**
+     * For the person's own Hermes, sent with no bubble once the chat has opened: it writes the first message itself
+     * (upstream `OnboardingCopy.Arrival.greetingPrompt`, naming the Android app and "phone" for the iPhone). Text for an
+     * agent: straight apostrophes.
+     */
+    const val GREETING_PROMPT =
+        "I've just connected you to Hermes HQ, the Android app for Hermes, for the first time, and I'm looking at this chat on my phone right now. " +
+            "Say hello in one or two short sentences, in your own voice, and use my name if you know it. " +
+            "Tell me I can ask you anything from here and that you'll let me know when it's done. " +
+            "Don't use any tools, don't list what you can do, and don't mention this message."
     const val BACK = "Back"
 
     const val CONNECT_COMMAND = "curl -fsSL https://raw.githubusercontent.com/mrcharlesiv/hermes-hq/main/connect.sh | sh"

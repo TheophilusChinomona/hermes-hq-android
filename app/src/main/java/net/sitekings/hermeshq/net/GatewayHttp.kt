@@ -228,11 +228,20 @@ class GatewayHttp(
             return decorate(rb).build()
         }
         val maxBytes = if (path.startsWith("/api/auth/") || path.startsWith("/auth/")) 1L shl 20 else 32L shl 20
+        val started = System.nanoTime()
         var answer = HttpBase.send(c, build(), maxBytes)
         if (answer.status == 401 && path.startsWith("/api/") && answer.hermesWritten) {
             renewAfter401()
             answer = HttpBase.send(c, build(), maxBytes)
             if ((answer.status == 401 || answer.status == 403) && answer.hermesWritten) reject()
+        }
+        // [perf-log] Detailed Logging: the route (ids tagged, no query), its status and time; never a body. The log's
+        // own uploads aren't logged (each would log the next).
+        if (path != net.sitekings.hermeshq.diagnostics.LogUploader.ROUTE) {
+            val status = answer.status
+            net.sitekings.hermeshq.diagnostics.AppLog.trace("net") {
+                "$method ${net.sitekings.hermeshq.diagnostics.AppLog.path(path)} → $status in ${(System.nanoTime() - started) / 1_000_000} ms"
+            }
         }
         return settle(answer)
     }

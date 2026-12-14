@@ -89,7 +89,7 @@ object WorkingArc {
  * ring's outline inside the element's box, [inset] how far in from the box it sits (negative: outside it).
  */
 @Composable
-fun Modifier.workingArc(on: Boolean, shape: Shape, insetH: Dp = 0.dp, insetV: Dp = 0.dp): Modifier {
+fun Modifier.workingArc(on: Boolean, shape: Shape, insetH: Dp = 0.dp, insetV: Dp = 0.dp, halo: Boolean = false): Modifier {
     val context = LocalContext.current
     val enabled by remember(context) { AppearancePrefs.get(context) }.workingRing.collectAsState()
     if (!on || !enabled) return this
@@ -114,7 +114,9 @@ fun Modifier.workingArc(on: Boolean, shape: Shape, insetH: Dp = 0.dp, insetV: Dp
         path.translate(Offset(ix, iy))
         val travelSize = Size(size.width * 3, size.height * 3)
         val (start, end) = WorkingArc.ends(WorkingArc.travelOrigin(size, phase), travelSize)
-        drawPath(path, Brush.linearGradient(*stops, start = start, end = end), style = Stroke(line))
+        val arc = Brush.linearGradient(*stops, start = start, end = end)
+        if (halo) drawPath(path, arc, alpha = 0.12f, style = Stroke(line * 3))
+        drawPath(path, arc, style = Stroke(line))
     }
 }
 
