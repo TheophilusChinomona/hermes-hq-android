@@ -56,7 +56,8 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
-        <!-- [tile-widgets] A Home Screen widget showing one Tile (widgets/). No service: HQ draws it while on screen. -->
+        <!-- [tile-widgets] A Home Screen widget showing one Tile (widgets/). HQ draws it while on screen; a JobScheduler
+             job (no foreground service) refreshes its index and the gateway's own snapshots about every 30 minutes. -->
         <receiver
             android:name=".widgets.TileWidgetProvider"
             android:exported="true"
@@ -68,6 +69,10 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/tile_widget_info" />
         </receiver>
+        <service
+            android:name=".widgets.TileWidgetRefreshJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity
             android:name=".widgets.TileWidgetConfigActivity"
             android:exported="true"
