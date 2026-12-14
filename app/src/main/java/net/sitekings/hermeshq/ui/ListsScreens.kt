@@ -598,15 +598,16 @@ private fun GatewayGroupHeader(
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
-        Spacer(Modifier.width(8.dp))
-        if (meta.isCloud) { Icon(Icons.Rounded.Cloud, null, tint = HQColors.label2, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)) }
-        Text(meta.title, style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label2, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        meta.statusLabel?.let { Text(" · $it", style = HQType.subheadline, color = HQColors.label3, maxLines = 1) }
-        Spacer(Modifier.width(6.dp))
-        Icon(if (folded) Icons.Rounded.ChevronRight else Icons.Rounded.ExpandMore, if (folded) "Show" else "Fold", tint = HQColors.label3, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.weight(1f))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
+            Spacer(Modifier.width(8.dp))
+            if (meta.isCloud) { Icon(Icons.Rounded.Cloud, null, tint = HQColors.label2, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)) }
+            Text(meta.title, style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label2, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            meta.statusLabel?.let { Text(" · $it", style = HQType.subheadline, color = HQColors.label3, maxLines = 1) }
+            Spacer(Modifier.width(6.dp))
+            Icon(if (folded) Icons.Rounded.ChevronRight else Icons.Rounded.ExpandMore, if (folded) "Show" else "Fold", tint = HQColors.label3, modifier = Modifier.size(18.dp))
+        }
         Text("${meta.itemCount}", style = HQType.subheadline, color = HQColors.label3)
         Box {
             Box(Modifier.size(36.dp).clip(CircleShape).tap { menu = true }, Alignment.Center) {
