@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.activity.compose.BackHandler
-import net.sitekings.hermeshq.settings.MainBotRequest
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,6 +63,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -102,6 +102,7 @@ import kotlinx.coroutines.withContext
 import net.sitekings.hermeshq.more.MoreWire
 import net.sitekings.hermeshq.more.TerminalWire
 import net.sitekings.hermeshq.net.GatewayError
+import net.sitekings.hermeshq.net.GatewayConnection
 import net.sitekings.hermeshq.net.GatewayHttp
 import net.sitekings.hermeshq.screen.ControlWords
 import net.sitekings.hermeshq.ui.kit.GlassCircleButton
@@ -163,6 +164,12 @@ class BrowserWatch(private val http: GatewayHttp, val profile: String, val name:
         private set
     var frames by mutableIntStateOf(0)
         private set
+    /** The plugin's `/health` answer (drift words, the version, whether it relays popups). */
+    var health by mutableStateOf<kotlinx.serialization.json.JsonElement?>(null)
+        private set
+    /** The page dialog this phone answered (it stays in the state until the plugin's next one). */
+    var answeredDialog by mutableStateOf<Int?>(null)
+        private set
 
     /** This phone holds the browser. */
     val mine: Boolean get() = view?.control?.let { it.mine && it.state == BrowserControl.PERSON } == true
@@ -213,9 +220,10 @@ class BrowserWatch(private val http: GatewayHttp, val profile: String, val name:
             var found: BrowserSetup? = null
             for (candidate in listOf(BrowserWire.PLUGIN, BrowserWire.LEGACY_PLUGIN)) {
                 try {
-                    val health = withContext(Dispatchers.IO) { http.json("GET", "$candidate/health", timeoutS = 8) }
+                    val answer = withContext(Dispatchers.IO) { http.json("GET", "$candidate/health", timeoutS = 8) }
                     base = candidate
-                    found = BrowserHealth.setup(health)
+                    health = answer
+                    found = BrowserHealth.setup(answer)
                     break
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     if ((e as? GatewayError)?.status == 404) continue
@@ -229,6 +237,27 @@ class BrowserWatch(private val http: GatewayHttp, val profile: String, val name:
             setup = BrowserViewerSetup.Plugin(result)
             if (result == BrowserSetup.READY) { openActivity(); pollOwn() }
         }
+    }
+
+    /** The old plugin name answered: only the main bot's careful swap replaces it. */
+    val legacy: Boolean get() = base == BrowserWire.LEGACY_PLUGIN
+
+    /** Plugin `/health` again (after the add-on went in), then everything as on open. */
+    fun restart() {
+        pause()
+        start()
+    }
+
+    /** Stops watching (a held browser is handed back first) without closing the viewer: the add-on is being updated. */
+    fun pause() {
+        val socket = watch
+        if ((mine || waiting) && socket != null) socket.send(BrowserClientMessage.give)
+        jobs.forEach { it.cancel() }; jobs.clear()
+        ownPoll?.cancel(); ownPoll = null
+        stopWatch()
+        activity?.close(1000, null); activity = null
+        row = null; view = null; picture = null; listed = false; ended = false; own = "loading"
+        base = BrowserWire.PLUGIN
     }
 
     // ---- The activity list ------------------------------------------------------------------------------------
@@ -351,7 +380,9 @@ class BrowserWatch(private val http: GatewayHttp, val profile: String, val name:
         when (message) {
             is BrowserServerMessage.State -> {
                 attempt = 0; stalled = false
+                val wasMine = mine
                 view = message.state
+                if (!wasMine && mine) tookControl?.invoke()
                 link = BrowserLink.LIVE
             }
             is BrowserServerMessage.Frame -> push(message.frame, socket, dial)
@@ -369,6 +400,23 @@ class BrowserWatch(private val http: GatewayHttp, val profile: String, val name:
 
     /** The page's selected text, answering Copy. */
     var copied: ((String) -> Unit)? = null
+    /** This phone just took the browser (the popups update is offered then, once per add-on version). */
+    var tookControl: (() -> Unit)? = null
+
+    /** The page's open dialog this phone should answer now: held, not answered yet. */
+    val dialogToAnswer: BrowserPageDialog? get() = view?.dialog?.takeIf { mine && it.id != answeredDialog }
+
+    /** The answer to the page's dialog (OK, Cancel, a prompt's text, the account picked). */
+    fun answer(dialog: BrowserPageDialog, choice: BrowserPageDialog.Choice, text: String? = null) {
+        answeredDialog = dialog.id
+        input(dialog.answer(choice, text))
+    }
+
+    /** The typed address: a URL, a bare host as https, or a web search (only while in control). */
+    fun go(typed: String) {
+        val url = BrowserAddress.url(typed) ?: return
+        input(BrowserInput.Go(url))
+    }
 
     /** One decoding frame and one waiting: a newer frame replaces the one waiting (acknowledged unseen). */
     private fun push(frame: BrowserFrame, socket: WebSocket, dial: Int) {
@@ -498,11 +546,12 @@ class BrowserAsk(val helper: String, val cloud: Boolean, val problem: () -> Stri
 
 /** "<Bot>’s Browser" (Bots › a bot's menu › More › Watch Browser). Back closes it, handing a held browser back. */
 @Composable
-fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, ask: BrowserAsk? = null, onClose: () -> Unit) {
+fun BrowserViewerPage(conn: GatewayConnection?, profile: String, name: String, ask: BrowserAsk? = null, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val shown = name.ifBlank { "This bot" }
     val title = "$shown’s Browser"
-    if (http == null) { MorePage(title, onClose) { PageState("Not Connected", "Watch Browser opens once this gateway is connected.") }; return }
+    val http = conn?.http
+    if (conn == null || http == null) { MorePage(title, onClose) { PageState("Not Connected", "Watch Browser opens once this gateway is connected.") }; return }
     if (http.isDemo) {
         MorePage(title, onClose) {
             PageState(net.sitekings.hermeshq.demo.DemoGateway.NOT_AVAILABLE_TITLE,
@@ -515,6 +564,15 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, ask: Br
     val clip = LocalClipboardManager.current
     val prefs = remember { context.getSharedPreferences("more", Context.MODE_PRIVATE) }
     val watch = remember(http, profile) { BrowserWatch(http, profile, shown, scope, prefs) }
+    var addOnPhase by remember { mutableStateOf<BrowserAddOnSetup.Phase>(BrowserAddOnSetup.Phase.Idle) }
+    var addOnUpdate by remember { mutableStateOf(false) }
+    val addOn = remember(conn) {
+        BrowserAddOnSetup(scope, call = { m, p, t -> conn.call(m, p, t) },
+            health = { withContext(Dispatchers.IO) { http.json("GET", "${BrowserWire.PLUGIN}/health", timeoutS = 8) } })
+            .also { it.onChange = { phase -> addOnPhase = phase } }
+    }
+    fun startAddOn(update: Boolean) { addOnUpdate = update; watch.pause(); addOn.start(update) }
+    var popupsOffer by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
     var tabsMenu by remember { mutableStateOf(false) }
     var clipMenu by remember { mutableStateOf(false) }
@@ -529,9 +587,19 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, ask: Br
     }
     LaunchedEffect(watch) {
         watch.copied = { text -> if (text.isEmpty()) watch.say("Nothing is selected. Double-tap a word, or hold then drag across text, then Copy.") else { clip.setText(AnnotatedString(text)); watch.say("Copied", 2_000) } }
+        watch.tookControl = {
+            val offered = prefs.getString(BrowserHealth.POPUPS_OFFER_KEY, null)
+            val version = BrowserHealth.popupsUpdate(watch.health, offered)
+            if (version != null && BrowserAddOn.need(watch.health) != null) {
+                prefs.edit().putString(BrowserHealth.POPUPS_OFFER_KEY, version).apply()
+                popupsOffer = true
+            }
+        }
         watch.start()
     }
-    DisposableEffect(watch) { onDispose { watch.close() } }
+    DisposableEffect(watch) { onDispose { watch.close(); addOn.reset() } }
+    // On at last: the viewer looks again and opens.
+    LaunchedEffect(addOnPhase) { if (addOnPhase is BrowserAddOnSetup.Phase.Done) { delay(1_500); addOn.reset(); watch.restart() } }
     if (!watch.mine) typing = false
     val state = watch.view
 
@@ -550,6 +618,13 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, ask: Br
             }
         }
     }) {
+        if (addOnPhase != BrowserAddOnSetup.Phase.Idle) {
+            AddOnProgress(addOnPhase, addOnUpdate, onCopy = { clip.setText(AnnotatedString(BrowserAddOn.request(addOnUpdate))); watch.say("Copied", 2_000) },
+                onDone = { addOn.reset(); watch.restart() },
+                // [main-bot] Refused: the main bot installs it; installed: the main bot restarts Hermes.
+                ask = ask?.takeIf { !it.cloud }?.let { a -> { prompt: String -> askMain(prompt) } }, helper = ask?.helper.orEmpty(), problem = askProblem)
+            return@MorePage
+        }
         val setup = watch.setup
         val empty: BrowserEmptyCopy? = when {
             setup == BrowserViewerSetup.Checking -> BrowserEmptyCopy("", "", waiting = true)
@@ -557,13 +632,14 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, ask: Br
             setup == BrowserViewerSetup.Plugin(BrowserSetup.MISSING) && ask?.cloud == true -> BrowserEmptyCopy("Bots Browse in the Cloud Here",
                 "On Hermes Cloud, a bot uses a cloud browser that can’t be shown live. To watch your bots and take over, switch them to your own Browser Use account in Settings › Browser Use Cloud. You can still follow each page a bot visits in its steps.")
             setup == BrowserViewerSetup.Plugin(BrowserSetup.MISSING) -> BrowserEmptyCopy("Watch Your Bots Browse",
-                "See the browser a bot is using, live, and take over when it needs you to sign in or enter a code. It needs a small add\u2011on on ${MoreWire.hostPhrase}.")
+                "See the browser a bot is using, live, and take over when it needs you to sign in or enter a code. It needs a small add\u2011on on ${MoreWire.hostPhrase}.",
+                action = BrowserEmptyCopy.Action.INSTALL)
             setup == BrowserViewerSetup.Plugin(BrowserSetup.UPDATE) -> BrowserEmptyCopy("Update Browser Watching",
-                "${MoreWire.hostPhrase.replaceFirstChar { it.uppercase() }} has an older browser add\u2011on from a test build. The new one leaves your bots’ own browser tools alone and needs no Chrome extension.")
-            setup == BrowserViewerSetup.Plugin(BrowserSetup.DRIFT) -> BrowserEmptyCopy("Browser Add-on Is Off",
-                "The browser add\u2011on on ${MoreWire.hostPhrase} switched itself off because Hermes changed under it. Update the add\u2011on to turn it back on.")
+                "${MoreWire.hostPhrase.replaceFirstChar { it.uppercase() }} has an older browser add\u2011on from a test build. The new one leaves your bots’ own browser tools alone and needs no Chrome extension.",
+                action = BrowserEmptyCopy.Action.INSTALL)
+            setup == BrowserViewerSetup.Plugin(BrowserSetup.DRIFT) -> BrowserAddOn.offCopy(watch.health)
             watch.row == null && !watch.listed -> BrowserEmptyCopy("Connecting…", "", waiting = true)
-            watch.row == null -> watch.emptyCopy()
+            watch.row == null -> watch.emptyCopy().let { if (watch.legacy) it.copy(action = BrowserEmptyCopy.Action.UPDATE) else it }
             watch.ended -> BrowserEmptyCopy("Browser Closed", "When $shown opens a web page, you’ll see it here live.")
             !watch.live -> if (watch.link == BrowserLink.STALLED) BrowserEmptyCopy("$shown’s Browser Isn’t Responding", "It may be busy or restarting. HQ keeps trying.", waiting = true)
                 else BrowserEmptyCopy("", if (watch.link == BrowserLink.RECONNECTING) "Reconnecting…" else "Connecting…", waiting = true)
@@ -571,31 +647,38 @@ fun BrowserViewerPage(http: GatewayHttp?, profile: String, name: String, ask: Br
         }
         if (empty != null) {
             val retry: (() -> Unit)? = if (setup is BrowserViewerSetup.Failed) ({ watch.start() }) else null
-            // Not offered for an add-on that switched itself off: reinstalling brings back the same version, still off.
-            val askAction: Pair<String, String>? = ask?.takeIf { !it.cloud }?.let { a ->
-                when (setup) {
-                    BrowserViewerSetup.Plugin(BrowserSetup.MISSING), BrowserViewerSetup.Plugin(BrowserSetup.UPDATE) -> "Ask ${a.helper} to Install It" to MainBotRequest.browserInstall
-                    else -> null
-                }
-            }
+            val action = empty.action
+            // The main bot's request, under the add-on's own install: what upstream offers, for a Hermes that won't
+            // take the add-on from the app. Not for an add-on that switched itself off (reinstalling keeps it off).
+            val askUpdate = action == BrowserEmptyCopy.Action.UPDATE
+            val canAsk = ask != null && !ask.cloud && action != null && setup != BrowserViewerSetup.Plugin(BrowserSetup.DRIFT)
             PageState(empty.title.ifEmpty { empty.body.ifEmpty { "Loading…" } }, empty.body.takeIf { empty.title.isNotEmpty() && it.isNotEmpty() },
                 if (empty.waiting) null else Icons.Filled.Language, spinner = empty.waiting, retry = retry,
-                extra = askAction?.let { (label, prompt) -> {
+                extra = action?.let { a -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Spacer(Modifier.height(16.dp))
-                        net.sitekings.hermeshq.ui.more.GlassTextButton(label, bold = true, tint = HQColors.tint) { askMain(prompt) }
-                        askProblem?.let { Spacer(Modifier.height(8.dp)); Text(it, style = HQType.footnote, color = HQColors.red, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                        GlassTextButton(BrowserAddOnSetup.button(a == BrowserEmptyCopy.Action.UPDATE), tint = HQColors.tint) {
+                            startAddOn(a == BrowserEmptyCopy.Action.UPDATE || setup == BrowserViewerSetup.Plugin(BrowserSetup.UPDATE))
+                        }
+                        if (canAsk) {
+                            Spacer(Modifier.height(10.dp))
+                            GlassTextButton("Ask ${ask!!.helper} to ${if (askUpdate) "Update" else "Install"} It") { askMain(BrowserAddOn.request(askUpdate)) }
+                        }
+                        askProblem?.let { Spacer(Modifier.height(8.dp)); Text(it, style = HQType.footnote, color = HQColors.red, textAlign = TextAlign.Center) }
                     }
                 } })
             return@MorePage
         }
+        watch.dialogToAnswer?.let { d -> PageDialogAlert(d) { choice, text -> watch.answer(d, choice, text) } }
+        if (popupsOffer) PopupsUpdateAlert(onNotNow = { popupsOffer = false }, onUpdate = { popupsOffer = false; startAddOn(true) })
         Column(Modifier.fillMaxSize().imePadding()) {
-            // The address: the site's host, with a lock for https.
+            // The address: the site's host with a lock for https; the whole address while the person edits it.
             val tab = state?.currentTab
-            val site = BrowserAddress.of(tab?.url ?: watch.row?.url)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                if (site.secure) Icon(Icons.Filled.Lock, "Secure", tint = HQColors.label2, modifier = Modifier.size(12.dp).padding(end = 2.dp))
-                Text(site.host.ifEmpty { "Loading…" }, style = HQType.footnote, color = HQColors.label2, maxLines = 1)
+            AddressBar(watch, tab?.url ?: watch.row?.url, onEdit = { typing = false })
+            // A box the page opened, while someone else answers it.
+            state?.dialog?.takeIf { !watch.mine }?.let { d ->
+                Text(d.watchingNotice, style = HQType.footnote, color = HQColors.label, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
             }
             // The bot's question (browser_ask_user), while it still drives.
             val ask = state?.ask ?: watch.row?.ask
@@ -823,4 +906,155 @@ private fun BrowserKeyField(onText: (String) -> Unit, onKey: (String) -> Unit) {
         keyboardActions = KeyboardActions(onSend = { onKey("Enter") }),
         modifier = Modifier.height(1.dp).fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Type in the page" },
     )
+}
+
+/**
+ * The address (upstream `BrowserAddressField`): the site's name centred, a secure site's lock beside it; while in
+ * control a tap edits the whole address, and Go opens what was typed (a URL, a bare host as https, else a web search).
+ * Watching, a tap says how to get control, as a tap on the page does.
+ */
+@Composable
+private fun AddressBar(watch: BrowserWatch, url: String?, onEdit: () -> Unit) {
+    val site = BrowserAddress.of(url)
+    var editing by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(TextFieldValue("")) }
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    if (!watch.mine && editing) editing = false
+    val shape = RoundedCornerShape(12.dp)
+    val box = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 38.dp).clip(shape).background(HQColors.fill3)
+    if (editing) {
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        Row(box.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(
+                field, { field = it },
+                singleLine = true,
+                textStyle = HQType.subheadline.copy(color = HQColors.label),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(HQColors.tint),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { watch.go(field.text); editing = false }),
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxWidth(), Alignment.CenterStart) {
+                        if (field.text.isEmpty()) Text("Search or enter address", style = HQType.subheadline, color = HQColors.label3)
+                        inner()
+                    }
+                },
+                modifier = Modifier.weight(1f).focusRequester(focus)
+                    .onFocusChanged { if (focused && !it.isFocused) editing = false; focused = it.isFocused }
+                    .semantics { contentDescription = "Address" },
+            )
+            Text("Cancel", style = HQType.subheadline, color = HQColors.tintText,
+                modifier = Modifier.clickable(role = Role.Button) { editing = false }.padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+    } else {
+        Row(
+            box.clickable(role = Role.Button) {
+                if (watch.mine) {
+                    val all = watch.view?.currentTab?.url ?: ""
+                    field = TextFieldValue(all, TextRange(0, all.length))
+                    onEdit()
+                    editing = true
+                } else if (!watch.someoneElse && !watch.waiting) watch.say("Tap Take Control to click, scroll and type on this page. Pinch to zoom.")
+            }.semantics { contentDescription = "Address, ${site.host.ifEmpty { "empty" }}" }.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+        ) {
+            if (site.secure) Icon(Icons.Filled.Lock, null, tint = HQColors.label2, modifier = Modifier.size(12.dp).padding(end = 2.dp))
+            Text(site.host.ifEmpty { if (watch.live) "" else "Loading…" }, style = HQType.subheadline, color = HQColors.label, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * A box or "Sign in with…" chooser the page opened (upstream `dialogAlert`). Chrome draws these outside the page, so the
+ * frames never show them: the person holding the browser answers here. Two buttons side by side, more stacked.
+ */
+@Composable
+private fun PageDialogAlert(dialog: BrowserPageDialog, onAnswer: (BrowserPageDialog.Choice, String?) -> Unit) {
+    val choices = dialog.choices
+    var text by remember(dialog.id) { mutableStateOf(dialog.defaultText ?: "") }
+    val cancel = choices.firstOrNull { it.cancel }
+    androidx.compose.ui.window.Dialog(onDismissRequest = { cancel?.let { onAnswer(it, null) } }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        val shape = RoundedCornerShape(32.dp)
+        Column(
+            Modifier.padding(horizontal = 36.dp).width(300.dp).clip(shape).background(net.sitekings.hermeshq.ui.kit.HQMenuColors.plate)
+                .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 16.dp).semantics { contentDescription = "Page dialog" },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(dialog.heading, style = HQType.headline, color = HQColors.label, textAlign = TextAlign.Center)
+            dialog.body?.let { Spacer(Modifier.height(6.dp)); Text(it, style = HQType.subheadline, color = HQColors.label, textAlign = TextAlign.Center) }
+            if (dialog.kind == BrowserPageDialog.Kind.PROMPT) {
+                Spacer(Modifier.height(12.dp))
+                BasicTextField(text, { text = it }, singleLine = true, textStyle = HQType.body.copy(color = HQColors.label),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(HQColors.tint),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { choices.firstOrNull { it.withText }?.let { onAnswer(it, text) } }),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(HQColors.fill3).padding(horizontal = 10.dp, vertical = 8.dp)
+                        .semantics { contentDescription = "Answer" })
+            }
+            Spacer(Modifier.height(18.dp))
+            @Composable fun button(c: BrowserPageDialog.Choice, modifier: Modifier) {
+                Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(HQColors.fill3)
+                    .clickable(role = Role.Button) { onAnswer(c, if (c.withText) text else null) }.padding(horizontal = 12.dp, vertical = 8.dp), Alignment.Center) {
+                    Text(c.title, style = if (c.cancel) HQType.body else HQType.headline, textAlign = TextAlign.Center,
+                        color = if (c.destructive) HQColors.red else if (c.cancel) HQColors.label else HQColors.tintText)
+                }
+            }
+            if (choices.size <= 2) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                choices.forEach { button(it, Modifier.weight(1f)) }
+            } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { button(it, Modifier.fillMaxWidth()) }
+            }
+        }
+    }
+}
+
+/** An add-on older than 3.7 can't send the page's popups: said once per add-on version when control is taken. */
+@Composable
+private fun PopupsUpdateAlert(onNotNow: () -> Unit, onUpdate: () -> Unit) {
+    net.sitekings.hermeshq.ui.kit.HQAlertDialog(
+        onDismissRequest = onNotNow,
+        title = { Text("Update the Browser Add-on?") },
+        text = { Text("Sign-in windows and boxes a page pops up, like “Sign in with Google” or “Leave this page?”, can show here once the browser add\u2011on on ${MoreWire.hostPhrase} is updated. Until then they stay out of sight. Hermes can update it; this closes the browser and Hermes restarts for a moment.") },
+        dismissButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onNotNow) { Text("Not Now") } },
+        confirmButton = { net.sitekings.hermeshq.ui.kit.HQAlertButton(onUpdate) { Text("Update") } },
+    )
+}
+
+/** The add-on's install or update, step by step, and the request to copy when Hermes won't take it from the app. */
+@Composable
+private fun AddOnProgress(
+    phase: BrowserAddOnSetup.Phase, update: Boolean, onCopy: () -> Unit, onDone: () -> Unit,
+    ask: ((String) -> Unit)? = null, helper: String = "", problem: String? = null,
+) {
+    val (title, line) = BrowserAddOnSetup.words(phase)
+    val working = phase == BrowserAddOnSetup.Phase.Checking || phase == BrowserAddOnSetup.Phase.Installing || phase is BrowserAddOnSetup.Phase.Done
+    PageState(title, line, if (working || phase is BrowserAddOnSetup.Phase.Restart) null else Icons.Filled.Language,
+        spinner = working || phase is BrowserAddOnSetup.Phase.Restart,
+        extra = {
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (phase) {
+                    is BrowserAddOnSetup.Phase.Refused -> {
+                        if (ask != null) GlassTextButton("Ask $helper to ${if (update) "Update" else "Install"} It", tint = HQColors.tint) { ask(BrowserAddOn.request(update)) }
+                        GlassTextButton("Copy Request", tint = if (ask == null) HQColors.tint else HQColors.label, onClick = onCopy)
+                        GlassTextButton("Done", onClick = onDone)
+                    }
+                    is BrowserAddOnSetup.Phase.Restart, is BrowserAddOnSetup.Phase.TimedOut -> {
+                        if (ask != null) GlassTextButton("Ask $helper to Restart Hermes", tint = HQColors.tint) {
+                            ask(net.sitekings.hermeshq.settings.MainBotRequest.restartPrompt("Watch Browser", BrowserAddOn.NAME, helper))
+                        }
+                        if (phase is BrowserAddOnSetup.Phase.TimedOut) GlassTextButton("Done", onClick = onDone)
+                    }
+                    is BrowserAddOnSetup.Phase.NotOut -> GlassTextButton("Done", onClick = onDone)
+                    else -> Unit
+                }
+            }
+            problem?.let { Spacer(Modifier.height(8.dp)); Text(it, style = HQType.footnote, color = HQColors.red, textAlign = TextAlign.Center) }
+            if (phase is BrowserAddOnSetup.Phase.Refused) {
+                Spacer(Modifier.height(12.dp))
+                Text(if (update) "Or on that computer: hermes plugins update ${BrowserAddOn.NAME}, then restart Hermes."
+                    else "Or on that computer: hermes plugins install ${BrowserAddOn.SOURCE} --enable, then restart Hermes.",
+                    style = HQType.footnote, color = HQColors.label2, textAlign = TextAlign.Center)
+            }
+        })
 }

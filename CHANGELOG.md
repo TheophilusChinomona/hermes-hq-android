@@ -8,6 +8,30 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Changed
+- Bots and Sessions now show the app backdrop behind inset cards, with roomier controls, a brighter working ring and a clearer selected tab.
+### Added
+- All Gateways Together now tells you when a reply finishes on one of your other gateways: a banner in the app, or an
+  alert when HQ is in the background, naming that gateway. Tapping it switches to that gateway and opens the chat there.
+  Other gateways' group chats also show in the merged Bots list, and opening one switches to its gateway first. Muting
+  a bot now applies to that gateway only, and each gateway's saved lists on this phone are kept fully apart.
+### Added
+- Bot Screen and Watch Browser catch up with the iPhone. The Bot Screen asks for the compact Tight and JPEG pictures,
+  so a live screen loads faster on a slow link; on a Mac it waits for the Mac helper's word that the pointer and keyboard
+  work before Take Control (and says when the Mac is locked or a password field blocks typing); and if HQ closed while
+  you were in control, the screen says "You were in control" with Resume Control and Give Back. In Watch Browser, tap
+  the address while in control to go to a page or search, answer a page's alerts, questions, "Leave this page?" boxes
+  and "Sign in with…" account choices, and install or update the browser add-on right from Watch Browser. Tile widgets
+  on the Home Screen now refresh in the background about every 30 minutes, on Wi-Fi or mobile data and never on low
+  battery.
+### Added
+- Favorite and recent models, as on the iPhone. Star any model in All Models (Favorites lead the list, and a tap on a
+  provider's heading folds it); the chat's title menu offers your favorites in one tap, and Thinking & Controls lists
+  every favorite, a star for the chat's model and your recent models. Favorites, folded providers, model presets and
+  Hermes Desktop's model lists sync with Hermes Desktop and the Webapp (and your other devices) on gateways that offer
+  them, per gateway. Settings › Chat adds Favorites Wait for Models and Clear Favorite & Recent Models…, and Settings ›
+  Models adds Tile Model: a default and a fallback model for every tile's updates, plus a Model choice in each tile's
+  Updates menu.
 ### Added
 - More of Settings, as on the iPhone. A connector's tools each get a level (Always allow, Auto-review, Needs approval
   or Blocked) where the Hermes HQ add-on enforces them. "Ask <main bot> to Restart Hermes" (Proactivity) and "Ask

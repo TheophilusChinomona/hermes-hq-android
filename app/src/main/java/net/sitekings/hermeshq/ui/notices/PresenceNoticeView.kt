@@ -109,7 +109,7 @@ fun BoxScope.PresenceNoticeHost(model: AppModel) {
     state.watching.collectAsState().value?.let { a ->
         Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background)) {
             if (a.screen) net.sitekings.hermeshq.screen.BotScreenPage(model.connection, a.profile, a.name) { state.watching.value = null }
-            else net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection?.http, a.profile, a.name, net.sitekings.hermeshq.settings.MainBotRequest.browserAsk(model, askScope)) { state.watching.value = null }
+            else net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection, a.profile, a.name, net.sitekings.hermeshq.settings.MainBotRequest.browserAsk(model, askScope)) { state.watching.value = null }
         }
     }
 }

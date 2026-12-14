@@ -73,7 +73,7 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 | Keyboard Shortcuts › Dictate with Hermes | key recorder | `hqn.dictationShortcut` | N/A (a hardware-keyboard `UIKeyCommand`. Android phones rarely have one, and the composer is owned elsewhere) |
 | Startup & Models › Reopen Last Chat on Launch | toggle | `display.resume_last_session` via `PUT /api/config`; cache `launchChat.resume.<account>`; chat `launchChat.chat.<account>` | Done. Partial: no crash marker, and the chat reopens over the list it came from only for chats on the stack |
 | Startup & Models › In-App Tips | toggle | `hqn.inAppTips` | Done |
-| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Missing (no model favorites on Android) |
+| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Done (`models/ModelPrefs.kt`; favourites, recents and presets per gateway, synced over `/api/ui-preferences` by `models/UiPreferencesSync.kt`) |
 | Inline Embeds, Text Direction, Chat Font, Vibe Hearts | menu / toggle | local, `desktop.font_family` | Done (upstream rows from its desktop parity) |
 
 ## Sounds & Haptics, Notifications, Device Access
@@ -82,7 +82,7 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 |---|---|---|---|
 | Completion Sound / Sound (14 presets) / Haptics | toggle / nav / toggle | `hqn.completionSound*`, `hqn.haptics` | Done |
 | Power Saver | menu | local | Done |
-| Notifications page | toggles | push add-on | Done (Android's own Stay Connected) |
+| Notifications page | toggles | push add-on | Done (Android's own Stay Connected). With Show All Gateways Together, replies that finish on another gateway peek in the app or alert, named for that gateway; a tap switches there first (no Reply button on those alerts) |
 | Device Access | rows | system permissions | Done |
 
 ## Gateway pages (ConfigCatalog)
@@ -96,7 +96,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Models › Fallback Models | list | `fallback_providers` | Done, per bot |
 | Models › Auxiliary Models | rows | `/api/model/auxiliary` | Done, per bot |
 | Models › Mixture of Agents | editor | `GET/PUT /api/model/moa`, `/api/model/options?explicit_only=1` | Done (`MixtureOfAgents.kt`, per bot) |
-| Models › Tile Model | page | app-side + cron | Missing |
+| Models › Tile Model | page | app-side + cron | Done (`TileModelPage.kt`, `models/TileModels.kt`; Default and Fallback put on every tile job with `PUT /api/cron/jobs/<id>`, a tile’s own pick under Updates › Model). Partial: no Tile Activity section or Pause All Tile Updates, and a tile’s Model menu offers favourites and recents but no Other Model… chooser |
 | Replies & Attachments › Personality, Time Zone, Reasoning Blocks, Question Timeout, Image Attachments | choice / switch / number | `display.personality`, `timezone`, `display.show_reasoning`, `agent.clarify_timeout`, `agent.image_input_mode` | Done |
 | Memory › Persistent Memory (5 rows), Context & Compression (7 rows) | switch / number / choice / percent | `memory.*`, `context.engine`, `compression.*`, `auxiliary.compression.timeout` | Done |
 | Workspace › Projects, Shell, Files | text / switch / list / choice / number | `terminal.cwd`, `desktop.repo_scan_*`, `terminal.persistent_shell`, `terminal.env_passthrough`, `code_execution.mode`, `file_read_max_chars` | Done |
@@ -167,7 +167,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Brain › Context Window, Fallback Models, Auxiliary Models, Subagents | nav | per-bot config | Done |
 | Brain › Skills, Instructions (SOUL) | nav | capabilities, SOUL | Done |
 | Chats › Bot Chat, 3 recent, New Chat, Mark Bot Chat as Read | rows | `session.*`, unread store | Done, with "All Chats with <bot>" (the row menu's View Sessions) and Mark as Read / Mark as Unread |
-| Settings › Notifications › Mute Notifications | menu | `AlertPrefs` per-bot mutes (the row menu's store) | Done (Off, 1 Hour, 8 Hours, 1 Week, Always; a timed mute shows "Until …"). On this phone only, as on iOS |
+| Settings › Notifications › Mute Notifications | menu | `AlertPrefs` per-bot mutes (the row menu's store) | Done (Off, 1 Hour, 8 Hours, 1 Week, Always; a timed mute shows "Until …"). On this phone only, kept per gateway as on iOS (a bot muted on one gateway is not muted on another; it also quiets that gateway's All Gateways Together alerts) |
 | Settings › Talk › Voice | nav | per-bot `tts.*`, `voice.auto_tts` | Done (`BotVoice`: the bot's own config page with only the chosen provider's keys) |
 | Settings › Bot colour | picker | `hqn.botMessageColour.*` | Done |
 | Settings › Organize › Pinned, Show in Bots, Section (+ New Section…) | toggle / menu | `profiles.configure` ui_meta | Done |
@@ -176,8 +176,8 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Settings › Delete Bot | destructive | `ProfilesController.delete` | Done (`DeleteProfileDialog`; not for the default bot) |
 | Footer "Bot ID <id> · <gateway>" | text | — | Done |
 | Edit Bot (title, description), Edit Head | sheet | `profiles.configure` | Done. Edit Head's themes: Shapes, Robot, Dots, Orb, Pixel and Emoji are Done (`ui/heads/ThemeHeadSvg.kt` + `SvgMini.kt`, drawn plain with blink and look-about motion; theme grid, per-theme parts, colours, Antenna/Ears/Tile/Eyes/Remix; saved to the profile config). Matrix is Missing (its LED renderer is not ported; a Matrix head shows the default Shapes head and opens as Shapes) |
-| Bot Screen (row menu View / Watch Screen / Latest Screenshots, header tile) | page | `display.status`/`start`/`observe`, `/api/display/ws` (RFB 3.8), session messages | Done (`screen/`): live picture with pinch zoom, install / start / reconnect states, Latest Screenshots fallback; control via `display.lease.acquire`/`release` (Take Control, Give Back, End Their Control, trackpad pointer, two-finger wheel, keys and modifiers, paste). Missing: Tight/JPEG encodings, Mac helper input check, keeping a hold across relaunch |
-| Watch Browser (row menu More › Watch Browser) | page | `/api/plugins/hermes-hq-browser` (`/health`, `/activity`, `/bots`, `/sessions/<id>/watch`; legacy `dispatch-browser`) | Done (`browser/`): live page, why-no-browser states, Take Control / Give Back, trackpad, typing, back / forward / reload, copy / paste / select all, tabs and Follow, the bot's ask. Missing: address editing, page dialogs and choices, updating an add-on that switched itself off (installing it: Ask <main> to Install It) |
+| Bot Screen (row menu View / Watch Screen / Latest Screenshots, header tile) | page | `display.status`/`start`/`observe`, `/api/display/ws` (RFB 3.8), session messages | Done (`screen/`): live picture with pinch zoom, install / start / reconnect states, Latest Screenshots fallback; control via `display.lease.acquire`/`release` (Take Control, Give Back, End Their Control, trackpad pointer, two-finger wheel, keys and modifiers, paste); Tight (Fill, JPEG, Basic copy / palette / gradient, four zlib streams) and JPEG encodings; the Mac helper's input check (`/api/plugins/hermes-hq-screen/health`, legacy `dispatch-screen`: Take Control waits for `control` + `tcc.events`, locked and secure-input notes); a hold kept across relaunch (saved per gateway and bot for 24 h: "You were in control", Resume Control, Give Back by the saved id, reclaimed after a reconnect). Missing: Enable Screen Control (the screen setup sheet with Hermes) |
+| Watch Browser (row menu More › Watch Browser) | page | `/api/plugins/hermes-hq-browser` (`/health`, `/activity`, `/bots`, `/sessions/<id>/watch`; legacy `dispatch-browser`) | Done (`browser/`): live page, why-no-browser states, Take Control / Give Back, trackpad, typing, back / forward / reload, copy / paste / select all, tabs and Follow, the bot's ask. address editing (Go: URL, bare host as https, else a web search), page dialogs and choices (alert / confirm / prompt / leave / account chooser / sign-in, answered with `answer`; watchers told), installing or updating the add-on (`plugins.manage install` on the main profile, then the owner restarts Hermes while `/health` is watched; the main bot's request to copy when Hermes won't take it; the popups update offered once per version). the main bot asked from its chat when Hermes won’t take the add-on or needs a restart (“Ask <main> to Install It / Restart Hermes”, `settings/MainBotRequest.kt`), or the request copied. Browser Use Cloud is in Settings › Browser |
 
 ## Capabilities (App/Capabilities, HermesKit/Store/CapabilitiesStore+More) → `settings/bots/Capabilities*.kt`
 

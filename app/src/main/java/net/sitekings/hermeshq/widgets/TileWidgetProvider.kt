@@ -17,13 +17,18 @@ import net.sitekings.hermeshq.R
 /**
  * [tile-widgets] The Tile widget (upstream TalkActivityWidget/TileWidget.swift): the chosen tile's picture, or a quiet
  * state ("Open HQ", "No Tiles Yet", "Tile Removed", "<bot> · Drawn when you open HQ"). A tap opens HQ on that tile.
- * It only reads the store; HQ writes it while on screen (TileWidgetWriter).
+ * It only reads the store; HQ writes it while on screen (TileWidgetWriter) and in the background (TileWidgetRefresh).
  */
 class TileWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val store = TileWidgetStore(context)
         ids.forEach { manager.updateAppWidget(it, views(context, store, it)) }
+        TileWidgetRefresh.schedule(context) // also after a reboot: the launcher sends an update then
     }
+
+    override fun onEnabled(context: Context) = TileWidgetRefresh.schedule(context)
+
+    override fun onDisabled(context: Context) = TileWidgetRefresh.cancel(context)
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle?) {
         manager.updateAppWidget(id, views(context, TileWidgetStore(context), id))
@@ -32,6 +37,7 @@ class TileWidgetProvider : AppWidgetProvider() {
     override fun onDeleted(context: Context, ids: IntArray) {
         val store = TileWidgetStore(context)
         ids.forEach(store::forget)
+        TileWidgetRefresh.schedule(context)
     }
 
     companion object {

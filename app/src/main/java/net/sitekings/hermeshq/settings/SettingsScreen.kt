@@ -1,5 +1,8 @@
 package net.sitekings.hermeshq.settings
 
+import net.sitekings.hermeshq.models.TileModelSettings
+import net.sitekings.hermeshq.models.TileModels
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -116,6 +119,7 @@ internal sealed class SettingsRoute {
     data object ChatTextSize : SettingsRoute()
     data object ChatsUnderBots : SettingsRoute()
     data object Moa : SettingsRoute()
+    data object TileModel : SettingsRoute()
     data object ChatBubbles : SettingsRoute()
     data object Backgrounds : SettingsRoute()
     data class Section(val id: String) : SettingsRoute()
@@ -196,7 +200,8 @@ fun SettingsScreen(model: AppModel, hooks: SettingsHooks = SettingsHooks(), onCl
         SettingsRoute.Keys -> if (api != null) KeysScreen(api, onBack = ::pop) else NotConnected("Keys", ::pop)
         SettingsRoute.Providers -> if (api != null) ProvidersPage(api, onKeys = { open(SettingsRoute.Keys) }, onBack = ::pop, conn = conn) else NotConnected("Providers", ::pop)
         SettingsRoute.Billing -> if (conn != null) BillingPage(conn, onBack = ::pop) else NotConnected("Billing", ::pop)
-        SettingsRoute.Models -> ModelsPage(picker, ::open, onBack = ::pop)
+        SettingsRoute.Models -> ModelsPage(picker, ::open, onBack = ::pop, tileModel = conn?.http?.account?.key?.let { TileModelSettings(LocalContext.current, it).defaultModel.let(TileModels::defaultValue) })
+        SettingsRoute.TileModel -> if (api != null) TileModelPage(model, api, onBack = ::pop) else NotConnected("Tile Model", ::pop)
         SettingsRoute.MainModel -> {
             val roster by model.roster.collectAsState()
             if (scopedApi != null && scopedStore != null) {
@@ -397,13 +402,15 @@ private fun GatewayCard(conn: GatewayConnection?, bots: Int, version: String?, o
 
 /** Settings › Models (per bot: the picker on top, SettingsBotScope): the main model, then its other model pages. */
 @Composable
-private fun ModelsPage(picker: @Composable () -> Unit, open: (SettingsRoute) -> Unit, onBack: () -> Unit) {
+private fun ModelsPage(picker: @Composable () -> Unit, open: (SettingsRoute) -> Unit, onBack: () -> Unit, tileModel: String? = null) {
     SettingsPage("Models", onBack) {
         item(key = "scope") { picker() }
-        group("main", footer = "Models for the selected bot.") {
+        group("main", footer = if (tileModel != null) "Models for the selected bot. Tile Model applies to all bots on this gateway." else "Models for the selected bot.") {
             NavRow("Main Model") { open(SettingsRoute.MainModel) }
             listOf(ConfigCatalog.contextWindow, ConfigCatalog.fallback, ConfigCatalog.auxiliary).forEach { p -> NavRow(p.title) { open(SettingsRoute.Config(p)) } }
             NavRow("Mixture of Agents") { open(SettingsRoute.Moa) }
+            // [tile-models] Per gateway account, not per bot.
+            if (tileModel != null) NavRow("Tile Model", tileModel) { open(SettingsRoute.TileModel) }
         }
     }
 }
@@ -481,7 +488,8 @@ internal object SettingsSearch {
         }
         val models = listOf(ConfigCatalog.contextWindow, ConfigCatalog.fallback, ConfigCatalog.auxiliary)
             .map { Hit(it.title, "Models & Providers › Models", SettingsRoute.Config(it)) } +
-            listOf(Hit("Mixture of Agents", "Models & Providers › Models", SettingsRoute.Moa), Hit("Diagnostics", "About", SettingsRoute.Diagnostics),
+            listOf(Hit("Mixture of Agents", "Models & Providers › Models", SettingsRoute.Moa), Hit("Tile Model", "Models & Providers › Models", SettingsRoute.TileModel),
+            Hit("Favorites Wait for Models", "App › Chat", SettingsRoute.Chat), Hit("Clear Favorite & Recent Models", "App › Chat", SettingsRoute.Chat), Hit("Diagnostics", "About", SettingsRoute.Diagnostics),
                 Hit("Tabs", "App › Appearance", SettingsRoute.TabOrder), Hit("App Icon", "App › Appearance", SettingsRoute.AppIcon),
                 Hit("Reopen Last Chat on Launch", "App › Chat", SettingsRoute.Chat))
         return app + hermes + sections + models

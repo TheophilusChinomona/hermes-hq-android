@@ -1050,6 +1050,9 @@ class ChatSession(
         data class Failed(val message: String) : SwitchResult()
     }
 
+    /** [recents] Told after a switch went through: the (provider, model) left and the one picked. */
+    var onModelSwitched: ((before: Pair<String, String>, after: Pair<String, String>) -> Unit)? = null
+
     /** `config.set model` on this chat's session (applies to this chat only); an expensive model asks first. */
     suspend fun switchModel(model: String, provider: String, confirmed: Boolean = false): SwitchResult {
         val label = ModelNames.pillLabel(model)
@@ -1071,12 +1074,14 @@ class ChatSession(
                     model = before.copy(model = model, provider = provider.ifBlank { before.provider }),
                     switchNotice = if (deferred) "$label will be used for your next message." else "Model changed to $label.",
                 )
+                onModelSwitched?.invoke(before.provider to before.model, provider.ifBlank { before.provider } to model)
                 SwitchResult.Done
             }
         } catch (e: Exception) {
             val msg = (e as? GatewayError)?.friendly ?: e.message ?: "Couldn’t switch models."
             if (msg.contains("busy", ignoreCase = true)) {
                 _state.value = _state.value.copy(switchNotice = "$label will be used for your next message.")
+                onModelSwitched?.invoke(before.provider to before.model, provider.ifBlank { before.provider } to model)
                 SwitchResult.Done
             } else {
                 _state.value = _state.value.copy(switchNotice = null)

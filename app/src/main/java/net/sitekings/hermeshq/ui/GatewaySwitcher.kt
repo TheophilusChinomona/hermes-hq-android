@@ -146,7 +146,7 @@ internal fun GatewaySwitcherMenu(
         asking = (switchingTo?.let { "Switch to $it?" } ?: "Add a Gateway?") to go
     }
 
-    Box(Modifier.padding(start = 20.dp)) {
+    Box {
         Row(
             Modifier.heightIn(min = 28.dp).tap { open = true; onOpened() }
                 .semantics {
@@ -159,7 +159,8 @@ internal fun GatewaySwitcherMenu(
                 Box(Modifier.size(7.dp).clip(CircleShape).background(HQColors.tint))
                 Spacer(Modifier.width(5.dp))
             }
-            Text(currentTitle, style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(currentTitle, style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false))
             Spacer(Modifier.width(3.dp))
             Icon(Icons.Rounded.KeyboardArrowDown, null, tint = HQColors.label2, modifier = Modifier.size(16.dp))
         }

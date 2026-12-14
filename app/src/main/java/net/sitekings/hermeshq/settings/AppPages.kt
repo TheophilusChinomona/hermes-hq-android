@@ -68,6 +68,10 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
     val config = store?.state?.collectAsState()?.value?.config
     var pick by remember { mutableStateOf<String?>(null) }
     val behaviour = rememberChatBehaviourUi()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var waitForModels by remember { mutableStateOf(net.sitekings.hermeshq.models.ModelPrefs.waitForModels(context)) }
+    val modelAccount = model.connection?.http?.account?.key
+    var modelsCleared by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(store) { store?.load() }
     // Reopen Last Chat on Launch reads this phone's copy at launch, before the gateway answers.
     LaunchedEffect(config) { val key = model.connection?.http?.account?.key; if (config != null && key != null) prefs.setResumeLastChat(key, LaunchChat.resumeFrom(config)) }
@@ -109,11 +113,24 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
                 }
             }
             SwitchRow("In-App Tips", tips) { prefs.setInAppTips(it) }
+            // [ghost-stars] Favorites Wait for Models and Clear Favorite & Recent Models… (upstream ChatSettingsPage).
+            SwitchRow("Favorites Wait for Models", waitForModels) { on -> waitForModels = on; net.sitekings.hermeshq.models.ModelPrefs.setWaitForModels(context, on) }
+            if (modelAccount != null) ActionRow("Clear Favorite & Recent Models…") { pick = "clear-models" }
         }
+        modelsCleared?.let { item(key = "models-cleared") { SectionFooter(it) } }
     }
 
     behaviour.dialogs()
     when (pick) {
+        "clear-models" -> modelAccount?.let { key ->
+            val modelPrefs = net.sitekings.hermeshq.models.ModelPrefs.get(context, key)
+            ConfirmDialog(
+                "Clear Favorite & Recent Models?", net.sitekings.hermeshq.models.ModelPrefs.clearMessage(modelPrefs.favorites.size, modelPrefs.recents.size), "Clear",
+                destructive = true,
+                onConfirm = { modelPrefs.clearFavoritesAndRecents(); modelsCleared = "Favorite and recent models cleared."; pick = null },
+                onDismiss = { pick = null },
+            )
+        }
         "files" -> ChoiceDialog("File Changes", FileChangesLook.entries.map { it.raw to it.label }, files.raw,
             onPick = { v -> prefs.setFileChanges(FileChangesLook.from(v)); pick = null }, onDismiss = { pick = null })
         "direction" -> ChoiceDialog("Text Direction", TextDirection.entries.map { it.raw to it.label }, direction.raw,

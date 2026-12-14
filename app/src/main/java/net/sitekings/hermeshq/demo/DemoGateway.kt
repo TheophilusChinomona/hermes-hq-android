@@ -252,6 +252,8 @@ class DemoGateway {
                     })
                 })
             } else notAvailable()
+            // [ui-prefs-sync] Hermes Desktop's ui-preferences store, starring two invented demo models.
+            path == "/api/ui-preferences" -> DemoUiPrefs.answer(method, body)
             path == "/api/model/options" -> 200 to JsonObject(
                 HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS).asObj()!! + ("model" to JsonPrimitive(bot.model)) + ("provider" to JsonPrimitive(bot.provider))
             )
@@ -809,6 +811,29 @@ class DemoGateway {
                 MessageDigest.isEqual(password.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
             if (!matches) throw GatewayError("bad-credentials", "That username or password isn’t right.")
             return account()
+        }
+    }
+}
+
+/** [ui-prefs-sync] The demo's `GET`/`PATCH /api/ui-preferences`: one store in memory, its revision counting each write. */
+internal object DemoUiPrefs {
+    private var revision = 1
+    private val values = linkedMapOf(
+        "hermes.desktop.favorite-models" to """["anthropic::claude-opus-4.5","openrouter::x-ai/grok-4"]""",
+    )
+
+    fun answer(method: String, body: JsonObject): Pair<Int, JsonElement> = synchronized(this) {
+        if (method == "PATCH") {
+            val patch = body["values"] as? JsonObject ?: return 400 to buildJsonObject { put("detail", "values required") }
+            for ((k, v) in patch) {
+                val text = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
+                if (text == null) values.remove(k) else values[k] = text
+            }
+            revision++
+        }
+        200 to buildJsonObject {
+            put("exists", true); put("generation", "demo"); put("revision", revision)
+            put("values", JsonObject(values.mapValues { JsonPrimitive(it.value) }))
         }
     }
 }

@@ -6,7 +6,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
@@ -15,6 +17,9 @@ import net.sitekings.hermeshq.model.Bot
 import net.sitekings.hermeshq.model.parseRoster
 import net.sitekings.hermeshq.net.GatewayAccount
 import net.sitekings.hermeshq.net.GatewayConnection
+import net.sitekings.hermeshq.net.GatewayEvent
+import net.sitekings.hermeshq.groups.HostedRoom
+import net.sitekings.hermeshq.groups.HostedRooms
 
 // [all-gateways] Secondary gateways kept alive beside the gateway in use while All Gateways Together is on (iOS
 // MultiGatewayPool.swift). Each holds its own socket, made from that gateway's own saved sign-in, and its own roster;
@@ -34,6 +39,11 @@ interface SecondaryLink {
     fun stop()
     /** The gateway's full `profiles.list`. */
     suspend fun profiles(): JsonElement
+    /** What the gateway announces over this socket (turn ends, `groups.changed`). */
+    val events: Flow<GatewayEvent> get() = emptyFlow()
+    /** One call over this socket (the group chats' reads). */
+    suspend fun call(method: String, params: JsonObject, timeoutMs: Long): JsonElement =
+        throw UnsupportedOperationException(method)
 }
 
 /** The real link: a [GatewayConnection] that never offers to answer approvals (those stay with the gateway in use). */
@@ -45,6 +55,8 @@ class ConnectionLink(private val connection: GatewayConnection) : SecondaryLink 
     override fun resume() = connection.resume()
     override fun stop() = connection.stop()
     override suspend fun profiles(): JsonElement = connection.call("profiles.list", JsonObject(emptyMap()), 120_000)
+    override val events: Flow<GatewayEvent> get() = connection.events
+    override suspend fun call(method: String, params: JsonObject, timeoutMs: Long): JsonElement = connection.call(method, params, timeoutMs)
 }
 
 /** One saved gateway that isn't in use, tracked by [MultiGatewayPool]. */
@@ -61,6 +73,10 @@ class SecondaryGatewayContext(
     private val saveRoster: (GatewayAccount, String) -> Unit,
     /** This phone's unread dots for this gateway's bots. */
     private val unreadOf: (GatewayAccount, List<Bot>) -> Set<String>,
+    /** A turn ended on this gateway's socket (`message.complete` or `error`): the account, the frame, its profile, its bot. */
+    private val onTurnEnd: (GatewayAccount, GatewayEvent, String, Bot?) -> Unit = { _, _, _, _ -> },
+    /** This gateway's group chats, read over its own socket (null: none, as in tests). */
+    private val makeRooms: (SecondaryLink, CoroutineScope, () -> List<String>) -> HostedRooms? = { _, _, _ -> null },
 ) {
     /** The saved gateway, refreshed when its saved copy changes (the key never does). */
     @Volatile var account: GatewayAccount = account
@@ -85,7 +101,12 @@ class SecondaryGatewayContext(
         private set
 
     val bots: List<Bot> get() = GatewayPoolPolicy.settledBots(liveBots, cachedBots)
-    val unreadCount: Int get() = bots.count { it.profile in unread && !it.meta.hidden }
+    val unreadCount: Int get() = bots.count { it.profile in unread && !it.meta.hidden } + rooms.count { it.unread }
+
+    private var liveRooms: HostedRooms? = null
+    /** Last rooms its socket listed, so a dropped socket keeps the gateway's group chats in the merged list. */
+    @Volatile var rooms: List<HostedRoom> = emptyList()
+        private set
     val hasLiveLink: Boolean get() = link != null
 
     fun attachLive(next: SecondaryLink, active: Boolean) {
@@ -95,7 +116,20 @@ class SecondaryGatewayContext(
         linkState = next.link.value
         updateStatus()
         liveJobs += scope.launch { next.link.collect { linkChanged(it) } }
-        liveJobs += scope.launch { next.readyCount.collect { if (it > 0) refresh() } }
+        liveJobs += scope.launch { next.readyCount.collect { if (it > 0) { refresh(); liveRooms?.takeIf { bots.isNotEmpty() }?.connectionReady() } } }
+        // [all-gateways] A turn that ends on this gateway: an alert or a peek named for it (never one for the gateway in use).
+        liveJobs += scope.launch {
+            next.events.collect { e ->
+                if (e.type != "message.complete" && e.type != "error") return@collect
+                val profile = (e.payload["profile"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?.trim()?.takeIf { it.isNotEmpty() } ?: "default"
+                onTurnEnd(this@SecondaryGatewayContext.account, e, profile, bots.firstOrNull { it.profile == profile })
+            }
+        }
+        makeRooms(next, scope) { bots.map { it.profile } }?.let { r ->
+            liveRooms = r
+            liveJobs += scope.launch { r.rooms.collect { all -> if (liveRooms === r) { rooms = all.values.toList(); onUpdate() } } }
+        }
         // The roster again every minute while HQ is in front (the gateway in use reads every 30 s).
         liveJobs += scope.launch { while (true) { delay(ROSTER_EVERY_MS); if (this@SecondaryGatewayContext.active) refresh() } }
         this.active = active
@@ -119,6 +153,7 @@ class SecondaryGatewayContext(
                 if (bots.isNotEmpty()) cachedBots = bots
                 saveRoster(account, json.toString())
                 unread = unreadOf(account, bots)
+                liveRooms?.refresh()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -148,6 +183,7 @@ class SecondaryGatewayContext(
     fun stopLive() {
         liveJobs.forEach { it.cancel() }; liveJobs.clear()
         rosterJob?.cancel(); rosterJob = null
+        liveRooms?.shutdown(); liveRooms = null
         link?.stop()
         link = null
         linkState = null
@@ -198,7 +234,11 @@ class MultiGatewayPool(
     private val cachedBots: (GatewayAccount) -> List<Bot>,
     private val saveRoster: (GatewayAccount, String) -> Unit,
     private val unreadOf: (GatewayAccount, List<Bot>) -> Set<String>,
+    private val makeRooms: (SecondaryLink, CoroutineScope, () -> List<String>) -> HostedRooms? = { _, _, _ -> null },
 ) {
+    /** [all-gateways] A turn ended on a pooled gateway (AppModel turns it into an alert or a peek). */
+    @Volatile var onTurnEnd: (GatewayAccount, GatewayEvent, String, Bot?) -> Unit = { _, _, _, _ -> }
+
     var isSleepingCloud: (String) -> Boolean = { net.sitekings.hermeshq.cloud.CloudCopy.isCloud(it) && CloudSleepTracker.isSleeping(it) }
 
     private val contexts = LinkedHashMap<String, SecondaryGatewayContext>()
@@ -249,6 +289,7 @@ class MultiGatewayPool(
                     onUpdate = ::notifyChanged,
                     onAuthParked = { key -> synchronized(contexts) { parkedAuth += key }; notifyChanged() },
                     saveRoster = saveRoster, unreadOf = unreadOf,
+                    onTurnEnd = { a, e, p, b -> onTurnEnd(a, e, p, b) }, makeRooms = makeRooms,
                 ).also { synchronized(contexts) { contexts[account.key] = it } }
             }
             if (dial && !ctx.hasLiveLink) ctx.attachLive(makeLink(account, ctx.scope), active)

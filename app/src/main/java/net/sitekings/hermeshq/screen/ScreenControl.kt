@@ -11,18 +11,25 @@ object ControlWords {
     const val TAKE = "Take Control"
     const val GIVE = "Give Back"
     const val END_OTHER = "End Their Control"
+    /** A hold this phone lost track of (docs/spec/3x-screen.md §5.8). */
+    const val RESUME = "Resume Control"
     const val SHOW_KEYBOARD = "Show Keyboard"
     const val HIDE_KEYBOARD = "Hide Keyboard"
     const val NOTHING_TO_PASTE = "There’s no text to paste."
     const val BROWSER_GESTURES = "Drag anywhere to move the pointer. Tap to click. Hold or double-tap and drag to grab and slide. Two fingers scroll; pinch to zoom."
     const val SCREEN_GESTURES = "Drag anywhere to move · Tap to click at the cursor · Hold then move to drag · Hold to right-click · Two fingers scroll · Pinch to zoom"
+    const val HELD_NOTE = "You were in control of this screen. $RESUME, or give it back to the bot."
     const val OTHER_NOTE = "Another viewer has control. $END_OTHER gives it back to the bot."
     const val TAKEN = "Another viewer took control. Watching only."
     const val BROWSER_OTHER = "Another viewer has control. You can take control once they give it back."
 
+    /** The Take button's words: Resume Control while an earlier hold of this phone's is still on the screen. */
+    fun take(held: Boolean): String = if (held) RESUME else TAKE
+
     /** The Screen's control row caption for who holds the lease. */
-    fun screenCaption(lease: ScreenLease?, mine: Boolean, bot: String): String = when {
+    fun screenCaption(lease: ScreenLease?, mine: Boolean, bot: String, held: Boolean = false): String = when {
         mine -> "You are in control"
+        held -> "You were in control"
         lease?.holder == ScreenHolder.HUMAN -> "Another viewer is in control"
         bot.isBlank() -> "The bot is in control"
         else -> "$bot is in control"

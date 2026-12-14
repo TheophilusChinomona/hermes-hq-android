@@ -53,7 +53,7 @@ class BrowserUseCloudTest {
         assertEquals(MainBotRequest.Step.SEND, MainBotRequest.step(emptyList(), "Please restart"))
         val prompt = MainBotRequest.restartPrompt("Proactivity (Beta)", "hermes-hq-push", "Main")
         assertTrue(prompt.contains("Proactivity (Beta)") && prompt.contains("hermes-hq-push"))
-        assertTrue(MainBotRequest.browserInstall.contains("hermes plugins install ${MainBotRequest.BROWSER_SOURCE} --enable"))
+        assertTrue(MainBotRequest.browserInstall.contains("hermes plugins install ${net.sitekings.hermeshq.browser.BrowserAddOn.SOURCE} --enable"))
         assertFalse(MainBotRequest.browserInstall.contains("iPhone"))
     }
 }

@@ -44,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import net.sitekings.hermeshq.ui.kit.LocalAwayPillHeight
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -166,10 +169,29 @@ private fun SignedIn(model: AppModel) {
     }
 
     // A tapped alert opens its chat on top of whatever is showing.
+    var alertSwitchAsk by remember { mutableStateOf<net.sitekings.hermeshq.notify.ChatTarget?>(null) }
+    alertSwitchAsk?.let { t ->
+        val work = remember(t) { GatewaySwitchGuard.liveWork() }
+        val name = model.accounts.value.firstOrNull { it.key == t.accountKey }?.let { net.sitekings.hermeshq.settings.GatewayNaming.title(it) } ?: "This Gateway"
+        if (work == null) LaunchedEffect(t) { alertSwitchAsk = null; model.switchForAlert(t) }
+        else net.sitekings.hermeshq.settings.ConfirmDialog(
+            "Switch to $name?", work.message, work.action, destructive = true,
+            onConfirm = { alertSwitchAsk = null; work.end(); model.switchForAlert(t) }, onDismiss = { alertSwitchAsk = null },
+        )
+    }
     val pending by model.pendingOpen.collectAsState()
     LaunchedEffect(pending) {
         val t = pending ?: return@LaunchedEffect
         model.pendingOpen.value = null
+        // [all-gateways] Another gateway's alert switches to that gateway first; its chat opens once the switch lands.
+        when (val step = model.alertRoute(t)) {
+            is net.sitekings.hermeshq.gateways.AlertRoute.Step.Open -> {}
+            is net.sitekings.hermeshq.gateways.AlertRoute.Step.Switch -> {
+                if (GatewaySwitchGuard.liveWork() == null) model.switchForAlert(step.target) else alertSwitchAsk = step.target
+                return@LaunchedEffect
+            }
+            net.sitekings.hermeshq.gateways.AlertRoute.Step.Gone -> { model.linkNotice.value = net.sitekings.hermeshq.gateways.AlertRoute.GONE; return@LaunchedEffect }
+        }
         if (stack.lastOrNull()?.let { it.storedId == t.storedId && it.profile == t.profile } != true) {
             stack.add(ChatRoute(t.storedId, t.profile, t.title.ifEmpty { model.ownerName(t.profile) }))
         }
@@ -191,6 +213,18 @@ private fun SignedIn(model: AppModel) {
     // [groups] A gateway-hosted group chat open over the tabs (its own screen, not a ChatRoute).
     var openRoom by remember { mutableStateOf<String?>(null) }
 
+    // [all-gateways] A group chat picked on another gateway in the merged list opens once the switch has landed and that
+    // gateway's own listing names it (never a room with the same key on the gateway before).
+    val pendingRoom by model.pendingRoom.collectAsState()
+    LaunchedEffect(pendingRoom, accountKey) {
+        val p = pendingRoom ?: return@LaunchedEffect
+        if (p.accountKey != accountKey || model.connection?.http?.account?.key != p.accountKey) return@LaunchedEffect
+        model.pendingRoom.value = null
+        val rooms = model.groups ?: return@LaunchedEffect
+        val found = rooms.room(p.roomKey) != null || kotlinx.coroutines.withTimeoutOrNull(20_000) { rooms.rooms.first { p.roomKey in it } } != null
+        if (found && model.connection?.http?.account?.key == p.accountKey && model.groups === rooms) { stack.clear(); openRoom = p.roomKey }
+    }
+
     val top = stack.lastOrNull()
     BackHandler(enabled = top != null) { stack.removeAt(stack.lastIndex) }
     if (top == null) openRoom?.let { key ->
@@ -204,7 +238,7 @@ private fun SignedIn(model: AppModel) {
         DisposableEffect(top) {
             model.openChatKey = "${top.profile}/${top.storedId}"
             model.markChatRead(top.storedId, top.profile) // [read-sync] every way in reads the chat, not a row's tap alone
-            model.notifier.cancel(net.sitekings.hermeshq.notify.ChatTarget(top.storedId, top.profile, top.title))
+            model.notifier.cancel(net.sitekings.hermeshq.notify.ChatTarget(top.storedId, top.profile, top.title, model.connection?.http?.account?.key))
             onDispose {
                 model.openChatKey = null
                 model.markChatRead(top.storedId, top.profile, leaving = true)
@@ -263,7 +297,7 @@ private fun SignedIn(model: AppModel) {
                 head = if (botChat) ({ HeadView(head, 28.dp, profile = top.profile, liveWork = state.busy) }) else null,
                 unread = net.sitekings.hermeshq.ui.chat.unreadElsewhere(model, top.storedId, top.profile),
                 onBack = { stack.removeAt(stack.lastIndex) },
-                titleMenu = { expanded, dismiss -> net.sitekings.hermeshq.ui.menus.ChatTitleMenu(expanded, dismiss, botName, sheets) },
+                titleMenu = { expanded, dismiss -> net.sitekings.hermeshq.ui.menus.ChatTitleMenu(expanded, dismiss, botName, sheets, chat, offline = model.connection?.link?.value != net.sitekings.hermeshq.net.GatewayConnection.Link.Ready) },
                 more = {
                     ChatMoreMenu(
                         model, chat, ref, shownTitle, botChat = botChat,
@@ -324,8 +358,10 @@ private fun SignedIn(model: AppModel) {
     if (tab != 4 && tab !in barScreens) tab = barScreens.first()
     val hiddenRows = net.sitekings.hermeshq.settings.TabOrder.DEFAULT.filter { it !in tabOrder }.map { it.key }
     BackHandler(enabled = tab == 4 && morePage != null) { morePage = null }
+    var awayHeight by remember { mutableStateOf(0) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxSize()) {
+        if (tab == 0 || tab == 1) ListBackdrop(Modifier.matchParentSize())
+        TabContent(awayHeight) {
             when (tab) {
                 0 -> BotsScreen(
                     model, emptySet(), onOpen = { openBot(it) }, onNewChat = { id, profile -> stack.add(ChatRoute(id, profile, "New Chat")) },
@@ -370,13 +406,44 @@ private fun SignedIn(model: AppModel) {
             }
         }
         Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) { // [voice] the away pill above the tab bar
-            net.sitekings.hermeshq.ui.voice.TalkAwayPill(null) { id, p, t -> stack.add(ChatRoute(id, p, t)) }
+            Box(Modifier.onSizeChanged { awayHeight = it.height }) {
+                net.sitekings.hermeshq.ui.voice.TalkAwayPill(null) { id, p, t -> stack.add(ChatRoute(id, p, t)) }
+            }
             FloatingTabBar(tabs, barScreens.indexOf(tab).coerceAtLeast(0)) { i -> val t = barScreens[i]; if (t == tab && t == 4) morePage = null; tab = t }
         }
     }
     if (opening) Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
     openError?.let {
         HQAlertDialog(onDismissRequest = { openError = null }, confirmButton = { HQAlertButton(onClick = { openError = null }) { Text("OK") } }, text = { Text(it) })
+    }
+}
+
+@Composable
+private fun TabContent(awayHeight: Int, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAwayPillHeight provides with(LocalDensity.current) { awayHeight.toDp() }) {
+        Column(Modifier.fillMaxSize(), content = content)
+    }
+}
+
+@Composable
+private fun ListBackdrop(modifier: Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val look = remember(context) { net.sitekings.hermeshq.settings.ChatLookPrefs.get(context) }
+    val app by look.appBackdrop.collectAsState()
+    val dark = LocalHQDark.current
+    if (app.source != null) {
+        // The shared renderer uses sameAsApp to select the app photo directory, not the chat one.
+        net.sitekings.hermeshq.ui.chat.ChatBackdropView(app.copy(sameAsApp = true), dark, context, modifier)
+        Box(modifier.background(MaterialTheme.colorScheme.background.copy(alpha = 0.62f)))
+    } else if (dark && !LocalHQSkinned.current) {
+        val dusk = remember {
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                0f to androidx.compose.ui.graphics.Color(0xFF020206),
+                0.72f to androidx.compose.ui.graphics.Color(0xFF090E1B),
+                1f to androidx.compose.ui.graphics.Color(0xFF020308),
+            )
+        }
+        Box(modifier.background(dusk))
     }
 }
 
