@@ -80,6 +80,12 @@ object SessionWrite {
     fun path(id: String) = "/api/sessions/" + GatewayAddress.encode(id)
     private fun query(profile: String?) = profile?.let { listOf("profile" to it) } ?: emptyList()
 
+    /** Read pin state even if the gateway excluded this chat from the sidebar. */
+    internal suspend fun readPinned(t: SessionTransport, ref: ChatRef): Boolean? {
+        val answer = t.rest("GET", path(ref.id), query(ref.profile), null)
+        return if (answer.ok) answer.json().asObj()?.bool("pinned") else null
+    }
+
     /** `PATCH /api/sessions/{id}` with `fields` and the owner in the body and the query. Returns the parsed answer. */
     suspend fun patch(t: SessionTransport, id: String, profile: String?, fields: JsonObject): JsonElement? {
         val body = JsonObject(fields + (profile?.let { mapOf("profile" to JsonPrimitive(it)) } ?: emptyMap()))

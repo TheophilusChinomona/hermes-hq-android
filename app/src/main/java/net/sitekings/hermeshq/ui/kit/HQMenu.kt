@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -173,6 +174,9 @@ fun HQMenuPanel(
     val pushAt = host.stack.indexOfLast { it.push }
     val page = host.stack.getOrNull(pushAt)
     val overlay = host.stack.drop(pushAt + 1).lastOrNull()
+    val rootScroll = rememberScrollState()
+    // A pushed page starts at its Back row; returning to the root keeps its previous scroll position.
+    val pageScroll = remember(page) { ScrollState(0) }
     CompositionLocalProvider(LocalMenuHost provides host) {
         Box(
             modifier.width(HQMenuMetrics.width)
@@ -181,7 +185,7 @@ fun HQMenuPanel(
         ) {
             Layout(content = {
                 Box(Modifier.onGloballyPositioned { host.panel = it }) {
-                    Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState()).padding(vertical = 8.dp).alpha(if (overlay != null) 0.4f else 1f)) {
+                    Column(Modifier.heightIn(max = maxH).verticalScroll(if (page == null) rootScroll else pageScroll).padding(vertical = 8.dp).alpha(if (overlay != null) 0.4f else 1f)) {
                         if (page != null) {
                             PushHeader(page.title) { host.pop() }
                             HQMenuDivider()

@@ -8,6 +8,14 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.27] - 2026-12-14
+
+### Changed
+- Refined the floating chat header and composer, with a centered title, quick access to Find, Pin and Share, and clearer message and send controls.
+
+### Fixed
+- Kept the composer reachable above the keyboard, made voice memo recording accessible to TalkBack, prevented attachments from being left behind by Reply in Thread, and restored the saved pin state when reopening a bot chat.
+
 ## [0.4.26] - 2026-12-14
 
 ### Added
@@ -361,7 +369,6 @@ version section, then run `tools/publish-update.sh`.
   Menus, which also filters the chat's model list.
 - About: What's New (this changelog), Open-Source Licenses.
 - A Google Play build that updates through Play instead of the built-in updater.
-
 
 ## [0.2.1] - 2026-12-13
 

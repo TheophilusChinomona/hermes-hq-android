@@ -61,7 +61,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -113,7 +116,17 @@ fun MemoMicButton(voice: ChatVoice) {
     Box(
         Modifier.padding(end = 6.dp).size(40.dp).onSizeChanged { size = it.width }
             .then(if (holding) Modifier else Modifier.glass(CircleShape, 2.dp))
-            .semantics { contentDescription = "Record Voice Memo" }
+            .semantics {
+                contentDescription = "Record Voice Memo"
+                role = Role.Button
+                if (ui.gesture.phase == MemoPhase.IDLE && voice.conn != null) onClick(label = "Start recording") {
+                    val target = voice.target
+                    if (target == null || MemoController.isBusy()) false else {
+                        MemoController.input(MemoInput.A11yOpen(now()), from = target)
+                        true
+                    }
+                }
+            }
             .pointerInput(voice) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)

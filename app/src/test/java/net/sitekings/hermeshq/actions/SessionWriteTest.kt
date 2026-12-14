@@ -70,6 +70,17 @@ class SessionWriteTest {
         assertTrue(body["request_id"]!!.jsonPrimitive.content.isNotEmpty())
     }
 
+    @Test fun pinReadAddressesTheExactProfileAndStoredChatEvenWhenHidden() = runTest {
+        val t = FakeTransport()
+        val ref = ChatRef("example-profile", "a/b c")
+        val path = "/api/sessions/a%2Fb%20c"
+        t.onRest("GET", path, ok("""{"id":"a/b c","hidden":true,"pinned":true}"""), status(404, "{}"))
+        assertEquals(true, SessionWrite.readPinned(t, ref))
+        assertNull(SessionWrite.readPinned(t, ref))
+        assertEquals(List(2) { FakeTransport.Rest("GET", path, listOf("profile" to "example-profile"), null) }, t.rests)
+        assertTrue(t.calls.isEmpty())
+    }
+
     @Test fun anIdIsPathEncoded() = runTest {
         assertEquals("/api/sessions/a%2Fb%20c", SessionWrite.path("a/b c"))
     }

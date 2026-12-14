@@ -353,6 +353,8 @@ fun ChatScreen(
         }
         // Reply in Thread: these words start a thread under the held message and open its chat.
         sheets.threadFrom?.let { from ->
+            // A picker can return before the composer has observed the parent chat's tray.
+            if (media?.center?.tray(media.chatKey)?.value?.isNotEmpty() == true) return
             val words = LinkText.withLinks(composer.text.trim(), composer.links)
             if (words.isBlank()) return
             sheets.threadFrom = null
@@ -370,6 +372,7 @@ fun ChatScreen(
             return
         }
         if (!tray.ready) return
+        // takeForSend checks the live tray, including picks staged after Send was rendered.
         val items = media?.center?.takeForSend(media.chatKey).orEmpty()
         if (items.isEmpty() && (!tray.isEmpty || media?.center?.tray(media.chatKey)?.value?.isNotEmpty() == true)) return
         val text = LinkText.withLinks(composer.text.trim(), composer.links)
@@ -431,7 +434,7 @@ fun ChatScreen(
         net.sitekings.hermeshq.ui.menus.LocalOpenChat provides { id -> onOpenChat(id, "New Chat") },
         net.sitekings.hermeshq.ui.voice.LocalChatVoice provides voice, // [voice] LocalChatVoice
         net.sitekings.hermeshq.ui.chat.cards.LocalCards provides cards) {
-    Column(Modifier.fillMaxSize().imePadding()) {
+    ChatViewport(Modifier.fillMaxSize().imePadding(), transcript = {
         if (sheets.finding) FindBar(findQuery, { findQuery = it; findIndex = 0 }, net.sitekings.hermeshq.chat.ChatFind.countText(findIndex.takeIf { matches.isNotEmpty() }, matches.size, findQuery, state.olderAvailable), matches.size,
             onPrev = { if (matches.isNotEmpty()) findIndex = (findIndex + 1) % matches.size },
             onNext = { if (matches.isNotEmpty()) findIndex = (findIndex - 1 + matches.size) % matches.size },
@@ -482,6 +485,7 @@ fun ChatScreen(
                 (list.size - seenCount).coerceAtLeast(0), Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 8.dp),
             ) { scope.launch { listState.animateScrollToItem(0) } }
         }
+    }, docks = {
         ActivityPill(shelfState) { sheets.shelf = true }
         firstWords?.let { beat ->
             net.sitekings.hermeshq.ui.onboarding.ArrivalFirstWordsDock(beat) { text ->
@@ -510,11 +514,12 @@ fun ChatScreen(
         }
         media?.let { AttachmentTray(it, tray) }
         net.sitekings.hermeshq.ui.voice.VoiceAboveComposer(voice) // [voice] notices, Read Aloud strip, memo drafts
+    }, composer = {
         net.sitekings.hermeshq.ui.voice.VoiceComposerFrame(voice) { // [voice] Talk bar, memo/dictation rows, held memo
         ChatComposer(
             chat, composer, botName, busy = state.busy, sendOnEnter = sendOnEnter,
             hasAttachments = !tray.isEmpty, attachmentsReady = tray.ready,
-            onPlus = { sheets.add = true }, onSend = ::sendNow, onStop = { chat.stop() }, onSaveEdit = ::saveEdit,
+            onPlus = { if (sheets.threadFrom == null) sheets.add = true }, onSend = ::sendNow, onStop = { chat.stop() }, onSaveEdit = ::saveEdit,
             onCancelEdit = {
                 if (composer.cardStrip != null) closeCardStrip()
                 else { composer.editingQueued = null; composer.editingMessage = null; composer.set(drafts.read(chat.draftKey)) }
@@ -529,7 +534,7 @@ fun ChatScreen(
             onCommands = { sheets.commands = true }, modelPill = state.model.pill, onModel = { sheets.models = true },
         )
         } // [/voice]
-    }
+    })
 
     if (sheets.usage) net.sitekings.hermeshq.ui.chat.UsageLimitsSheet(chat) { sheets.usage = false }
     if (sheets.prices) net.sitekings.hermeshq.ui.chat.ModelPricesSheet(chat) { sheets.prices = false }
@@ -537,7 +542,7 @@ fun ChatScreen(
         val liveSteps = if (state.busy) state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.parts?.filterIsInstance<Part.Tool>()?.filter { it.toolName !in SILENT_TOOLS } else null
         ActivityShelfSheet(chatActivity, liveSteps, onSteps = { sheets.shelf = false; sheets.steps = it }) { sheets.shelf = false }
     }
-    if (sheets.add) AddSheet(chat, media, head, sheets) { sheets.add = false }
+    if (sheets.add && sheets.threadFrom == null) AddSheet(chat, media, head, sheets) { sheets.add = false }
     if (sheets.commands) CommandsSheet(chat, botChat, ::pickCommand) { sheets.commands = false }
     if (sheets.models) ModelsSheet(chat, botName, sheets.modelsQuery) { sheets.models = false; sheets.modelsQuery = null }
     if (sheets.thinking) ThinkingSheet(chat, head, sheets) { sheets.thinking = false }

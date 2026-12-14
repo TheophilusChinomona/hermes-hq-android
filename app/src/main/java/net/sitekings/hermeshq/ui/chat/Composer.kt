@@ -1,20 +1,14 @@
 package net.sitekings.hermeshq.ui.chat
 
-import net.sitekings.hermeshq.ui.kit.HQMenu
-import net.sitekings.hermeshq.ui.kit.HQMenuItem
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -27,18 +21,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,36 +38,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.chat.ChatSession
 import net.sitekings.hermeshq.chat.CommandsCatalog
-import net.sitekings.hermeshq.chat.ListContinuation
 import net.sitekings.hermeshq.chat.SendMode
 import net.sitekings.hermeshq.chat.SlashCatalog
-import net.sitekings.hermeshq.ui.LocalHQDark
 import net.sitekings.hermeshq.ui.kit.HQColors
+import net.sitekings.hermeshq.ui.kit.HQMenu
+import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.glass
 
@@ -107,7 +87,6 @@ class ComposerState(initial: String) {
  * ("Message <bot>"), the voice slot (mic, Talk) and the circle — Send (blue, ↑) with words, Stop (■) while a reply runs.
  * Holding Send while a reply runs offers Steer or Queue. The slash drawer opens above it while a command is typed.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatComposer(
     chat: ChatSession, state: ComposerState, botName: String, busy: Boolean, sendOnEnter: Boolean,
@@ -126,33 +105,51 @@ fun ChatComposer(
     onModel: () -> Unit = {},
 ) {
     val slots = LocalChatSlots.current
-    val scope = rememberCoroutineScope()
-    val dark = LocalHQDark.current
-    val query = SlashCatalog.drawerQuery(state.text, state.field.selection.end)
-    var catalog by remember { mutableStateOf(chat.cachedCatalog) }
-    var catalogError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(query != null) {
+    val query = if (state.editingQueued == null && state.editingMessage == null && state.cardStrip == null) {
+        SlashCatalog.drawerQuery(state.text, state.field.selection.end)
+    } else null
+    var catalog by remember(chat) { mutableStateOf(chat.cachedCatalog) }
+    var catalogError by remember(chat) { mutableStateOf<String?>(null) }
+    LaunchedEffect(chat, query != null) {
         if (query != null && catalog == null) {
             catalogError = null
             runCatching { chat.commandsCatalog() }.onSuccess { catalog = it }.onFailure { catalogError = "Couldn’t load commands. Type / again to retry." }
         }
     }
-    val hasWords = state.text.isNotBlank() || state.links.isNotEmpty()
-    val canSend = (hasWords || hasAttachments) && attachmentsReady
+    val hasText = state.text.isNotBlank()
+    val hasWords = hasText || state.links.isNotEmpty()
+    val saving = state.cardStrip?.saves == true || state.editingQueued != null || state.editingMessage != null
+    val replying = threadFrom != null
+    val canSend = if (replying) hasWords && !hasAttachments else (hasWords || hasAttachments) && attachmentsReady
+    fun submit(mode: SendMode) {
+        if (saving) {
+            if (hasText) onSaveEdit()
+        } else if (canSend) {
+            // The long-press menu excludes Steer for attachments. Keyboard shortcuts follow the same rule.
+            onSend(if (busy && hasAttachments) SendMode.QUEUE else mode)
+        }
+    }
+    // ChatScreen owns IME padding. Its consumed insets leave only the remaining navigation-bar inset here.
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
-        if (query != null && state.editingQueued == null && state.cardStrip == null) SlashDrawer(query, catalog, catalogError, chat) { row -> onPickCommand(row, catalog) }
+        if (query != null) {
+            // Measure after the entry row and leave part of the remaining viewport for the transcript.
+            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                val drawerHeight = if (maxHeight.value.isFinite()) maxHeight * 0.6f else 280.dp
+                SlashDrawer(query, catalog, catalogError, Modifier.heightIn(max = drawerHeight)) { row -> onPickCommand(row, catalog) }
+            }
+        }
         val banner = when {
             state.cardStrip != null -> state.cardStrip!!.title
             state.editingQueued != null -> "Editing Queued Message"
             state.editingMessage != null -> "Editing Message"
             else -> null
         }
-        Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), 8.dp).padding(6.dp)) {
-            if (threadFrom != null && banner == null) ThreadBanner(threadFrom, onCancelThread)
+        Column(Modifier.fillMaxWidth().composerCapsule().padding(4.dp)) {
+            if (threadFrom != null && banner == null) ThreadBanner(threadFrom, onCancelThread, hasAttachments)
             if (banner != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(banner, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Box(Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCancelEdit).semantics { contentDescription = "Cancel Editing" }, Alignment.Center) {
-                    Icon(Icons.Rounded.Close, null, tint = HQColors.label2, modifier = Modifier.size(16.dp))
+                ComposerControl("Cancel Editing", onClick = onCancelEdit) {
+                    Icon(Icons.Rounded.Close, null, tint = it, modifier = Modifier.size(18.dp))
                 }
             }
             if (state.links.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -168,67 +165,36 @@ fun ChatComposer(
                 }
             }
             val plus: @Composable () -> Unit = {
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(HQColors.fill3).clickable(onClick = onPlus).semantics { contentDescription = "Add" },
-                    Alignment.Center,
-                ) { Icon(Icons.Rounded.Add, null, tint = HQColors.label, modifier = Modifier.size(24.dp)) }
-            }
-            val field: @Composable (Modifier) -> Unit = { mod ->
-                Box(mod.heightIn(min = 40.dp, max = 180.dp).padding(horizontal = 10.dp, vertical = 9.dp)) {
-                    if (state.text.isEmpty()) Text(
-                        if (busy) "Steer or queue a message" else "Message $botName", style = HQType.body, color = HQColors.label3,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    BasicTextField(
-                        state.field, { state.field = it },
-                        textStyle = HQType.body.copy(color = HQColors.label),
-                        cursorBrush = SolidColor(HQColors.tint),
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = if (sendOnEnter) ImeAction.Send else ImeAction.Default,
-                        ),
-                        keyboardActions = KeyboardActions(onSend = { if (canSend) onSend(defaultMode) }),
-                        // The field scrolls itself (capped to the box), so it keeps the caret in view as you type; an outer scroll did not.
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 162.dp).semantics { contentDescription = "Message" }
-                            .onPreviewKeyEvent { e ->
-                                // A hardware Enter sends when the setting is on (Shift+Enter is a new line); Ctrl+Enter queues.
-                                if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && !e.isShiftPressed && (sendOnEnter || e.isCtrlPressed)) {
-                                    if (canSend) onSend(if (e.isCtrlPressed && busy) (if (defaultMode == SendMode.QUEUE) SendMode.STEER else SendMode.QUEUE) else defaultMode)
-                                    true
-                                } else if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && !e.isCtrlPressed && state.field.composition == null) {
-                                    // A new line inside a list carries the list on ("- ", "2. ", "- [ ] "); an empty item ends it.
-                                    val f = state.field
-                                    val edit = ListContinuation.newline(f.text, f.selection.start, f.selection.end)
-                                    if (edit != null) {
-                                        val text = f.text.substring(0, edit.start) + edit.text + f.text.substring(edit.end)
-                                        state.field = TextFieldValue(text, TextRange(edit.start + edit.text.length))
-                                        true
-                                    } else false
-                                } else false
-                            },
-                    )
+                ComposerControl("Add", enabled = !replying, onClick = onPlus) {
+                    Icon(Icons.Rounded.Add, null, tint = it, modifier = Modifier.size(24.dp))
                 }
             }
+            val field: @Composable (Modifier) -> Unit = { mod ->
+                ComposerEntry(
+                    state, mod, placeholder = if (busy && !saving) "Steer or queue a message" else "Message $botName",
+                    sendOnEnter = sendOnEnter, busy = busy, defaultMode = defaultMode, onSubmit = ::submit,
+                )
+            }
             val trailing: @Composable RowScope.() -> Unit = {
-                slots.composerButtons(this, chat, hasWords)
-                if (state.cardStrip?.saves == true || state.editingQueued != null || state.editingMessage != null) {
-                    SendCircle(enabled = state.text.isNotBlank(), label = "Save", onClick = onSaveEdit, onLong = null)
+                // Preserve the memo mic's pointer gestures and the idle Talk replacement; this slot owns both.
+                if (!replying) slots.composerButtons(this, chat, hasWords)
+                if (saving) {
+                    SendCircle(enabled = hasText, label = "Save", onClick = { submit(defaultMode) })
                 } else if (busy && !hasWords && !hasAttachments) {
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(if (dark) Color(0xFF3A3B40) else Color(0xFF1F2328))
-                            .clickable(onClick = onStop).semantics { contentDescription = "Stop" },
-                        Alignment.Center,
-                    ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(Color.White)) }
-                } else if (canSend || !slots.talkReplacesIdleSend(chat)) {
-                    var options by remember { mutableStateOf(false) }
+                    ComposerControl("Stop", tone = ComposerControlTone.Stop, onClick = onStop) {
+                        Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(it))
+                    }
+                } else if (replying || canSend || !slots.talkReplacesIdleSend(chat)) {
+                    val hasOptions = busy && canSend && !replying
+                    var options by remember(chat, state, hasOptions) { mutableStateOf(false) }
                     Box {
-                        SendCircle(enabled = canSend, label = "Send", onClick = { onSend(defaultMode) }, onLong = if (busy && canSend) ({ options = true }) else null)
-                        HQMenu(expanded = options, onDismissRequest = { options = false }) {
+                        SendCircle(enabled = canSend, label = "Send", onClick = { submit(defaultMode) }, onLong = if (hasOptions) ({ options = true }) else null)
+                        HQMenu(expanded = hasOptions && options, onDismissRequest = { options = false }) {
                             listOf(SendMode.STEER, SendMode.QUEUE).forEach { m ->
                                 HQMenuItem(
                                     m.title, if (m == SendMode.STEER) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.Schedule,
                                     subtitle = m.detail, enabled = !(m == SendMode.STEER && hasAttachments),
-                                ) { options = false; onSend(m) }
+                                ) { options = false; submit(m) }
                             }
                         }
                     }
@@ -239,48 +205,30 @@ fun ChatComposer(
                 field(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     plus()
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(HQColors.fill3).clickable(onClick = onCommands).semantics { contentDescription = "Commands" },
-                        Alignment.Center,
-                    ) { Icon(Icons.Rounded.Menu, null, tint = HQColors.label, modifier = Modifier.size(20.dp)) }
-                    if (modelPill.isNotBlank()) Text(
-                        modelPill, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 6.dp).widthIn(max = 150.dp).clip(CircleShape).background(HQColors.fill3).clickable(onClick = onModel)
-                            .padding(horizontal = 12.dp, vertical = 9.dp).semantics { contentDescription = "Model" },
-                    )
-                    Spacer(Modifier.weight(1f))
+                    ComposerControl("Commands", onClick = onCommands) {
+                        Icon(Icons.Rounded.Menu, null, tint = it, modifier = Modifier.size(20.dp))
+                    }
+                    Box(Modifier.weight(1f)) {
+                        if (modelPill.isNotBlank()) ComposerModelPill(modelPill, onModel)
+                    }
                     trailing()
                 }
             } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 plus()
                 field(Modifier.weight(1f))
-                trailing()
+                Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SendCircle(enabled: Boolean, label: String, onClick: () -> Unit, onLong: (() -> Unit)?) {
-    Box(
-        Modifier.size(40.dp).clip(CircleShape).background(if (enabled) HQColors.tint else HQColors.fill)
-            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLong).semantics { contentDescription = label },
-        Alignment.Center,
-    ) { Icon(Icons.Rounded.ArrowUpward, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
-}
-
-private val androidx.compose.ui.input.key.KeyEvent.isCtrlPressed: Boolean
-    get() = nativeKeyEvent.isCtrlPressed || nativeKeyEvent.isMetaPressed
-
 /** The slash drawer (spec 3x-composer §9): the commands that match what is typed, by section, above the composer. */
 @Composable
-private fun SlashDrawer(query: String, catalog: CommandsCatalog?, error: String?, chat: ChatSession, onPick: (SlashCatalog.Row) -> Unit) {
+private fun SlashDrawer(query: String, catalog: CommandsCatalog?, error: String?, modifier: Modifier, onPick: (SlashCatalog.Row) -> Unit) {
     val sections = remember(query, catalog) {
         catalog?.let { SlashCatalog.ranked(SlashCatalog.filter(SlashCatalog.sections(it, isBotChat = false, forDrawer = true), query), query) }
     }
-    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).glass(RoundedCornerShape(20.dp), 6.dp).heightIn(max = 280.dp)) {
+    Column(modifier.fillMaxWidth().padding(bottom = 6.dp).glass(RoundedCornerShape(20.dp), 6.dp).heightIn(max = 280.dp)) {
         when {
             sections == null -> Text(error ?: "Loading commands…", style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(16.dp))
             sections.isEmpty() -> Text("No matches.", style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(16.dp))
