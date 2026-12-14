@@ -8,21 +8,22 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
-## [0.4.23] - 2026-12-14
+## [0.4.24] - 2026-12-14
 
-### Fixed
-- HQ opens again. Since 0.4.21 it closed right at launch on phones, because the new log privacy filter used a
-  text-matching option Android does not support. Logging can no longer stop the app.
 ### Added
 - Your HQ settings now follow you between this phone and HQ on your iPhone, iPad or Mac. Appearance, chat, sound and
   voice choices, saved Prompts, Word Fixes, model favourites and your Tile Model choices are kept on your gateway, so a
   change on one device shows up on the others. The newer change to each setting wins, and settings only another device
   has are left untouched. Tile Model now shows Tile Activity, with Pause All Tile Updates and Resume All, and a tile's
   Model menu has Other Model… to pick any model your bot can use.
-### Added
 - Chats and models now match the iPhone more closely. A model you pick again gets back the Thinking and Fast settings you last used with it, and a bot's own default applies when it has none. Each provider's page lists its models with a Show switch, plus Show All and Hide All, so you choose which ones appear in model menus; this syncs with Hermes Desktop. Cards that a plugin posts while a reply is still coming in now show right away. Requests HQ sends to your main bot show a short title in the chat instead of the whole request. After Say Hello, three starter questions sit above the message bar, and once Hermes has said hello a "Get a Ping When It’s Done" card offers to turn on notifications.
-### Added
 - Update Hermes from each gateway's row in Settings › Gateways and from a Nous agent's page, Enable Screen Control on a bot's screen, Share Logs in Diagnostics, connection timings in performance logs, other gateways' group chats listed before they connect, and Reopen Last Chat skips a chat that was on screen when HQ last closed unexpectedly.
+
+## [0.4.23] - 2026-12-14
+
+### Fixed
+- HQ opens again. Since 0.4.21 it closed right at launch on phones, because the new log privacy filter used a
+  text-matching option Android does not support. Logging can no longer stop the app.
 
 ## [0.4.22] - 2026-12-14
 
