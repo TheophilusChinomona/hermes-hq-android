@@ -1,0 +1,139 @@
+name: Android CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, ci/android-verification]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: ${{ matrix.variant }} debug
+    # The temporary verification branch runs only on the maintainer's fork.
+    if: github.ref != 'refs/heads/ci/android-verification' || github.repository == 'TheophilusChinomona/hermes-hq-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - flavor: direct
+            variant: Direct
+          - flavor: play
+            variant: Play
+    env:
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 36
+        id: sdk
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;34.0.0'
+      - name: Assemble debug APK
+        id: assemble
+        run: |
+          ./gradlew --no-daemon --max-workers=1 --no-parallel -Dorg.gradle.jvmargs=-Xmx7g \
+            -Pkotlin.compiler.execution.strategy=in-process "assemble${VARIANT}Debug"
+      - name: Run unit tests
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: |
+          ./gradlew --no-daemon --max-workers=1 --no-parallel -Dorg.gradle.jvmargs=-Xmx7g \
+            -Pkotlin.compiler.execution.strategy=in-process "test${VARIANT}DebugUnitTest"
+      - name: Upload unit test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-${{ matrix.flavor }}-unit-tests-attempt-${{ github.run_attempt }}
+          path: |
+            app/build/reports/tests/test${{ matrix.variant }}DebugUnitTest/
+            app/build/test-results/test${{ matrix.variant }}DebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload CI debug APK (default debug signing)
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-${{ matrix.flavor }}-debug-apk-attempt-${{ github.run_attempt }}
+          path: app/build/outputs/apk/${{ matrix.flavor }}/debug/app-${{ matrix.flavor }}-debug.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Smoke-test Play debug in the offline demo
+        id: smoke
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && matrix.flavor == 'play' }}
+        timeout-minutes: 16
+        shell: bash
+        run: |
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/hq-avd"
+          export ANDROID_SERIAL=emulator-5554
+          image='system-images;android-30;google_apis;x86_64'
+          test -c /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chown "$(id -u)" /dev/kvm
+          fi
+          timeout 7m sdkmanager --install emulator platform-tools "$image" >/dev/null
+          emulator -accel-check
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name hq-ci --device pixel_2 --package "$image" --path "$ANDROID_AVD_HOME/hq-ci.avd" <<< no
+
+          log="$RUNNER_TEMP/hq-emulator.log"
+          pid=''
+          cleanup() {
+            if (( $? != 0 )) && [[ -f "$log" ]]; then
+              tail -n 25 "$log"
+            fi
+            if [[ -n "$pid" ]]; then
+              timeout 10s adb emu kill >/dev/null 2>&1 || true
+              kill "$pid" 2>/dev/null || true
+            fi
+            timeout 10s adb kill-server >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          timeout 30s adb start-server
+          emulator -avd hq-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-audio \
+            -no-snapshot -wipe-data -no-boot-anim -memory 3072 > "$log" 2>&1 &
+          pid=$!
+          timeout 120s adb wait-for-device
+          timeout 240s bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell wm size 720x1280
+          adb shell wm density 300
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$scale" 0
+          done
+          # Disable guest radios before installing or opening HQ.
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell cmd connectivity airplane-mode enable
+          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+          timeout 60s adb install -t app/build/outputs/apk/play/debug/app-play-debug.apk
+          timeout 45s adb shell am start -W -n net.sitekings.hermeshq.debug/net.sitekings.hermeshq.MainActivity
+          timeout 120s python3 .github/ci/demo_smoke.py "$RUNNER_TEMP/hq-demo/chat.png"
+      - name: Upload verified offline demo screenshot
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-play-offline-demo-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hq-demo/chat.png
+          if-no-files-found: error
+          retention-days: 7
