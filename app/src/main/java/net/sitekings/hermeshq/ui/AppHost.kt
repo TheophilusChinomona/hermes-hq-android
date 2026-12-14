@@ -288,6 +288,7 @@ private fun SignedIn(model: AppModel) {
         val headerTitle = if (botChat) bot?.name ?: shownTitle else shownTitle
         val headerSubtitle = if (projectBadge != null) null else bot?.name?.trim()?.takeIf { it.isNotEmpty() && it != headerTitle.trim() }
         val linkWords = net.sitekings.hermeshq.ui.notices.rememberLinkWords(model) // [offline] "Reconnecting…", then "Offline"
+        val activityNotice = if (state.busy) net.sitekings.hermeshq.ui.chat.activityLinkNotice(chat) else null
         val openHere: (String, String) -> Unit = { id, title -> stack.indexOf(top).takeIf { it >= 0 }?.let { stack[it] = ChatRoute(id, top.profile, title) } }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
           CompositionLocalProvider(LocalBotName provides botName, net.sitekings.hermeshq.ui.chat.LocalChatSheets provides sheets,
@@ -298,7 +299,7 @@ private fun SignedIn(model: AppModel) {
                 project = projectBadge,
                 subtitle = headerSubtitle,
                 pullRequest = chatPr,
-                head = if (botChat) ({ HeadView(head, 28.dp, profile = top.profile, liveWork = state.busy) }) else null,
+                head = if (botChat) ({ HeadView(head, 28.dp, profile = top.profile, liveWork = state.busy && activityNotice == null) }) else null,
                 unread = net.sitekings.hermeshq.ui.chat.unreadElsewhere(model, top.storedId, top.profile),
                 onBack = { stack.removeAt(stack.lastIndex) },
                 titleMenu = { expanded, dismiss -> net.sitekings.hermeshq.ui.menus.ChatTitleMenu(expanded, dismiss, botName, sheets, chat, offline = model.connection?.link?.value != net.sitekings.hermeshq.net.GatewayConnection.Link.Ready) },
@@ -313,6 +314,7 @@ private fun SignedIn(model: AppModel) {
                 },
                 status = when {
                     linkWords != null -> linkWords
+                    activityNotice != null -> activityNotice
                     waiting -> "Waiting for your approval"
                     state.switchNotice?.endsWith("…") == true -> state.switchNotice
                     state.busy -> state.status ?: "Working…"

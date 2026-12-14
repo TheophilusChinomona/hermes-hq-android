@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 /** Hermes Cloud's flow (iOS CloudGatewayModel) against a scripted Portal: nothing is sent anywhere. Invented data. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -81,7 +82,11 @@ class CloudModelTest {
      */
     private val scopes = mutableListOf<CoroutineScope>()
     private fun TestScope.flowScope() = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { scopes += it }
-    @After fun done() { scopes.forEach { it.cancel() } }
+    @After fun done() {
+        scopes.forEach { it.cancel() }
+        // CloudModel writes Compose state; deliver its queued snapshot notifications before Robolectric resets the looper.
+        ShadowLooper.idleMainLooper()
+    }
 
     private fun TestScope.model(portal: FakePortal, pending: MemoryPending = MemoryPending(), signedIn: Boolean = true): CloudModel {
         portal.fields = listOf(sizeField, regionField)

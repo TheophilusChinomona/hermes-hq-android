@@ -285,11 +285,12 @@ fun MessageHoldMenu(chat: ChatSession, m: ChatMessage, content: @Composable (onH
     val markdown = TranscriptText.messageText(m).let { if (kind == MessageActions.Kind.YOU) net.sitekings.hermeshq.chat.cards.CardWire.bubbleWords(it) ?: it else it }
     val latestReply = state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT && !it.systemNotice }?.id == m.id
     val streaming = m.parts.any { (it as? net.sitekings.hermeshq.model.Part.Text)?.open == true } || (latestReply && state.busy)
+    val steps = net.sitekings.hermeshq.ui.chat.ActivityPresentation.messageSteps(m)
     val c = MessageActions.Context(
         latest = latestReply, streaming = streaming, running = state.busy,
         canEdit = kind == MessageActions.Kind.YOU && chat.canRewind(m.id) && !net.sitekings.hermeshq.chat.cards.CardWire.isAnswer(m.text), // [cards] never back to the field as wire words canRewind = kind == MessageActions.Kind.YOU && chat.canRewind(m.id),
         undelivered = m.unconfirmed || (m.error != null && kind == MessageActions.Kind.YOU), offline = !chat.online,
-        steps = kind == MessageActions.Kind.REPLY && m.parts.any { it is net.sitekings.hermeshq.model.Part.Tool && it.toolName !in net.sitekings.hermeshq.ui.chat.SILENT_TOOLS },
+        steps = kind == MessageActions.Kind.REPLY && steps.isNotEmpty(),
     )
     val sender = if (kind == MessageActions.Kind.YOU) "You" else m.deliveryFrom ?: botName
     val time = ChatTime.time(m)?.let { "${ChatTime.dayName(it, System.currentTimeMillis() / 1000.0)} ${ChatTime.clock(it)}" } ?: ""
@@ -315,7 +316,7 @@ fun MessageHoldMenu(chat: ChatSession, m: ChatMessage, content: @Composable (onH
             MessageActions.Item.EDIT -> sheets?.editing = m
             MessageActions.Item.REGENERATE -> if (!chat.regenerate()) ui.run("Couldn’t Regenerate") { throw ActionError("This reply can’t be regenerated.") }
             MessageActions.Item.BRANCH -> ui.run("Couldn’t Branch Chat", once = "branch:" + m.id) { val id = chat.branch(m.id); openChat?.invoke(id) }
-            MessageActions.Item.STEPS -> sheets?.steps = m.parts.filterIsInstance<net.sitekings.hermeshq.model.Part.Tool>().filter { it.toolName !in net.sitekings.hermeshq.ui.chat.SILENT_TOOLS }
+            MessageActions.Item.STEPS -> sheets?.steps = steps
             MessageActions.Item.REWIND -> confirmRewind = true
             MessageActions.Item.RETRY -> chat.sendAgain(m.id)
             MessageActions.Item.DELETE -> chat.deleteUnconfirmed(m.id)

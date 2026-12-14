@@ -40,7 +40,9 @@ import java.util.concurrent.TimeUnit
  * [DemoState]. Nothing leaves the phone. The screens run unchanged above it; what can't work offline (voice, terminal,
  * the computer's screen, files) answers "Not available in the demo".
  */
-class DemoGateway {
+class DemoGateway internal constructor(scheduleSeededHero: (Long, () -> Unit) -> Unit) {
+    constructor() : this(Companion::later)
+
     private val lock = Any()
     internal val state = DemoState(System.currentTimeMillis() / 1000.0)
     private val activity = DemoActivity(state)
@@ -80,7 +82,7 @@ class DemoGateway {
     init {
         // Scout is at work when the demo opens; its reply lands a little later, as a real turn would.
         later(SCOUT_FINISH_MS) { finish(DemoState.SCOUT_CHAT, 0, DemoState.SCOUT_REPLY) }
-        later(HERO_FINISH_MS) { finish(DemoState.HERO_CHAT, 0, DemoState.HERO_REPLY) }
+        scheduleSeededHero(HERO_FINISH_MS) { later(0) { finish(DemoState.HERO_CHAT, 0, DemoState.HERO_REPLY) } }
     }
 
     // ---- REST ----------------------------------------------------------------------------------------------------
@@ -502,7 +504,8 @@ class DemoGateway {
             "session.active_list" -> buildJsonObject {
                 put("sessions", JsonArray(s.chats.values.filter { it.running }.map { c ->
                     buildJsonObject {
-                        put("session_id", runtime(c.id)); put("stored_session_id", c.id); put("session_key", c.id)
+                        // The live registry uses `id` for the runtime, unlike the `session_id` in a resume snapshot.
+                        put("id", runtime(c.id)); put("stored_session_id", c.id); put("session_key", c.id)
                         put("profile", c.profile); put("status", "running"); put("running", true)
                     }
                 }))
@@ -678,13 +681,19 @@ class DemoGateway {
     private fun live(chatId: String, turn: Int): Boolean = synchronized(lock) { state.chats[chatId]?.running == true && (turns[chatId] ?: 0) == turn }
 
     private fun finish(chatId: String, turn: Int, text: String) {
-        val row = synchronized(lock) {
+        val (row, helpers) = synchronized(lock) {
             if (!live(chatId, turn)) return
             val c = state.chats.getValue(chatId)
             c.running = false; c.partial = ""
-            state.append(c, "assistant", text)
+            state.append(c, "assistant", text) to activity.subagentList(c).arr("subagents")
         }
-        emit("message.complete", runtime(chatId), buildJsonObject { put("text", text); put("row_id", row.long("row_id") ?: 0) })
+        val rid = runtime(chatId)
+        // List reads and live events describe the same completed helpers. Send their terminal frames
+        // before closing the parent turn, then advertise idle only after the final row is stored.
+        helpers?.mapNotNull { it.asObj() }?.forEach { emit("subagent.complete", rid, it) }
+        emit("message.complete", rid, buildJsonObject { put("text", text); put("row_id", row.long("row_id") ?: 0) })
+        // This is a turn heartbeat; info(c)'s bot defaults would overwrite the model picked in the chat.
+        emit("session.info", rid, buildJsonObject { put("running", false) })
         emit("sessions.changed", "")
     }
 

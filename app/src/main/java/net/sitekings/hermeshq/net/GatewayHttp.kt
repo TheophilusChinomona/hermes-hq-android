@@ -172,16 +172,20 @@ object HttpBase {
  * The signed-in account's REST client (spec 01 §8–9): cookie jar for password accounts, bearer for Nous;
  * a Hermes-written 401 renews once and retries once.
  */
-class GatewayHttp(
+class GatewayHttp internal constructor(
     account: GatewayAccount,
     private val onAccountChanged: (GatewayAccount) -> Unit,
     private val onRejected: (GatewayAccount) -> Unit,
+    /** The demo account's in-process gateway, also injectable for deterministic offline tests. */
+    private val demo: net.sitekings.hermeshq.demo.DemoGateway?,
 ) {
+    constructor(account: GatewayAccount, onAccountChanged: (GatewayAccount) -> Unit, onRejected: (GatewayAccount) -> Unit) :
+        this(account, onAccountChanged, onRejected, if (account.isDemo) net.sitekings.hermeshq.demo.DemoGateway() else null)
+
     @Volatile var account: GatewayAccount = account
         private set
     val jar = AccountCookieJar(account.cookies)
-    /** The demo account's in-process gateway: every request and socket of this client is answered by it, offline. */
-    private val demo: net.sitekings.hermeshq.demo.DemoGateway? = if (account.isDemo) net.sitekings.hermeshq.demo.DemoGateway() else null
+
     val isDemo: Boolean get() = demo != null
     val client: OkHttpClient = HttpBase.client.newBuilder().cookieJar(if (account.isNous) CookieJar.NO_COOKIES else jar)
         .apply { demo?.let { addInterceptor(it.interceptor) } }.build()

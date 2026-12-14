@@ -8,7 +8,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -22,6 +23,7 @@ import net.sitekings.hermeshq.chat.attachments.DraftAttachment
 import net.sitekings.hermeshq.model.ChatMessage
 import net.sitekings.hermeshq.model.ChatMessage.Role
 import net.sitekings.hermeshq.model.Part
+import net.sitekings.hermeshq.model.settleTools
 import net.sitekings.hermeshq.net.AuthorityWire
 import net.sitekings.hermeshq.net.GatewayConnection
 import net.sitekings.hermeshq.net.GatewayError
@@ -91,11 +93,28 @@ class ChatSession(
         data class NewChat(val words: String) : ScreenAsk()
     }
 
-    private val _state = MutableStateFlow(UiState(messages = cache.read(conn.http.account.key, profile, storedId) ?: emptyList()))
+    private val _state = MutableStateFlow(UiState(messages = cache.read(conn.http.account.key, profile, storedId).orEmpty().map { it.settleTools() }))
     val state: StateFlow<UiState> = _state
 
+    /** A runtime on a specific socket after its resume/activate snapshot has been applied. */
+    internal class Attachment(val runtimeId: String, val socketEpoch: Int)
+    private val _attachment = MutableStateFlow<Attachment?>(null)
+    internal val attachment: StateFlow<Attachment?> = _attachment
+    private var processRecoveryEpoch: Int? = null
+
     @Volatile var runtimeId: String? = null
-        private set
+        private set(value) {
+            if (field != value) _attachment.value = null
+            field = value
+        }
+
+    internal fun isAttached(value: Attachment?): Boolean = value != null && value == attachment.value &&
+        value.socketEpoch == conn.socketEpoch && online
+
+    private fun markAttached(epoch: Int) {
+        val rid = runtimeId ?: return
+        if (epoch == conn.socketEpoch && online) _attachment.value = Attachment(rid, epoch)
+    }
 
     // Turn state (spec 04 §4).
     private var busy = false
@@ -116,6 +135,8 @@ class ChatSession(
     private var compacting = false
     private var thinkingLabel: String? = null
     private var streamSeq = 0
+    // Socket/runtime identity alone doesn't order asynchronous snapshots against live turn events.
+    private var turnRevision = 0L
     private var parked = false
     /** A send waiting for the turn to end, with its attachments (spec 1x-attachments §6.4 step 1). */
     private class Outgoing(
@@ -185,11 +206,16 @@ class ChatSession(
 
     fun open() {
         jobs += scope.launch { conn.events.collect { onEvent(it) } }
-        jobs += scope.launch { conn.readyCount.drop(1).collect { rebind() } }
+        val firstReady = conn.readyCount.value
+        jobs += scope.launch { conn.readyCount.filter { it > firstReady }.collectLatest { rebind() } }
         jobs += scope.launch {
             val openBegan = System.nanoTime()
+            val beforeHistory = messages.associateBy { it.id }
             val rest = async { runCatching { readTail(OPEN_PAGE_ROWS) } }
-            val resume = async { runCatching { resume() } }
+            val resumed = async {
+                val revision = turnRevision
+                runCatching { Triple(resume(deferAttachment = true), conn.socketEpoch, revision) }
+            }
             val page = rest.await()
             // [perf] How long the first page took (or the error's code): no text, the chat by its tag only.
             page.onSuccess { (msgs, _) -> AppLog.trace("history") { PerfEvents.historyOpened(storedId, msgs.size, PerfEvents.ms(openBegan)) } }
@@ -198,12 +224,18 @@ class ChatSession(
             }
             page.onSuccess { (msgs, p) ->
                 nextOffset = p.nextOffset
-                setMessages(mergeFresh(msgs))
+                setMessages(mergeFresh(msgs, beforeHistory))
                 _state.value = _state.value.copy(loading = false, loadError = null, olderAvailable = p.hasMore)
                 saveCache()
             }
-            val r = resume.await()
-            r.onSuccess { applySnapshot(it) }
+            val r = resumed.await()
+            r.onSuccess { (snapshot, epoch, revision) ->
+                if (epoch == conn.socketEpoch && online && attachment.value?.socketEpoch != epoch &&
+                    snapshot.str("session_id") == runtimeId) {
+                    if (revision == turnRevision) applySnapshot(snapshot)
+                    markAttached(epoch)
+                }
+            }
             if (page.isFailure && r.isFailure && messages.isEmpty()) {
                 val e = page.exceptionOrNull()
                 _state.value = _state.value.copy(loading = false, loadError = (e as? GatewayError)?.friendly ?: e?.message ?: "Couldn't open this chat.")
@@ -216,6 +248,7 @@ class ChatSession(
 
     fun close() {
         jobs.forEach { it.cancel() }
+        _attachment.value = null
         watchdog?.cancel()
         saveCache()
     }
@@ -254,14 +287,20 @@ class ChatSession(
         }
     }
 
-    /** Fresh rows win; live rows (no row id) the page doesn't know stay at the newest end. */
-    private fun mergeFresh(fresh: List<ChatMessage>): List<ChatMessage> {
+    /** Fresh rows win, but an opening page can predate messages received while it was in flight. */
+    private fun mergeFresh(fresh: List<ChatMessage>, beforeHistory: Map<String, ChatMessage>? = null): List<ChatMessage> {
         val shown = messages
         if (shown.isEmpty()) return fresh
         val freshIds = fresh.map { it.id }.toSet()
+        val freshRows = fresh.flatMap { listOfNotNull(it.rowId, it.reactionRow) }.toSet()
         val firstFreshRow = fresh.firstNotNullOfOrNull { it.rowId }
         val olderKept = if (firstFreshRow == null) emptyList() else shown.filter { it.rowId != null && it.rowId < firstFreshRow && it.id !in freshIds }
-        val liveTail = shown.filter { it.rowId == null && (it.pending || busy) && it.id !in freshIds && !SideTaskRow.isSideRow(it) && !isLivePluginCard(it) }
+        val liveTail = shown.filter {
+            val addedOrUpdated = beforeHistory != null && beforeHistory[it.id] != it && it !in olderKept
+            ((it.rowId == null && (it.pending || busy)) || addedOrUpdated) &&
+                it.id !in freshIds && (it.rowId == null || it.rowId !in freshRows) &&
+                !SideTaskRow.isSideRow(it) && !isLivePluginCard(it)
+        }
         return withSideRows(keepLivePluginCards(shown, olderKept + fresh + liveTail))
     }
 
@@ -314,7 +353,8 @@ class ChatSession(
         return runtimeId ?: resume().str("session_id") ?: throw GatewayError("gateway-error", "Couldn't attach to this chat.")
     }
 
-    private suspend fun resume(): JsonObject {
+    private suspend fun resume(deferAttachment: Boolean = false): JsonObject {
+        val revision = turnRevision
         var r: JsonElement
         try {
             r = conn.call("session.resume", resumeParams(), RESUME_TIMEOUT)
@@ -326,12 +366,35 @@ class ChatSession(
         val o = r.asObj() ?: JsonObject(emptyMap())
         o.str("session_id")?.let { runtimeId = it; conn.noteSessionProfile(it, profile) }
         applyModelInfo(o.obj("info"))
+        if (!deferAttachment && o.str("session_id") != null && !isAttached(attachment.value)) {
+            if (revision == turnRevision) applySnapshot(o)
+            markAttached(conn.socketEpoch)
+        }
         return o
+    }
+
+    /** One quiet, same-socket recovery for a refused process.list, never a generic passive-read resume. */
+    internal suspend fun recoverProcessAttachment(refused: Attachment) {
+        if (!isAttached(refused) || processRecoveryEpoch == refused.socketEpoch) return
+        processRecoveryEpoch = refused.socketEpoch
+        val revision = turnRevision
+        val snapshot = conn.call("session.resume", resumeParams(), 15_000, expectedSocketEpoch = refused.socketEpoch).asObj() ?: return
+        val rid = snapshot.str("session_id")?.takeIf { it.isNotBlank() } ?: return
+        if (!isAttached(refused)) return
+        if (rid != refused.runtimeId) {
+            sealLive()
+            settleTurnTools()
+        }
+        runtimeId = rid
+        conn.noteSessionProfile(rid, profile)
+        applyModelInfo(snapshot.obj("info"))
+        if (revision == turnRevision) applySnapshot(snapshot)
+        markAttached(refused.socketEpoch)
     }
 
     /** Applies a resume/activate snapshot: running flag and the in-flight turn (spec 04 §7.3–7.4). */
     private fun applySnapshot(o: JsonObject) {
-        val running = o.bool("running") == true
+        val running = snapshotRunning(o)
         val inflight = o.obj("inflight")
         if (inflight != null && !interrupted) {
             val list = messages.toMutableList()
@@ -361,39 +424,64 @@ class ChatSession(
             if (messages.none { it.id == id }) setMessages(messages + ChatMessage(id, Role.USER, listOf(Part.Text(q)), now(), pending = true))
         }
         applyServerQueue(o)
-        if (running && !interrupted) {
+        if (running == true && !interrupted) {
             busy = true; turnLive = true; awaitingResponse = !sawAssistantPayload
             armWatchdog()
-        } else if (!running && busy && !awaitingResponse) {
+        } else if (running == false && busy && (turnLive || !awaitingResponse)) {
+            // A tool-only turn can still be awaiting its first text. Respect explicit idle for a known
+            // live turn without cancelling an optimistic send that hasn't started yet.
+            heartbeatSettledStreamId = streamId
             settleQuietly()
+            drainSoon()
         }
         publish()
     }
 
+    private fun snapshotRunning(o: JsonObject): Boolean? = o.bool("running") ?: o.obj("info")?.bool("running")
+
     /** After a reconnect: re-attach (warm activate, else cold resume). Without it no live events arrive. */
     private suspend fun rebind() {
-        busy = busy && turnLive
+        if (isAttached(attachment.value)) return
+        _attachment.value = null
+        val epoch = conn.socketEpoch
         val rid = runtimeId
+        val revision = turnRevision
         val snap = runCatching {
             if (rid != null) {
                 try {
-                    conn.call("session.activate", buildJsonObject {
+                    val active = conn.call("session.activate", buildJsonObject {
                         put("session_id", rid); put("cols", 96); put("omit_messages", true); put("profile", profile)
                     }, 30_000).asObj()
+                    if (epoch != conn.socketEpoch || rid != runtimeId) return
+                    active?.str("session_id")?.takeIf { it.isNotBlank() && it != rid }?.let {
+                        runtimeId = it
+                        conn.noteSessionProfile(it, profile)
+                    }
+                    active
                 } catch (e: RpcException) {
-                    if (e.code == 4001 || e.code == 4007) { runtimeId = null; resume() } else throw e
+                    if (e.code != 4001 && e.code != 4007) throw e
+                    if (epoch != conn.socketEpoch || rid != runtimeId) return
+                    runtimeId = null
+                    resume(deferAttachment = true)
                 }
-            } else resume()
+            } else resume(deferAttachment = true)
         }.getOrNull() ?: return
-        applySnapshot(snap)
-        if (snap.bool("running") != true) refreshTail()
+        if (epoch != conn.socketEpoch || !online || (snap.str("session_id") ?: rid) != runtimeId) return
+        if (rid != null && rid != runtimeId) {
+            sealLive()
+            settleTurnTools()
+        }
+        if (revision == turnRevision) applySnapshot(snap)
+        markAttached(epoch)
+        if (snapshotRunning(snap) != true) refreshTail()
     }
 
     /** Re-reads the newest page and merges it (turn end without a reply, replay truncated, reconnect). */
     fun refreshTail() {
         scope.launch {
+            val revision = turnRevision
             runCatching { readTail(OPEN_PAGE_ROWS) }.onSuccess { (msgs, p) ->
-                if (busy) return@onSuccess
+                if (busy || revision != turnRevision) return@onSuccess
                 if (wholeReloadOwed) {
                     // A rewind rewrote the stored rows: the page replaces the transcript whole.
                     wholeReloadOwed = false
@@ -467,6 +555,9 @@ class ChatSession(
     }
 
     private fun submitHidden(text: String, queued: Boolean) {
+        // A hidden send starts a new turn even before the gateway emits a live event.
+        turnRevision++
+        heartbeatSettledStreamId = null
         sealLive()
         interrupted = false; stopPending = false; stopRetried = false
         busy = true; awaitingResponse = true; streamId = null; sawAssistantPayload = false; turnLive = false
@@ -533,6 +624,8 @@ class ChatSession(
     // ---- [/voice] ------------------------------------------------------------------------------------------------
 
     private fun submit(text: String, queued: Boolean, items: List<DraftAttachment> = emptyList(), rewind: Rewind? = null, voice: VoiceSend? = null, display: String? = null) { // [voice] voice; [page-talk] display
+        turnRevision++
+        heartbeatSettledStreamId = null
         val localId = "user-${System.currentTimeMillis()}-${Random.nextInt(0, 999_999)}"
         sealLive()
         val shown = display ?: if (items.isEmpty()) text else AttachmentSender.bubbleText(text, items)
@@ -731,9 +824,11 @@ class ChatSession(
     // ---- Stop ------------------------------------------------------------------------------------------------
 
     fun stop() {
+        turnRevision++
         stopEpoch++
         parked = true
-        sealLive(interruptTools = true)
+        sealLive()
+        settleTurnTools(stopped = true)
         busy = false; awaitingResponse = false; streamId = null; interrupted = true; turnLive = false
         stopHeldUntil = System.currentTimeMillis() + 6_000
         watchdog?.cancel()
@@ -776,6 +871,12 @@ class ChatSession(
         if (e.type == "session.replay.truncated" && e.sessionId == rid) { refreshTail(); return }
         SideTaskKind.ofEvent(e.type)?.let { sideTaskFinished(it, e); return } // /btw, /bg: by task id, beside the turn
         if (rid == null || e.sessionId != rid) return
+        when (e.type) {
+            "message.start", "message.delta", "message.interim", "message.complete", "reasoning.delta", "reasoning.available",
+            "thinking.delta", "tool.generating", "tool.start", "tool.complete", "error" -> turnRevision++
+            "session.info" -> if (e.payload.bool("running") == true || busy || interrupted ||
+                e.payload["pending"] != null || e.payload["queue_held"] != null) turnRevision++
+        }
         if (conn.sessionAuthority && consumeQueueEvent(e)) return
         if (busy && turnLive) armWatchdog()
         when (e.type) {
@@ -836,7 +937,7 @@ class ChatSession(
             if (stopPending && !stopRetried) { stopRetried = true; runtimeId?.let { scope.launch { interrupt(it) } } }
             return
         }
-        if (!turnLive) { pendingDelta.clear(); pendingDeltaKind = null }
+        if (!turnLive) { pendingDelta.clear(); pendingDeltaKind = null; heartbeatSettledStreamId = null }
         busy = true; awaitingResponse = true; sawAssistantPayload = false; interimBoundaryPending = false; turnLive = true
         generatingTool = null
         if (armedAt == 0L) armedAt = System.currentTimeMillis()
@@ -933,7 +1034,7 @@ class ChatSession(
         val isError = p["error"].let { it != null && it.asStr() != "" && it.asStr() != "false" } || HistoryFold.failed(result)
         val done: (Part.Tool?) -> Part.Tool = { t ->
             (t ?: Part.Tool(id, p.str("name") ?: "tool", args = p["args"], argsText = p["args"]?.toString() ?: "")).copy(
-                result = result, completedAt = now(), isError = isError,
+                result = result, completedAt = now(), isError = isError, unavailable = false,
                 durationS = p.double("duration_s"), inlineDiff = p.str("inline_diff"),
             )
         }
@@ -1007,20 +1108,22 @@ class ChatSession(
         }
         val list = messages.toMutableList()
         val anchor = userAnchorId?.let { id -> list.indexOfFirst { it.id == id } } ?: -1
+        val rowId = p.obj("persisted_turn")?.long("final_assistant_row_id") ?: p.long("row_id")
+        // An idle recovery may already have read the final row before its completion frame arrived.
+        val fromHistory = rowId != null && list.any { it.role == Role.ASSISTANT && (it.rowId == rowId || it.reactionRow == rowId) }
         var target = (streamId ?: heartbeatSettledStreamId)?.let { id -> list.indexOfFirst { it.id == id } }?.takeIf { it > anchor } ?: -1
-        if (target < 0) {
+        heartbeatSettledStreamId = null
+        if (target < 0 && !fromHistory) {
             val lastA = list.indexOfLast { it.role == Role.ASSISTANT }
             if (lastA > anchor && lastA >= 0 && (list[lastA].pending || (list[lastA].interim && finalText.startsWith(list[lastA].text.take(40))))) target = lastA
         }
         val error = if (status == "error") (p.str("error") ?: finalText.ifEmpty { "This turn failed." }) else null
         val partial = p.bool("partial") == true
-        val rowId = p.obj("persisted_turn")?.long("final_assistant_row_id") ?: p.long("row_id")
         if (target >= 0) {
             val m = list[target]
-            var parts = if (error != null && !partial) m.parts.filter { it !is Part.Text } else replaceTrailingText(m.parts, if (error != null) "" else finalText)
-            parts = sealTools(parts)
+            val parts = if (error != null && !partial) m.parts.filter { it !is Part.Text } else replaceTrailingText(m.parts, if (error != null) "" else finalText)
             list[target] = m.copy(parts = parts, pending = false, interim = false, error = error, rowId = rowId ?: m.rowId)
-        } else if (finalText.isNotEmpty() || error != null) {
+        } else if (!fromHistory && (finalText.isNotEmpty() || error != null)) {
             list += ChatMessage(
                 "assistant-${System.currentTimeMillis()}", Role.ASSISTANT,
                 if (error != null && !partial) emptyList() else listOf(Part.Text(finalText, now())),
@@ -1030,7 +1133,7 @@ class ChatSession(
         setMessages(list.filter { !(it.role == Role.ASSISTANT && it.parts.isEmpty() && it.error == null) })
         p.str("warning")?.let { _state.value = _state.value.copy(notice = it) }
         val noPayload = !sawAssistantPayload && finalText.isEmpty() && error == null
-        settleFlags()
+        settleFlags(stopped = status == "interrupted")
         saveCache()
         if (noPayload || wholeReloadOwed) refreshTail()
         drainSoon()
@@ -1053,12 +1156,18 @@ class ChatSession(
         }
     }
 
-    private fun sealTools(parts: List<Part>) = parts.map { if (it is Part.Tool && it.running) it.copy(unavailable = true) else it }
+    // Steer and interim close a bubble, not its tools. End unfinished steps in every affected bubble.
+    private fun settleTurnTools(stopped: Boolean = false) {
+        if (messages.any { m -> m.parts.any { it is Part.Tool && it.running } }) {
+            setMessages(messages.map { it.settleTools(stopped) })
+        }
+    }
 
-    private fun settleFlags() {
+    private fun settleFlags(stopped: Boolean = false, cancelWatchdog: Boolean = true) {
+        settleTurnTools(stopped)
         busy = false; awaitingResponse = false; streamId = null; interimBoundaryPending = false; turnLive = false
         stopPending = false; generatingTool = null; thinkingLabel = null; compacting = false; armedAt = 0L
-        watchdog?.cancel()
+        if (cancelWatchdog) watchdog?.cancel()
         publish()
     }
 
@@ -1079,10 +1188,9 @@ class ChatSession(
                 if (awaitingResponse && !sawAssistantPayload && !turnLive && System.currentTimeMillis() - armedAt < 15_000) return
                 if (!busy && !interrupted) return
                 heartbeatSettledStreamId = streamId
-                val hadBubble = streamId != null
-                val sawPayload = sawAssistantPayload
                 settleQuietly()
-                if (!hadBubble && !sawPayload) refreshTail()
+                // Idle isn't a final payload: the visible bubble may only be the in-flight prefix.
+                refreshTail()
                 drainSoon()
             }
             null -> Unit
@@ -1090,14 +1198,14 @@ class ChatSession(
     }
 
     /** Seal pending bubbles (drop empty ones) and clear the busy flags. */
-    private fun settleQuietly() {
+    private fun settleQuietly(cancelWatchdog: Boolean = true) {
         flushDeltas()
         setMessages(messages.mapNotNull { m ->
             if (!m.pending) m
             else if (m.parts.isEmpty()) null
-            else m.copy(pending = false, parts = sealTools(closeOpen(m.parts)))
+            else m.copy(pending = false, parts = closeOpen(m.parts))
         })
-        settleFlags()
+        settleFlags(cancelWatchdog = cancelWatchdog)
     }
 
     private fun onStatus(p: JsonObject) {
@@ -1124,20 +1232,20 @@ class ChatSession(
         }
         val list = messages.toMutableList()
         val idx = streamId?.let { id -> list.indexOfFirst { it.id == id } } ?: -1
-        if (idx >= 0) list[idx] = list[idx].copy(pending = false, error = message, parts = sealTools(closeOpen(list[idx].parts)))
+        if (idx >= 0) list[idx] = list[idx].copy(pending = false, error = message, parts = closeOpen(list[idx].parts))
         else list += ChatMessage("assistant-error-${System.currentTimeMillis()}", Role.ASSISTANT, emptyList(), now(), error = message)
         setMessages(list)
         settleFlags()
     }
 
     /** Seals the live bubble (before a send, a steer or a Stop). */
-    private fun sealLive(interruptTools: Boolean = false) {
+    private fun sealLive() {
         flushDeltas()
         val id = streamId ?: return
         setMessages(messages.mapNotNull { m ->
             if (m.id != id) m
             else if (m.parts.isEmpty()) null
-            else m.copy(pending = false, parts = closeOpen(m.parts).map { if (interruptTools && it is Part.Tool && it.running) it.copy(interrupted = true) else it })
+            else m.copy(pending = false, parts = closeOpen(m.parts))
         })
         streamId = null
     }
@@ -1151,16 +1259,21 @@ class ChatSession(
                 delay(SILENCE_TIMEOUT)
                 if (!busy) return@launch
                 val rid = runtimeId ?: return@launch
-                val r = runCatching { conn.call("session.active_list", JsonObject(emptyMap()), 15_000) }.getOrNull() ?: continue
-                val row = r.asObj()?.arr("sessions")?.mapNotNull { it.asObj() }?.firstOrNull { it.str("id") == rid }
+                val epoch = conn.socketEpoch
+                val revision = turnRevision
+                val r = runCatching { conn.call("session.active_list", JsonObject(emptyMap()), 15_000, expectedSocketEpoch = epoch) }.getOrNull() ?: continue
+                if (rid != runtimeId || epoch != conn.socketEpoch || revision != turnRevision || !online) continue
+                val rows = r.asObj()?.arr("sessions") ?: continue
+                val row = rows.mapNotNull { it.asObj() }.firstOrNull { it.str("id") == rid }
                 val st = row?.str("status")
-                if (st == "starting" || st == "waiting" || st == "working" || st == "streaming") continue
+                if (row?.bool("running") == true || (st != null && st in ACTIVE_STATUSES)) continue
                 val hadPayload = sawAssistantPayload
-                settleQuietly()
+                heartbeatSettledStreamId = streamId
+                settleQuietly(cancelWatchdog = false)
+                refreshTail()
                 if (!hadPayload) {
-                    refreshTail()
                     delay(1_500)
-                    if (messages.lastOrNull()?.role == Role.USER) {
+                    if (revision == turnRevision && !busy && messages.lastOrNull()?.role == Role.USER) {
                         setMessages(messages + ChatMessage("assistant-noreply-${System.currentTimeMillis()}", Role.ASSISTANT, emptyList(), now(), error = "Hermes ended this turn without a reply."))
                     }
                 }
@@ -1627,7 +1740,9 @@ class ChatSession(
         if (compacting) return "Summarizing…"
         if (!turnLive && awaitingResponse) return thinkingLabel ?: "Thinking…"
         val live = streamId?.let { id -> messages.firstOrNull { it.id == id } }
-        val runningTool = live?.parts?.lastOrNull { it is Part.Tool && it.running } as? Part.Tool
+        val runningTool = messages.asReversed().firstNotNullOfOrNull { m ->
+            m.parts.lastOrNull { it is Part.Tool && it.running } as? Part.Tool
+        }
         if (runningTool != null) return ToolWords.title(runningTool, live = true) + "…"
         generatingTool?.let { return ToolWords.verbFor(it) + "…" }
         val last = live?.parts?.lastOrNull() ?: return thinkingLabel ?: "Thinking…"
@@ -1639,7 +1754,7 @@ class ChatSession(
 
     private fun saveCache() {
         val settled = messages.filter { !it.pending && !it.id.startsWith("user-queued") && !it.id.startsWith(SLASH_PREFIX) && !SideTaskRow.isSideRow(it) }
-        cache.write(conn.http.account.key, profile, storedId, settled.takeLast(40))
+        cache.write(conn.http.account.key, profile, storedId, settled.takeLast(40).map { it.settleTools() })
     }
 
     private fun now() = System.currentTimeMillis() / 1000.0
@@ -1722,6 +1837,7 @@ class ChatSession(
         const val HIDDEN_KIND = "hidden"
         /** [page-talk] A hidden send's queue card with no words of its own (upstream). */
         const val HIDDEN_QUEUE_LABEL = "Continue toward goal"
+        private val ACTIVE_STATUSES = setOf("starting", "waiting", "working", "streaming", "running")
         private val catalogCache = java.util.concurrent.ConcurrentHashMap<String, CommandsCatalog>()
         private val catalogAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
         /** Side results by chat (`account|profile|stored id`), newest 50 each, for the app run (upstream SideResultStash). */
