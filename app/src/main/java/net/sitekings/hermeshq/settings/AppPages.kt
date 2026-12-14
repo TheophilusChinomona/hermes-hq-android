@@ -303,6 +303,10 @@ fun AboutPage(api: SettingsApi?, onDiagnostics: () -> Unit = {}, onBack: () -> U
     }
     val (updates, updateDialogs) = rememberUpdatesUi()
     var page by remember { mutableStateOf<String?>(null) }
+    var perfLog by remember { mutableStateOf(net.sitekings.hermeshq.diagnostics.LogUploader.shared.enabled) }
+    var detailed by remember { mutableStateOf(net.sitekings.hermeshq.diagnostics.AppLog.detailed) }
+    var marked by remember { mutableStateOf(false) }
+    val markScope = rememberCoroutineScope()
     when (page) {
         "whatsNew" -> { BackHandler { page = null }; WhatsNewPage(BuildConfig.VERSION_NAME) { page = null }; return }
         "licenses" -> { BackHandler { page = null }; LicensesPage { page = null }; return }
@@ -320,10 +324,27 @@ fun AboutPage(api: SettingsApi?, onDiagnostics: () -> Unit = {}, onBack: () -> U
             NavRow("Privacy Policy") { openUrl(context, "https://gethermeshq.com/privacy") }
             NavRow("Open-Source Licenses") { page = "licenses" }
         }
-        group("troubleshooting", header = "Troubleshooting") { NavRow("Diagnostics") { onDiagnostics() } }
+        val logs = net.sitekings.hermeshq.diagnostics.LogUploader.shared
+        val hostPhrase = net.sitekings.hermeshq.more.MoreWire.hostPhrase
+        val base = "Timings and connection events go only to $hostPhrase, never anyone else, with no message content. Detailed Logging records requests and replies in this phone’s own log."
+        group("troubleshooting", header = "Troubleshooting", footer = if (perfLog) "$base Mark a Slow Moment flags this moment in the log." else base) {
+            NavRow("Diagnostics") { onDiagnostics() }
+            SwitchRow("Send Performance Logs to Hermes", perfLog) { perfLog = it; logs.setEnabled(it) }
+            // Detailed Logging writes this phone's own log, whether or not anything is sent, so it is always here.
+            SwitchRow("Detailed Logging", detailed) { detailed = it; net.sitekings.hermeshq.diagnostics.AppLog.setDetailed(it) }
+            if (perfLog) ActionRow(if (marked) "Marked" else MARK_SLOW_MOMENT, enabled = !marked) {
+                logs.markMoment()
+                net.sitekings.hermeshq.diagnostics.AppLog.note("mark", "slow moment marked")
+                marked = true
+                markScope.launch { kotlinx.coroutines.delay(2_000); marked = false }
+            }
+        }
     }
     updateDialogs()
 }
+
+/** Settings › About › Mark a Slow Moment (upstream `SettingsSearch.markLabel`). */
+const val MARK_SLOW_MOMENT = "Mark a Slow Moment"
 
 internal fun openUrl(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

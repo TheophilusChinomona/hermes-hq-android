@@ -110,6 +110,7 @@ internal sealed class SettingsRoute {
     data object Keys : SettingsRoute()
     data object Billing : SettingsRoute()
     data object About : SettingsRoute()
+    data object BrowserCloud : SettingsRoute()
     data object Backup : SettingsRoute()
     data object Diagnostics : SettingsRoute()
     data object TabOrder : SettingsRoute()
@@ -186,6 +187,7 @@ fun SettingsScreen(model: AppModel, hooks: SettingsHooks = SettingsHooks(), onCl
         SettingsRoute.Capabilities -> CapabilitiesScreen(model, "default", CapabilityTab.SKILLS, onBack = ::pop)
         SettingsRoute.About -> AboutPage(api, onDiagnostics = { open(SettingsRoute.Diagnostics) }, onBack = ::pop)
         SettingsRoute.Diagnostics -> DiagnosticsPage(model, onBack = ::pop)
+        SettingsRoute.BrowserCloud -> BrowserCloudPage(model, onUpdateAddOn = { open(SettingsRoute.PluginUpdates) }, onBack = ::pop)
         SettingsRoute.TabOrder -> TabOrderPage(model, onBack = ::pop)
         SettingsRoute.AppIcon -> AppIconPage(onBack = ::pop)
         SettingsRoute.Skins -> SkinsPage(onBack = ::pop)
@@ -215,7 +217,7 @@ fun SettingsScreen(model: AppModel, hooks: SettingsHooks = SettingsHooks(), onCl
             ConfigPageScreen(page.title, scopedStore, page, scopePicker = picker, onBack = ::pop)
         } else NotConnected("Terminal Backend", ::pop)
         SettingsRoute.Sessions -> if (store != null) SessionsPage(model, store, onBack = ::pop) else NotConnected("Sessions", ::pop)
-        is SettingsRoute.Section -> ConfigSectionPage(top.id, if (top.id == "advanced") picker else ({}), ::open, onBack = ::pop)
+        is SettingsRoute.Section -> ConfigSectionPage(top.id, if (top.id == "advanced") picker else ({}), ::open, onBack = ::pop, model = model)
         is SettingsRoute.Config -> {
             val pageStore = if (perBot(top.page)) scopedStore else store
             if (pageStore != null) {
@@ -415,7 +417,7 @@ private fun ModelsPage(picker: @Composable () -> Unit, open: (SettingsRoute) -> 
 
 /** A Hermes section (Chat Behavior, Safety, …): its pages. */
 @Composable
-private fun ConfigSectionPage(id: String, picker: @Composable () -> Unit, open: (SettingsRoute) -> Unit, onBack: () -> Unit) {
+private fun ConfigSectionPage(id: String, picker: @Composable () -> Unit, open: (SettingsRoute) -> Unit, onBack: () -> Unit, model: AppModel? = null) {
     val section = ConfigCatalog.section(id) ?: return NotConnected(id, onBack)
     SettingsPage(section.title, onBack) {
         item(key = "scope") { picker() }
@@ -423,7 +425,9 @@ private fun ConfigSectionPage(id: String, picker: @Composable () -> Unit, open: 
             section.pages.forEach { p -> NavRow(p.title) { open(SettingsRoute.Config(p)) } }
             if (id == "advanced") NavRow("Terminal Backend") { open(SettingsRoute.Terminal) }
             if (id == "workspace") NavRow("Sessions") { open(SettingsRoute.Sessions) }
+            if (id == "browser") NavRow("Browser Use Cloud") { open(SettingsRoute.BrowserCloud) }
         }
+        if (id == "workspace" && model != null) item(key = "tasks") { TasksSwitch.Group(model) }
     }
 }
 
@@ -454,6 +458,11 @@ internal object SettingsSearch {
             Hit("Power Saver", "App › Sounds & Haptics", SettingsRoute.Sounds), Hit("Device Access", "App", SettingsRoute.DeviceAccess),
             Hit("About", "Backup & About", SettingsRoute.About), Hit("Check for Updates", "About", SettingsRoute.About),
             Hit("Update Address", "About › Updates", SettingsRoute.About),
+            Hit("Browser Use Cloud", "Tools & Workspace › Browser", SettingsRoute.BrowserCloud),
+            Hit("Tasks", "Tools & Workspace › Workspace & Tasks", SettingsRoute.Section("workspace")),
+            Hit("Send Performance Logs to Hermes", "About › Troubleshooting", SettingsRoute.About),
+            Hit("Detailed Logging", "About › Troubleshooting", SettingsRoute.About),
+            Hit(MARK_SLOW_MOMENT, "About › Troubleshooting", SettingsRoute.About),
             Hit("Chat Bubbles", "App › Appearance", SettingsRoute.ChatBubbles), Hit("Backgrounds", "App › Appearance", SettingsRoute.Backgrounds),
             Hit("Thinking Bar", "App › Appearance", SettingsRoute.Appearance), Hit("Message Bar", "App › Chat", SettingsRoute.Chat),
             Hit("Open Links In", "App › Chat", SettingsRoute.Chat), Hit("Swipe Left in a Bot’s Chat", "App › Chat", SettingsRoute.Chat),

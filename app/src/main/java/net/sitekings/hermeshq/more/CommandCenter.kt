@@ -167,7 +167,10 @@ data class HermesUpdateStart(val name: String, val actionId: String?, val alread
 class HermesUpdateRefusal(val code: String, override val message: String, val command: String?) : Exception(message)
 
 /** The durable receipt of the last update (`GET /api/hermes/update/receipt` `summary` | `receipt`). */
-data class HermesUpdateReceipt(val outcome: String?, val actionId: String?, val postVersion: String?, val owed: String?) {
+data class HermesUpdateReceipt(
+    val outcome: String?, val actionId: String?, val postVersion: String?, val owed: String?,
+    val preSha: String? = null, val postSha: String? = null,
+) {
     val succeeded: Boolean get() = outcome == "success" || outcome == "partial"
     val failed: Boolean get() = outcome == "failed" || outcome == "interrupted"
     val refused: Boolean get() = outcome == "refused"
@@ -194,6 +197,8 @@ data class HermesUpdateReceipt(val outcome: String?, val actionId: String?, val 
                 actionId = o["action_id"].trimmedText(),
                 postVersion = o["post_version"].trimmedText() ?: pre?.get("version").trimmedText(),
                 owed = userAction ?: followup,
+                preSha = o["pre_sha"].trimmedText() ?: (o["pre_update"] as? JsonObject)?.get("sha").trimmedText(),
+                postSha = o["post_sha"].trimmedText() ?: pre?.get("sha").trimmedText(),
             )
         }
     }
@@ -270,7 +275,20 @@ object UsageFormat {
 }
 
 /** A gateway action's progress (`GET /api/actions/<name>/status`). */
-data class ActionStatus(val running: Boolean, val exitCode: Int?, val lines: List<String>) {
+data class ActionStatus(
+    val running: Boolean,
+    val exitCode: Int?,
+    val lines: List<String>,
+    // Hermes v1.0.0's update keys (`hermes-update` only): its receipt, id, the wait for bots and the cancel gate.
+    val receipt: HermesUpdateReceipt? = null,
+    val actionId: String? = null,
+    val waitingForIdle: Boolean = false,
+    val canCancel: Boolean = false,
+    val cancelling: Boolean = false,
+    val cancelled: Boolean = false,
+    val waitRemainingSeconds: Int? = null,
+    val activeWork: List<String> = emptyList(),
+) {
     val lastLine: String? get() = lines.lastOrNull { it.isNotBlank() }?.trim()
 
     companion object {
@@ -279,7 +297,17 @@ data class ActionStatus(val running: Boolean, val exitCode: Int?, val lines: Lis
             val exit = o["exit_code"].intValue()
             val running = o["running"].strictBool() ?: (exit == null)
             val lines = (o["lines"] as? JsonArray)?.mapNotNull { it.text() } ?: emptyList()
-            return ActionStatus(running, exit, lines)
+            return ActionStatus(
+                running, exit, lines,
+                receipt = HermesUpdateReceipt.from(o["receipt"]),
+                actionId = o["action_id"].trimmedText(),
+                waitingForIdle = o["waiting_for_idle"].strictBool() ?: false,
+                canCancel = o["can_cancel"].strictBool() ?: false,
+                cancelling = o["cancelling"].strictBool() ?: false,
+                cancelled = o["cancelled"].strictBool() ?: false,
+                waitRemainingSeconds = o["wait_remaining_s"].intValue(),
+                activeWork = HermesActiveWork.from(JsonObject(mapOf("active_work" to (o["active_work"] ?: JsonArray(emptyList()))))).labels,
+            )
         }
     }
 }

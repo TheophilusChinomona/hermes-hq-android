@@ -89,7 +89,8 @@ fun hubSections(model: AppModel, toolRows: List<String>, st: MoreState.State, st
     val workspace = buildList {
         add(HubRow("quick-actions", "Favorites", g("star.fill"), c(0xFFFFB300), "favorites",
             keywords = listOf("favorites", "favourites", "quick actions", "shortcuts", "launcher", "quick access")))
-        add(HubRow("tasks", "Tasks", g("checklist"), c(0xFFFF9F0A), "tasks", keywords = listOf("tasks", "to do", "todo", "reminders", "checklist", "list")))
+        // Settings › Workspace & Tasks › Tasks off hides it.
+        if ("tasks" !in missing) add(HubRow("tasks", "Tasks", g("checklist"), c(0xFFFF9F0A), "tasks", keywords = listOf("tasks", "to do", "todo", "reminders", "checklist", "list")))
         if ("files" !in missing) add(HubRow("files", "Files", g("folder"), c(0xFF0A84FF), "files", keywords = listOf("files", "browse", "folder", "documents")))
         if ("review" !in missing) add(HubRow("review", "Changes", g("plus.forwardslash.minus"), c(0xFF30B94D), "review", keywords = listOf("review", "changes", "diff", "git")))
         add(HubRow("terminal", "Terminal", g("apple.terminal.fill"), c(0xFF48484A), "terminal",

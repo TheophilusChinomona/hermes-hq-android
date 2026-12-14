@@ -21,10 +21,9 @@ import net.sitekings.hermeshq.settings.PluginWords
  * `updateBrowser` and the add-on sheet's steps): `plugins.manage install` of hermes-hq-browser over the main profile's
  * copy (forced, switched on), its version read back, then Hermes restarts and the add-on's `/health` is watched until it
  * answers at the version this build wants. Only the main profile: once Hermes restarts, the add-on adds itself to every
- * other bot. Upstream asks the main bot to restart Hermes from its chat; this app can't send that message from here, so
- * the owner restarts it, as the notification add-on's install on Android does. When Hermes's plugin manager won't take
- * it (too old, a refused scan, the old dispatch-browser still there), the page offers upstream's request for the main
- * bot to copy.
+ * other bot. The page then offers "Ask <main> to Restart Hermes" (`MainBotRequest`), or the owner restarts it. When
+ * Hermes's plugin manager won't take it (too old, a refused scan, the old dispatch-browser still there), the page sends
+ * upstream's request to the main bot, or offers it to copy.
  */
 class BrowserAddOnSetup(
     private val scope: CoroutineScope,

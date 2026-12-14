@@ -38,6 +38,15 @@ version section, then run `tools/publish-update.sh`.
   has your Hermes write the first message itself. Alert cards now also appear for notifications the bot passes on in
   plain words and for plugin cards, with Show Original in the message's menu. Live Words leaves out “uh” and “um”,
   spells your bots’ names right, learns Word Fixes, and lets you choose the language this phone listens for.
+- More of Settings, as on the iPhone. A connector's tools each get a level (Always allow, Auto-review, Needs approval
+  or Blocked) where the Hermes HQ add-on enforces them. "Ask <main bot> to Restart Hermes" (Proactivity) and "Ask
+  <main bot> to Install It" (Watch Browser, Browser Use Cloud) send the request to the main bot's chat and open it, and
+  Check In Now offers Open Chat. Settings › Browser › Browser Use Cloud adds your Browser Use API key and Use for All
+  Bots. Settings › Workspace & Tasks › Tasks turns Tasks on or off. About › Troubleshooting adds Send Performance Logs
+  to Hermes, Detailed Logging and Mark a Slow Moment: timings and crash records go only to the computer running
+  Hermes, with tokens, passwords, message text, addresses and other personal details taken out first. Updating
+  Hermes shows each step (Check, Wait for Bots, Install, Restart, Confirm) and says "Updated" only once the new version
+  answers.
 
 ## [0.4.20] - 2026-12-13
 

@@ -184,8 +184,9 @@ internal fun ConnectorPage(api: CapabilitiesApi, bot: String, name: String, open
     var probe by remember { mutableStateOf<McpProbe?>(null) }
     var probing by remember { mutableStateOf(false) }
     var entry by remember { mutableStateOf<JsonObject?>(null) }
-    var saved by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var off by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var draft by remember { mutableStateOf(ToolDraft()) }
+    var levels by remember { mutableStateOf(ToolLevelSupport.NONE) }
+    var filter by remember { mutableStateOf<McpToolPermission?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -209,9 +210,7 @@ internal fun ConnectorPage(api: CapabilitiesApi, bot: String, name: String, open
                 probe = p
                 val e = runCatching { api.mcpEntry(name) }.getOrNull()
                 entry = e
-                val names = p.tools.map { it.name }
-                val disabled = names.filter { !McpToolFilter.isEnabled(e, it) }.toSet()
-                saved = disabled; off = disabled
+                draft = ToolDraft.read(p.tools.map { it.name }, e, draft)
                 probing = false; refresh = false
             }
         } catch (e: Exception) {
@@ -220,6 +219,8 @@ internal fun ConnectorPage(api: CapabilitiesApi, bot: String, name: String, open
         }
     }
     DisposableEffect(Unit) { onDispose { signing?.cancel() } }
+    // The asking levels only where this computer's add-on enforces them (a level nobody enforces would be an empty promise).
+    LaunchedEffect(api, name) { levels = api.addOnToolLevels(); if (!levels.enforced) filter = null }
 
     fun signIn() {
         signing = scope.launch {
@@ -267,36 +268,40 @@ internal fun ConnectorPage(api: CapabilitiesApi, bot: String, name: String, open
                         p.needsSignIn -> "Sign in to $title to read its tools."
                         !p.ok -> ConnectorTitle.failureDetail(p.error.orEmpty(), s.command != null, s.url != null)
                         names.isEmpty() -> "No tools."
-                        else -> "${names.size - off.size} of ${names.size} on. A tool that is off is hidden from $bot."
+                        levels.enforced && !s.fromPlugin && levels.asks -> "Auto-review asks before a call that changes something. Needs approval asks every time. $bot waits for your answer."
+                        levels.enforced && !s.fromPlugin -> "Hermes on ${MoreWire.hostPhrase} is too old to ask you. Until it is updated, a tool set to Auto-review or Needs approval is refused when it would have asked."
+                        else -> "${names.size - draft.off.size} of ${names.size} on. A tool that is off is hidden from $bot."
                     }
                     SettingsGroup(header = "Tools", footer = footer) {
                         if (s.enabled && (p == null || probing)) LoadingRow()
-                        p?.tools?.takeIf { s.enabled && !probing }?.forEach { t ->
-                            SwitchRow(t.name, t.name !in off, help = t.description.takeIf { it.isNotBlank() }?.take(200), enabled = !busy) { on ->
-                                off = if (on) off - t.name else off + t.name
-                            }
+                        p?.tools?.takeIf { s.enabled && !probing }?.let { tools ->
+                            ConnectorToolRows(tools, draft, levels.enforced && !s.fromPlugin, filter, enabled = !busy, onFilter = { filter = it }) { draft = it }
                         }
                         if (s.enabled && !probing) ActionRow("Refresh Tools", enabled = !busy) { refresh = true; reload++ }
                     }
                 }
-                if (off != saved) item {
-                    SettingsGroup {
+                if (draft.dirty) item {
+                    SettingsGroup(footer = draft.summary(levels.enforced && !s.fromPlugin)) {
                         ActionRow(if (busy) "Saving…" else "Save Tool Changes", enabled = !busy) {
                             busy = true
                             scope.launch {
-                                val names = probe?.tools?.map { it.name }.orEmpty()
+                                val names = draft.tools
                                 guarded({ failure = "Couldn’t Save" to it }) {
-                                    when (val o = api.saveToolRules(name, off.toList(), names)) {
-                                        ToolRulesOutcome.Saved, ToolRulesOutcome.Unchanged -> { saved = off; Haptics.success(context) }
+                                    when (val o = api.saveToolPolicies(name, draft.policies(), names)) {
+                                        ToolRulesOutcome.Saved, ToolRulesOutcome.Unchanged -> {
+                                            draft = draft.committed(); Haptics.success(context)
+                                            entry = runCatching { api.mcpEntry(name) }.getOrNull()
+                                            draft = ToolDraft.read(names, entry, null)
+                                        }
                                         ToolRulesOutcome.Gone -> { gone = true }
-                                        is ToolRulesOutcome.RolledBack -> { off = saved; failure = "Couldn’t Save" to "${o.reason} The connector was put back as it was." }
+                                        is ToolRulesOutcome.RolledBack -> { draft = draft.discard(); failure = "Couldn’t Save" to "${o.reason} The connector was put back as it was." }
                                         is ToolRulesOutcome.Lost -> failure = "Couldn’t Save" to "${o.reason} The connector is off this bot. Add it again on ${MoreWire.hostPhrase}."
                                     }
                                 }
                                 busy = false
                             }
                         }
-                        ActionRow("Discard Changes", enabled = !busy) { off = saved }
+                        ActionRow("Discard Changes", enabled = !busy) { draft = draft.discard() }
                     }
                 }
                 item {

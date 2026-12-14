@@ -537,9 +537,16 @@ class BrowserWatch(private val http: GatewayHttp, val profile: String, val name:
     companion object { private const val TAG = "HQBrowser" }
 }
 
+/**
+ * "Ask <helper> to Install It" (upstream `BrowserViewerController.install`): [problem] says why the main bot can't be
+ * asked now (null: it can), [send] closes nothing itself; the viewer closes first, then the request goes to the main
+ * bot's chat. [cloud]: Hermes Cloud, where a bot's browser can't be shown live.
+ */
+class BrowserAsk(val helper: String, val cloud: Boolean, val problem: () -> String?, val send: (String) -> Unit)
+
 /** "<Bot>’s Browser" (Bots › a bot's menu › More › Watch Browser). Back closes it, handing a held browser back. */
 @Composable
-fun BrowserViewerPage(conn: GatewayConnection?, profile: String, name: String, onClose: () -> Unit) {
+fun BrowserViewerPage(conn: GatewayConnection?, profile: String, name: String, ask: BrowserAsk? = null, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val shown = name.ifBlank { "This bot" }
     val title = "$shown’s Browser"
@@ -569,6 +576,15 @@ fun BrowserViewerPage(conn: GatewayConnection?, profile: String, name: String, o
     var typing by remember { mutableStateOf(false) }
     var tabsMenu by remember { mutableStateOf(false) }
     var clipMenu by remember { mutableStateOf(false) }
+    var askProblem by remember { mutableStateOf<String?>(null) }
+    fun askMain(prompt: String) {
+        val a = ask ?: return
+        a.problem()?.let { askProblem = it; return }
+        askProblem = null
+        watch.close()
+        onClose()
+        a.send(prompt)
+    }
     LaunchedEffect(watch) {
         watch.copied = { text -> if (text.isEmpty()) watch.say("Nothing is selected. Double-tap a word, or hold then drag across text, then Copy.") else { clip.setText(AnnotatedString(text)); watch.say("Copied", 2_000) } }
         watch.tookControl = {
@@ -604,13 +620,17 @@ fun BrowserViewerPage(conn: GatewayConnection?, profile: String, name: String, o
     }) {
         if (addOnPhase != BrowserAddOnSetup.Phase.Idle) {
             AddOnProgress(addOnPhase, addOnUpdate, onCopy = { clip.setText(AnnotatedString(BrowserAddOn.request(addOnUpdate))); watch.say("Copied", 2_000) },
-                onDone = { addOn.reset(); watch.restart() })
+                onDone = { addOn.reset(); watch.restart() },
+                // [main-bot] Refused: the main bot installs it; installed: the main bot restarts Hermes.
+                ask = ask?.takeIf { !it.cloud }?.let { a -> { prompt: String -> askMain(prompt) } }, helper = ask?.helper.orEmpty(), problem = askProblem)
             return@MorePage
         }
         val setup = watch.setup
         val empty: BrowserEmptyCopy? = when {
             setup == BrowserViewerSetup.Checking -> BrowserEmptyCopy("", "", waiting = true)
             setup is BrowserViewerSetup.Failed -> BrowserEmptyCopy("Couldn’t Reach $shown", setup.message)
+            setup == BrowserViewerSetup.Plugin(BrowserSetup.MISSING) && ask?.cloud == true -> BrowserEmptyCopy("Bots Browse in the Cloud Here",
+                "On Hermes Cloud, a bot uses a cloud browser that can’t be shown live. To watch your bots and take over, switch them to your own Browser Use account in Settings › Browser Use Cloud. You can still follow each page a bot visits in its steps.")
             setup == BrowserViewerSetup.Plugin(BrowserSetup.MISSING) -> BrowserEmptyCopy("Watch Your Bots Browse",
                 "See the browser a bot is using, live, and take over when it needs you to sign in or enter a code. It needs a small add\u2011on on ${MoreWire.hostPhrase}.",
                 action = BrowserEmptyCopy.Action.INSTALL)
@@ -628,12 +648,23 @@ fun BrowserViewerPage(conn: GatewayConnection?, profile: String, name: String, o
         if (empty != null) {
             val retry: (() -> Unit)? = if (setup is BrowserViewerSetup.Failed) ({ watch.start() }) else null
             val action = empty.action
+            // The main bot's request, under the add-on's own install: what upstream offers, for a Hermes that won't
+            // take the add-on from the app. Not for an add-on that switched itself off (reinstalling keeps it off).
+            val askUpdate = action == BrowserEmptyCopy.Action.UPDATE
+            val canAsk = ask != null && !ask.cloud && action != null && setup != BrowserViewerSetup.Plugin(BrowserSetup.DRIFT)
             PageState(empty.title.ifEmpty { empty.body.ifEmpty { "Loading…" } }, empty.body.takeIf { empty.title.isNotEmpty() && it.isNotEmpty() },
                 if (empty.waiting) null else Icons.Filled.Language, spinner = empty.waiting, retry = retry,
                 extra = action?.let { a -> {
-                    Spacer(Modifier.height(16.dp))
-                    GlassTextButton(BrowserAddOnSetup.button(a == BrowserEmptyCopy.Action.UPDATE), tint = HQColors.tint) {
-                        startAddOn(a == BrowserEmptyCopy.Action.UPDATE || setup == BrowserViewerSetup.Plugin(BrowserSetup.UPDATE))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Spacer(Modifier.height(16.dp))
+                        GlassTextButton(BrowserAddOnSetup.button(a == BrowserEmptyCopy.Action.UPDATE), tint = HQColors.tint) {
+                            startAddOn(a == BrowserEmptyCopy.Action.UPDATE || setup == BrowserViewerSetup.Plugin(BrowserSetup.UPDATE))
+                        }
+                        if (canAsk) {
+                            Spacer(Modifier.height(10.dp))
+                            GlassTextButton("Ask ${ask!!.helper} to ${if (askUpdate) "Update" else "Install"} It") { askMain(BrowserAddOn.request(askUpdate)) }
+                        }
+                        askProblem?.let { Spacer(Modifier.height(8.dp)); Text(it, style = HQType.footnote, color = HQColors.red, textAlign = TextAlign.Center) }
                     }
                 } })
             return@MorePage
@@ -991,7 +1022,10 @@ private fun PopupsUpdateAlert(onNotNow: () -> Unit, onUpdate: () -> Unit) {
 
 /** The add-on's install or update, step by step, and the request to copy when Hermes won't take it from the app. */
 @Composable
-private fun AddOnProgress(phase: BrowserAddOnSetup.Phase, update: Boolean, onCopy: () -> Unit, onDone: () -> Unit) {
+private fun AddOnProgress(
+    phase: BrowserAddOnSetup.Phase, update: Boolean, onCopy: () -> Unit, onDone: () -> Unit,
+    ask: ((String) -> Unit)? = null, helper: String = "", problem: String? = null,
+) {
     val (title, line) = BrowserAddOnSetup.words(phase)
     val working = phase == BrowserAddOnSetup.Phase.Checking || phase == BrowserAddOnSetup.Phase.Installing || phase is BrowserAddOnSetup.Phase.Done
     PageState(title, line, if (working || phase is BrowserAddOnSetup.Phase.Restart) null else Icons.Filled.Language,
@@ -1001,13 +1035,21 @@ private fun AddOnProgress(phase: BrowserAddOnSetup.Phase, update: Boolean, onCop
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (phase) {
                     is BrowserAddOnSetup.Phase.Refused -> {
-                        GlassTextButton("Copy Request", tint = HQColors.tint, onClick = onCopy)
+                        if (ask != null) GlassTextButton("Ask $helper to ${if (update) "Update" else "Install"} It", tint = HQColors.tint) { ask(BrowserAddOn.request(update)) }
+                        GlassTextButton("Copy Request", tint = if (ask == null) HQColors.tint else HQColors.label, onClick = onCopy)
                         GlassTextButton("Done", onClick = onDone)
                     }
-                    is BrowserAddOnSetup.Phase.NotOut, is BrowserAddOnSetup.Phase.TimedOut -> GlassTextButton("Done", onClick = onDone)
+                    is BrowserAddOnSetup.Phase.Restart, is BrowserAddOnSetup.Phase.TimedOut -> {
+                        if (ask != null) GlassTextButton("Ask $helper to Restart Hermes", tint = HQColors.tint) {
+                            ask(net.sitekings.hermeshq.settings.MainBotRequest.restartPrompt("Watch Browser", BrowserAddOn.NAME, helper))
+                        }
+                        if (phase is BrowserAddOnSetup.Phase.TimedOut) GlassTextButton("Done", onClick = onDone)
+                    }
+                    is BrowserAddOnSetup.Phase.NotOut -> GlassTextButton("Done", onClick = onDone)
                     else -> Unit
                 }
             }
+            problem?.let { Spacer(Modifier.height(8.dp)); Text(it, style = HQType.footnote, color = HQColors.red, textAlign = TextAlign.Center) }
             if (phase is BrowserAddOnSetup.Phase.Refused) {
                 Spacer(Modifier.height(12.dp))
                 Text(if (update) "Or on that computer: hermes plugins update ${BrowserAddOn.NAME}, then restart Hermes."
