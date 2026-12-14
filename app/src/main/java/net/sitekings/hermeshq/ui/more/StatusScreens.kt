@@ -64,8 +64,6 @@ import net.sitekings.hermeshq.AppModel
 import net.sitekings.hermeshq.more.ActionStatus
 import net.sitekings.hermeshq.more.HermesActiveWork
 import net.sitekings.hermeshq.more.HermesUpdateChannel
-import net.sitekings.hermeshq.more.HermesUpdateRefusal
-import net.sitekings.hermeshq.more.HermesUpdateStart
 import net.sitekings.hermeshq.more.CommandCenterApi
 import net.sitekings.hermeshq.more.GatewayStatusReport
 import net.sitekings.hermeshq.more.MaintenanceAction
@@ -97,11 +95,13 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
     var running by remember { mutableStateOf<MaintenanceAction?>(null) }
     var output by remember { mutableStateOf<Pair<MaintenanceAction, ActionStatus>?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    // The update flow (upstream HermesUpdateFlow): what it would wait for, its action id, its receipt, the channel.
+    // The update flow (upstream HermesUpdateFlow): what it would wait for, a note after Cancel Update, the channel.
     var activeWork by remember { mutableStateOf<HermesActiveWork?>(null) }
-    var updateRun by remember { mutableStateOf<HermesUpdateStart?>(null) }
     var updateNote by remember { mutableStateOf<String?>(null) }
     var pickChannel by remember { mutableStateOf(false) }
+    // The step-by-step Update sheet (upstream HermesUpdate): the run it follows, and whether it is on screen.
+    var updateSheet by remember { mutableStateOf<HermesUpdateRun?>(null) }
+    var showUpdate by remember { mutableStateOf(false) }
     var channelBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(api, gen) {
@@ -116,34 +116,45 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
         checking = false
     }
 
-    fun start(action: MaintenanceAction, force: Boolean = false) {
+    fun startUpdate(force: Boolean) {
         val a = api ?: return
-        running = action; actionError = null
-        if (action == MaintenanceAction.UPDATE) { more?.noteUpdate(null, true); updateNote = null }
+        val name = http?.account?.displayHost ?: "your gateway"
+        val run = HermesUpdateRun(name, from = update?.currentVersion ?: report?.version, to = update?.sourceVersion)
+        updateSheet = run; showUpdate = true
+        running = MaintenanceAction.UPDATE; actionError = null; updateNote = null
+        more?.noteUpdate(null, true)
         scope.launch {
             try {
-                val run = if (action == MaintenanceAction.UPDATE) a.startUpdate(force = force).also { updateRun = it } else null
-                val name = run?.name ?: a.start(action)
+                HermesUpdateRun.follow(run, a, force) { profile -> model.botFor(profile)?.name ?: profile.replaceFirstChar { it.uppercase() } }
+            } finally {
+                running = null
+                more?.noteUpdate(null, false)
+                gen++
+            }
+        }
+    }
+
+    fun start(action: MaintenanceAction, force: Boolean = false) {
+        if (action == MaintenanceAction.UPDATE) { startUpdate(force); return }
+        val a = api ?: return
+        running = action; actionError = null
+        scope.launch {
+            try {
+                val name = a.start(action)
                 var last: ActionStatus? = null
                 for (i in 0 until 600) {
                     delay(if (i < 10) 1_000 else 3_000)
-                    val st = try { a.actionStatus(name, actionId = run?.actionId) } catch (e: CancellationException) { throw e } catch (_: Exception) {
-                        if (action == MaintenanceAction.RESTART || action == MaintenanceAction.UPDATE) null else throw IllegalStateException("Lost track of this action.")
+                    val st = try { a.actionStatus(name) } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                        if (action == MaintenanceAction.RESTART) null else throw IllegalStateException("Lost track of this action.")
                     }
                     if (st != null) { last = st; output = action to st; if (!st.running) break }
                 }
                 if (last?.exitCode?.let { it != 0 } == true) actionError = "${action.output} finished with problems."
-                if (action == MaintenanceAction.UPDATE) a.updateReceipt()?.takeIf { run?.actionId == null || it.actionId == null || it.actionId == run.actionId }?.words?.let {
-                    updateNote = it; if (last?.exitCode?.let { c -> c != 0 } == true) actionError = null
-                }
-                if (action == MaintenanceAction.UPDATE || action == MaintenanceAction.RESTART) gen++
-            } catch (e: CancellationException) { throw e } catch (e: HermesUpdateRefusal) {
-                actionError = e.message + (e.command?.let { "\nRun this on ${MoreWire.hostPhrase} instead: $it" } ?: "")
-            } catch (e: Exception) {
+                if (action == MaintenanceAction.RESTART) gen++
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 actionError = MoreWire.reason(e)
             } finally {
                 running = null
-                if (action == MaintenanceAction.UPDATE) { more?.noteUpdate(null, false); updateRun = null }
             }
         }
     }
@@ -190,33 +201,14 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
                         MaintenanceRow(
                             MaintenanceAction.UPDATE.title, Icons.Outlined.ArrowCircleUp, tint = canUpdate,
                             value = when { checking && u == null -> "Checking…"; u == null -> "Couldn’t Check"; else -> u.updateWords },
-                            busy = running == MaintenanceAction.UPDATE, enabled = canUpdate && running == null,
+                            busy = running == MaintenanceAction.UPDATE, enabled = (canUpdate && running == null) || updateSheet != null,
                         ) {
+                            // A run under way (or just ended): its sheet comes back.
+                            if (updateSheet != null) { showUpdate = true; return@MaintenanceRow }
                             // Pre-flight (Hermes v1.0.0): what the update would wait for, said before it starts.
                             scope.launch {
                                 activeWork = try { api?.updateActiveWork() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                                 confirm = MaintenanceAction.UPDATE
-                            }
-                        }
-                        if (running == MaintenanceAction.UPDATE) {
-                            val waiting = output?.second?.lines?.any { it.contains("Waiting up to") || it.contains("draining (up to") || it.contains("still draining") } == true
-                            if (waiting) {
-                                RowDivider(60)
-                                ActionRow("Stop Waiting and Update Now") {
-                                    scope.launch {
-                                        try { api?.startUpdate(force = true, escalate = true, actionId = updateRun?.actionId) }
-                                        catch (e: CancellationException) { throw e } catch (e: Exception) { actionError = MoreWire.reason(e) }
-                                    }
-                                }
-                            }
-                            RowDivider(60)
-                            ActionRow("Cancel Update", color = HQColors.red) {
-                                scope.launch {
-                                    try {
-                                        val stopped = api?.cancelUpdate(updateRun?.actionId) == true
-                                        updateNote = if (stopped) "Cancelling the update…" else "The update is past the point where it can be cancelled."
-                                    } catch (e: CancellationException) { throw e } catch (e: Exception) { actionError = MoreWire.reason(e) }
-                                }
                             }
                         }
                         if (u != null && u.channelSelectable) {
@@ -265,6 +257,30 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
                 HQAlertButton(onClick = { confirm = null; start(a) }) { Text(if (restart) "Restart" else if (busy) "Update When They Finish" else "Update", color = if (restart) LocalChatColors.current.danger else HQColors.tint) }
             },
             dismissButton = { HQAlertButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
+    updateSheet?.takeIf { showUpdate }?.let { run ->
+        HermesUpdateSheet(
+            run,
+            onClose = {
+                showUpdate = false
+                // An ended run that's been seen is done: the row goes back to the gateway's own state.
+                if (!run.working) updateSheet = null
+            },
+            onStopWaiting = {
+                scope.launch {
+                    try { api?.startUpdate(force = true, escalate = true, actionId = run.actionId) }
+                    catch (e: CancellationException) { throw e } catch (e: Exception) { actionError = MoreWire.reason(e) }
+                }
+            },
+            onCancel = {
+                scope.launch {
+                    try {
+                        val stopped = api?.cancelUpdate(run.actionId) == true
+                        updateNote = if (stopped) "Cancelling the update…" else "The update is past the point where it can be cancelled."
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) { actionError = MoreWire.reason(e) }
+                }
+            },
         )
     }
     if (pickChannel) {
