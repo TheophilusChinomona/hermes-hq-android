@@ -76,9 +76,11 @@ data class HostedRoom(
     val undelivered: Map<String, String> = emptyMap(),
     val unread: Boolean = false,
     val activity: List<GroupActivity> = emptyList(),
+    /** [all-gateways] When it last spoke, from another gateway's room list cache (its log isn't kept on disk). */
+    val cachedLastAt: Long = 0L,
 ) {
     val key: String get() = key(owner, roomId)
-    val lastAt: Long get() = log.lastOrNull()?.at ?: 0L
+    val lastAt: Long get() = log.lastOrNull()?.at ?: cachedLastAt
 
     companion object {
         fun key(owner: String, roomId: String) = "gw:$owner/$roomId"

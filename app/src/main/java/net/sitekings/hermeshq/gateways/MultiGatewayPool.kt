@@ -77,6 +77,10 @@ class SecondaryGatewayContext(
     private val onTurnEnd: (GatewayAccount, GatewayEvent, String, Bot?) -> Unit = { _, _, _, _ -> },
     /** This gateway's group chats, read over its own socket (null: none, as in tests). */
     private val makeRooms: (SecondaryLink, CoroutineScope, () -> List<String>) -> HostedRooms? = { _, _, _ -> null },
+    /** The room list this phone last cached for this gateway (its rows until its socket lists them). */
+    initialRooms: List<HostedRoom> = emptyList(),
+    /** Its room list for this gateway's own cache file, each time what the rows show changes. */
+    private val saveRooms: (GatewayAccount, List<HostedRoom>) -> Unit = { _, _ -> },
 ) {
     /** The saved gateway, refreshed when its saved copy changes (the key never does). */
     @Volatile var account: GatewayAccount = account
@@ -104,9 +108,13 @@ class SecondaryGatewayContext(
     val unreadCount: Int get() = bots.count { it.profile in unread && !it.meta.hidden } + rooms.count { it.unread }
 
     private var liveRooms: HostedRooms? = null
-    /** Last rooms its socket listed, so a dropped socket keeps the gateway's group chats in the merged list. */
-    @Volatile var rooms: List<HostedRoom> = emptyList()
+    /**
+     * Last rooms its socket listed (the disk cache at first), so a gateway not yet connected this run, or a dropped
+     * socket, keeps the gateway's group chats in the merged list.
+     */
+    @Volatile var rooms: List<HostedRoom> = initialRooms
         private set
+    private var savedRooms: List<HostedRoom> = RoomListCache.summary(initialRooms)
     val hasLiveLink: Boolean get() = link != null
 
     fun attachLive(next: SecondaryLink, active: Boolean) {
@@ -128,7 +136,19 @@ class SecondaryGatewayContext(
         }
         makeRooms(next, scope) { bots.map { it.profile } }?.let { r ->
             liveRooms = r
-            liveJobs += scope.launch { r.rooms.collect { all -> if (liveRooms === r) { rooms = all.values.toList(); onUpdate() } } }
+            liveJobs += scope.launch {
+                kotlinx.coroutines.flow.combine(r.rooms, r.listed) { all, listed -> all to listed }.collect { (all, listed) ->
+                    if (liveRooms !== r) return@collect
+                    // Until the socket has listed, the cached rows stay (no flash of an empty gateway).
+                    if (!listed && all.isEmpty()) return@collect
+                    rooms = all.values.toList()
+                    if (listed) {
+                        val summary = RoomListCache.summary(rooms)
+                        if (summary != savedRooms) { savedRooms = summary; saveRooms(this@SecondaryGatewayContext.account, rooms) }
+                    }
+                    onUpdate()
+                }
+            }
         }
         // The roster again every minute while HQ is in front (the gateway in use reads every 30 s).
         liveJobs += scope.launch { while (true) { delay(ROSTER_EVERY_MS); if (this@SecondaryGatewayContext.active) refresh() } }
@@ -235,6 +255,9 @@ class MultiGatewayPool(
     private val saveRoster: (GatewayAccount, String) -> Unit,
     private val unreadOf: (GatewayAccount, List<Bot>) -> Set<String>,
     private val makeRooms: (SecondaryLink, CoroutineScope, () -> List<String>) -> HostedRooms? = { _, _, _ -> null },
+    /** [all-gateways] Each gateway's room list cache (its own file), read for a context's first rows and written as they change. */
+    private val cachedRooms: (GatewayAccount) -> List<HostedRoom> = { emptyList() },
+    private val saveRooms: (GatewayAccount, List<HostedRoom>) -> Unit = { _, _ -> },
 ) {
     /** [all-gateways] A turn ended on a pooled gateway (AppModel turns it into an alert or a peek). */
     @Volatile var onTurnEnd: (GatewayAccount, GatewayEvent, String, Bot?) -> Unit = { _, _, _, _ -> }
@@ -290,6 +313,7 @@ class MultiGatewayPool(
                     onAuthParked = { key -> synchronized(contexts) { parkedAuth += key }; notifyChanged() },
                     saveRoster = saveRoster, unreadOf = unreadOf,
                     onTurnEnd = { a, e, p, b -> onTurnEnd(a, e, p, b) }, makeRooms = makeRooms,
+                    initialRooms = cachedRooms(account), saveRooms = saveRooms,
                 ).also { synchronized(contexts) { contexts[account.key] = it } }
             }
             if (dial && !ctx.hasLiveLink) ctx.attachLive(makeLink(account, ctx.scope), active)
