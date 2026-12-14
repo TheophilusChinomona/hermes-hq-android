@@ -8,6 +8,14 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.25] - 2026-12-14
+
+### Fixed
+- Questions from your bot now show up again. Newer Hermes gateways ask questions in a new way that iPhone and the web
+  already understood, but this app ignored, so the bot waited with nothing on screen to pick from. They now appear as the
+  usual question card with their choices, your answer goes back to the gateway, and a question answered or dropped
+  elsewhere leaves the screen.
+
 ## [0.4.24] - 2026-12-14
 
 ### Added

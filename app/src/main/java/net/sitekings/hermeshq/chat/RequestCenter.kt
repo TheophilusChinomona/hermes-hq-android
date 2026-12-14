@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.sitekings.hermeshq.net.GatewayConnection
+import net.sitekings.hermeshq.net.GatewayEvent
 import net.sitekings.hermeshq.net.ServerRequest
 import net.sitekings.hermeshq.net.arr
 import net.sitekings.hermeshq.net.asObj
@@ -45,7 +46,12 @@ sealed class Ask {
         override val firstSeenMs: Long,
         val questions: List<Question>,
         val profile: String?,
+        /** [authority] A gateway-hosted Hermes's shared question (`clarify.request` event): answered with `clarify.respond`. */
+        val prompt: SharedPrompt? = null,
     ) : Ask()
+
+    /** [authority] One shared question, keyed by its `prompt_id` and bound to the turn that asked it. */
+    data class SharedPrompt(val promptId: String, val generation: Long)
 
     /** sudo, secret, vault.unlock_prompt, vault.save_login, vault.code. */
     data class Value(
@@ -78,25 +84,60 @@ class RequestCenter(private val conn: GatewayConnection, private val scope: Coro
 
     fun start() {
         scope.launch { conn.requests.collect { onRequest(it) } }
-        scope.launch {
-            conn.events.collect { e ->
-                when (e.type) {
-                    "request.cancel" -> {
-                        val id = e.payload.str("id") ?: return@collect
-                        val was = _open.value.firstOrNull { it.id == id }
-                        remove(id)
-                        if (was is Ask.Approval && e.payload.str("reason") == "timeout") {
-                            _notices.value = was.sessionId to "Approval timed out — the command was not run. Ask Hermes to try again."
-                        }
-                    }
-                    "approval.cancelled" -> {
-                        val sid = e.payload.str("session_id") ?: e.sessionId
-                        _open.value = _open.value.filterNot { it is Ask.Approval && it.sessionId == sid }
-                    }
-                    "message.complete", "tool.complete" -> if (_open.value.any { it.sessionId == e.sessionId }) probeSoon(e.sessionId)
+        scope.launch { conn.events.collect { onEvent(it) } }
+    }
+
+    internal fun onEvent(e: GatewayEvent) {
+        when (e.type) {
+            "request.cancel" -> {
+                val id = e.payload.str("id") ?: return
+                val was = _open.value.firstOrNull { it.id == id }
+                remove(id)
+                if (was is Ask.Approval && e.payload.str("reason") == "timeout") {
+                    _notices.value = was.sessionId to "Approval timed out — the command was not run. Ask Hermes to try again."
                 }
             }
+            "approval.cancelled" -> {
+                val sid = e.payload.str("session_id") ?: e.sessionId
+                _open.value = _open.value.filterNot { it is Ask.Approval && it.sessionId == sid }
+            }
+            // [authority] Newer gateways ask shared questions as events, not server requests (iOS ServerRequests).
+            "clarify.request" -> promptAsked(e.sessionId.ifEmpty { e.payload.str("session_id") ?: "" }, e.payload)
+            "clarify.settled" -> e.payload.str("prompt_id")?.let { id ->
+                _open.value = _open.value.filterNot { it.id == id && it is Ask.Clarify && it.prompt != null }
+            }
+            "message.complete", "tool.complete" -> {
+                // The turn finished, so none of its shared questions waits any more (a missed `clarify.settled`).
+                if (e.type == "message.complete") {
+                    _open.value = _open.value.filterNot { it.sessionId == e.sessionId && it is Ask.Clarify && it.prompt != null }
+                }
+                if (_open.value.any { it.sessionId == e.sessionId }) probeSoon(e.sessionId)
+            }
         }
+    }
+
+    /** [authority] One `clarify.request` event: a single question shown like a `clarify` server request. */
+    private fun promptAsked(session: String, p: JsonObject) {
+        val promptId = p.str("prompt_id")?.takeIf { it.isNotEmpty() } ?: return
+        val generation = p["execution_generation"]?.let { (it as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() } ?: return
+        if (session.isEmpty() || promptId in answered || _open.value.any { it.id == promptId }) return
+        val question = Ask.Question(promptId, p.str("question") ?: "", p.arr("choices")?.mapNotNull { it.asStr() } ?: emptyList(), p.bool("multi_select") == true)
+        if (question.text.isBlank() && question.choices.isEmpty()) {
+            // Nothing to ask: the empty answer the gateway records as skipped.
+            scope.launch { respondShared(session, Ask.SharedPrompt(promptId, generation), "", p.str("profile")) }
+            return
+        }
+        val seen = firstSeen.getOrPut(promptId) { System.currentTimeMillis() }
+        _open.value = _open.value + Ask.Clarify(promptId, session, seen, listOf(question), p.str("profile"), Ask.SharedPrompt(promptId, generation))
+    }
+
+    private suspend fun respondShared(session: String, prompt: Ask.SharedPrompt, answer: String, profile: String?): Boolean {
+        val params = buildJsonObject {
+            put("session_id", session); put("prompt_id", prompt.promptId)
+            put("execution_generation", prompt.generation); put("answer", answer)
+            profile?.let { put("profile", it) }
+        }
+        return runCatching { conn.call("clarify.respond", params, 30_000) }.isSuccess
     }
 
     fun forSession(runtimeId: String?): List<Ask> = if (runtimeId == null) emptyList() else _open.value.filter { it.sessionId == runtimeId }
@@ -180,6 +221,11 @@ class RequestCenter(private val conn: GatewayConnection, private val scope: Coro
     }
 
     fun skipClarify(c: Ask.Clarify): Boolean {
+        c.prompt?.let { prompt ->
+            markAnswered(c.id)
+            scope.launch { respondShared(c.sessionId, prompt, "", c.profile) }
+            return true
+        }
         val ok = conn.answer(c.id, JsonObject(emptyMap()))
         if (ok) markAnswered(c.id)
         return ok
@@ -187,6 +233,11 @@ class RequestCenter(private val conn: GatewayConnection, private val scope: Coro
 
     /** One `clarify.lock` per question, in order, nulls included (the last lock resolves the request). */
     suspend fun answerClarify(c: Ask.Clarify, answers: List<String?>): Boolean {
+        c.prompt?.let { prompt ->
+            val ok = respondShared(c.sessionId, prompt, answers.firstOrNull() ?: "", c.profile)
+            if (ok) markAnswered(c.id)
+            return ok
+        }
         for ((i, q) in c.questions.withIndex()) {
             val params = buildJsonObject {
                 put("request_id", c.id); put("question_id", q.qid)
@@ -218,7 +269,8 @@ class RequestCenter(private val conn: GatewayConnection, private val scope: Coro
                 conn.call("session.events.since", buildJsonObject { put("session_id", sessionId); put("last_seen", 2147483647) }, 10_000)
             }.getOrNull()?.asObj() ?: return@launch
             val stillOpen = r.arr("open_requests")?.mapNotNull { it.asObj()?.str("id") }?.toSet() ?: return@launch
-            _open.value = _open.value.filterNot { it.sessionId == sessionId && it.id !in stillOpen }
+            // Shared questions aren't server requests: `clarify.settled` and the turn's end retire those.
+            _open.value = _open.value.filterNot { it.sessionId == sessionId && it.id !in stillOpen && !(it is Ask.Clarify && it.prompt != null) }
         }
     }
 

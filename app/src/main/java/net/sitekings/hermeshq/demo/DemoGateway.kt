@@ -487,7 +487,7 @@ class DemoGateway {
     internal fun rpc(method: String, p: JsonObject): JsonElement = synchronized(lock) {
         val s = state
         when (method) {
-            "ping", "gateway.ping", "clarify.lock", "prompt.cancel", "session.close", "reload.mcp", "mcp.servers.remove",
+            "ping", "gateway.ping", "clarify.lock", "clarify.respond", "prompt.cancel", "session.close", "reload.mcp", "mcp.servers.remove",
             "projects.create", "projects.delete", "session.save" -> buildJsonObject { put("ok", true) }
             "client.capabilities" -> buildJsonObject { put("server_requests", true); put("declines_not_shown", false) }
             "profiles.list" -> profilesList()

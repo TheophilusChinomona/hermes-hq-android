@@ -221,6 +221,17 @@ class RpcSocket(
                         val m = o.str("method") ?: return@forEach
                         onServerRequest(ServerRequest(rid, m, o.obj("params") ?: JsonObject(emptyMap()), replayed = true))
                     }
+                    // [authority] A session authority's snapshot lists its open shared questions as `prompts`: each comes back as
+                    // the `clarify.request` event that asked it.
+                    (result as? JsonObject)?.let { r ->
+                        val session = r.str("session_id").orEmpty()
+                        r.arr("prompts")?.forEach { entry ->
+                            val o = entry.asObj() ?: return@forEach
+                            if (o.str("kind") == "clarify" && !o.str("prompt_id").isNullOrEmpty() && session.isNotEmpty()) {
+                                onEvent(GatewayEvent("clarify.request", session, o, null, replayed = true))
+                            }
+                        }
+                    }
                     waiter.complete(result)
                 }
             }
