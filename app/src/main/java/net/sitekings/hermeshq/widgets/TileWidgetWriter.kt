@@ -35,8 +35,9 @@ import kotlin.coroutines.resume
  * screen, writes the signed-in account's index and draws the pictures the placed widgets show (and, once each, the
  * first few tiles, so a tile picked in the widget's settings shows at once). A picture comes from the gateway's
  * optional `/api/tiles/widget-snapshot`, else from the page drawn here in a web view as a Grid tile draws it (no
- * scripts, no network). Nothing runs in the background: no service, no job, `updatePeriodMillis` 0. A widget not
- * drawn yet says "Drawn when you open HQ", as on iOS.
+ * scripts, no network). In the background (no service, `updatePeriodMillis` 0) a JobScheduler job brings the index and
+ * the gateway's snapshots up to date about every 30 minutes (TileWidgetRefresh). A widget not drawn yet says "Drawn
+ * when you open HQ", as on iOS.
  */
 object TileWidgetWriter {
     /** A placed widget's picture is drawn again at most this often (each time HQ comes to the front). */
@@ -57,6 +58,7 @@ object TileWidgetWriter {
         val manager = AppWidgetManager.getInstance(context) ?: return
         val ids = manager.getAppWidgetIds(ComponentName(context, TileWidgetProvider::class.java)) ?: IntArray(0)
         val store = TileWidgetStore(context)
+        TileWidgetRefresh.schedule(context)
         val phase = model.phase.value
         if (phase is AppModel.Phase.SignedOut) {
             job?.cancel()

@@ -15,6 +15,15 @@ version section, then run `tools/publish-update.sh`.
   alert when HQ is in the background, naming that gateway. Tapping it switches to that gateway and opens the chat there.
   Other gateways' group chats also show in the merged Bots list, and opening one switches to its gateway first. Muting
   a bot now applies to that gateway only, and each gateway's saved lists on this phone are kept fully apart.
+### Added
+- Bot Screen and Watch Browser catch up with the iPhone. The Bot Screen asks for the compact Tight and JPEG pictures,
+  so a live screen loads faster on a slow link; on a Mac it waits for the Mac helper's word that the pointer and keyboard
+  work before Take Control (and says when the Mac is locked or a password field blocks typing); and if HQ closed while
+  you were in control, the screen says "You were in control" with Resume Control and Give Back. In Watch Browser, tap
+  the address while in control to go to a page or search, answer a page's alerts, questions, "Leave this page?" boxes
+  and "Sign in with…" account choices, and install or update the browser add-on right from Watch Browser. Tile widgets
+  on the Home Screen now refresh in the background about every 30 minutes, on Wi-Fi or mobile data and never on low
+  battery.
 
 ## [0.4.20] - 2026-12-13
 

@@ -113,7 +113,10 @@ import java.util.concurrent.TimeUnit
  * share a screen, polls the bot's newest stored computer or browser screenshot. Take Control takes the lease
  * (`display.lease.acquire`); while this phone holds it, pointer and key events go to the screen.
  */
-class ScreenController(private val conn: GatewayConnection, val profile: String, val name: String, private val scope: CoroutineScope, cacheDir: File) {
+class ScreenController(
+    private val conn: GatewayConnection, val profile: String, val name: String, private val scope: CoroutineScope, cacheDir: File,
+    private val holds: ScreenHolds,
+) {
     var phase by mutableStateOf<ScreenPhase>(ScreenPhase.Connecting)
         private set
     var status by mutableStateOf<ScreenStatus?>(null)
@@ -164,6 +167,18 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
 
     /** This phone holds the screen's control. */
     val mine: Boolean get() = ScreenWire.holds(status?.lease, viewerId)
+    private val account: String get() = conn.http.account.key
+    /** A hold saved by an earlier run that the lease still names (§5.8): "You were in control". */
+    val held: SavedHold? get() = ScreenHolds.heldBefore(holds.saved(account, profile), status?.lease, viewerId)
+    /** Another viewer (not an earlier run of this phone) holds the screen. */
+    val otherHolds: Boolean get() = status?.lease?.holder == ScreenHolder.HUMAN && !mine && held == null
+    /** The Mac screen plugin's word on control (read every 15 s while a Mac screen is live). */
+    var mac by mutableStateOf<MacScreen?>(null)
+        private set
+    /** On a Mac, control needs the plugin's word that input is ready. */
+    val canTake: Boolean get() = status?.isMac != true || mac?.inputReady == true
+    private val health = MacScreenHealthReader { route -> withContext(Dispatchers.IO) { conn.http.json("GET", route, timeoutS = 8) } }
+    private var healthJob: Job? = null
     private var evictions = ArrayDeque<Long>()
     private var noticeJob: Job? = null
     private var events: Job? = null
@@ -200,6 +215,7 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
                 if (ScreenWire.isUnavailable(e)) { unavailable = true; null } else { phase = ScreenPhase.NoAnswer(ScreenWire.message(e)); return@launch }
             }
             status = read
+            noteHolds()
             ScreenKinds.note(conn.http.account.key, ScreenWire.tone(unavailable, read))
             val next = ScreenWire.phase(unavailable, read)
             phase = next
@@ -230,19 +246,41 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
 
     private suspend fun attach() {
         stopPolling()
+        val prior = viewerId
         val observed = try {
-            ScreenObserved.parse(conn.call("display.observe", ScreenWire.observeParams(profile, viewerId), ScreenWire.OBSERVE_TIMEOUT_MS))
+            ScreenObserved.parse(conn.call("display.observe", ScreenWire.observeParams(profile, prior), ScreenWire.OBSERVE_TIMEOUT_MS))
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             phase = ScreenPhase.Ended("Couldn’t Connect", ScreenWire.sentence(ScreenWire.message(e))); return
         }
         if (observed == null) { phase = ScreenPhase.Ended("Couldn’t Connect", "The gateway’s answer could not be read."); return }
         status = observed.status
         viewerId = observed.viewerId
+        noteHolds()
+        reclaim(prior, observed.viewerId)
         val url = ScreenWire.socketUrl(conn.http.baseUrl, observed.path, observed.ticket)
         if (url == null) { phase = ScreenPhase.Ended("Couldn’t Connect", "This gateway’s address can’t carry a screen."); return }
         val client = conn.http.client.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
         socket = client.newWebSocket(Request.Builder().url(url).build(), Listener())
     }
+
+    /**
+     * §5.8: the lease still names an id this app held on the old connection. Look again, then take it with the new id.
+     * Hermes honours an id only on the `/api/ws` connection that minted it, so a reconnect would otherwise lose control.
+     */
+    private suspend fun reclaim(prior: String?, minted: String) {
+        if (!ScreenHolds.shouldReclaim(prior, minted, status?.lease, holds.own(account, profile))) return
+        val fresh = try { ScreenStatus.parse(conn.call("display.status", ScreenWire.profileParams(profile), ScreenWire.STATUS_TIMEOUT_MS)) }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { null } ?: return
+        status = fresh
+        noteHolds()
+        if (!ScreenHolds.shouldReclaim(prior, minted, status?.lease, holds.own(account, profile))) return
+        val got = try { ScreenWire.leaseAnswer(conn.call("display.lease.acquire", ScreenWire.acquireParams(profile, minted), ScreenWire.LEASE_TIMEOUT_MS)) }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        if (closed) { if (got != null) release(minted); return }
+        if (got != null) { Log.i(TAG, "lease reclaimed"); setLease(got) }
+    }
+
+    private fun noteHolds() { holds.note(status?.lease, viewerId, account, profile) }
 
     private inner class Listener : WebSocketListener() {
         private val parser = RfbParser()
@@ -259,7 +297,7 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
             }
             out.send.forEach { webSocket.send(ByteString.of(*it)) }
             val buffer = parser.framebuffer ?: return
-            if (out.ready) scope.launch { phase = ScreenPhase.Live }
+            if (out.ready) scope.launch { phase = ScreenPhase.Live; syncHealth() }
             if (out.updates > 0) {
                 publish(buffer)
                 webSocket.send(ByteString.of(*RfbMessage.updateRequest(!out.resized, buffer.width, buffer.height)))
@@ -271,6 +309,7 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             if (code == ScreenWire.Close.CONTROL_TAKEN) {
                 ended = true
+                parser.close()
                 webSocket.cancel()
                 if (!closed) scope.launch { if (socket === webSocket) { socket = null; evicted() } }
                 return
@@ -288,6 +327,7 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
         private fun end(webSocket: WebSocket, title: String, detail: String?) {
             if (ended) return
             ended = true
+            parser.close()
             webSocket.cancel() // never a 1000/1001 close: that would hand the screen back to the bot
             if (!closed) scope.launch { if (socket === webSocket) { socket = null; phase = ScreenPhase.Ended(title, detail) } }
         }
@@ -313,6 +353,7 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
     private fun setLease(lease: ScreenLease?) {
         val was = mine
         status = status?.copy(lease = lease)
+        noteHolds()
         if (was && !mine) { buttonMask = 0 }
         if (!was && mine) say(ControlWords.SCREEN_GESTURES, 8_000)
     }
@@ -323,16 +364,20 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
         noticeJob = scope.launch { delay(ms); notice = null }
     }
 
-    /** Take Control (or another viewer's: the lease is last writer wins). */
-    fun take() = leaseCall("display.lease.acquire") { ScreenWire.acquireParams(profile, it ?: return@leaseCall null) }
+    /** Take Control and Resume Control (or another viewer's: the lease is last writer wins). On a Mac, only once input is ready. */
+    fun take() { if (canTake) leaseCall("display.lease.acquire") { ScreenWire.acquireParams(profile, it ?: return@leaseCall null) } }
 
-    /** Give Back: the bot has it again. */
-    fun give() = leaseCall("display.lease.release") { ScreenWire.releaseParams(profile, it, force = false) }
+    /** Give Back: this attach's hold, or a hold this phone lost track of (released by its saved id). */
+    fun give() {
+        if (mine) { leaseCall("display.lease.release") { ScreenWire.releaseParams(profile, it, force = false) }; return }
+        val saved = held ?: return
+        leaseCall("display.lease.release", then = { holds.forget(account, profile) }) { ScreenWire.releaseParams(profile, saved.id, force = true) }
+    }
 
     /** End Their Control: another viewer's control ends and the bot has it again. */
     fun endTheirs() = leaseCall("display.lease.release") { ScreenWire.releaseParams(profile, null, force = true) }
 
-    private fun leaseCall(method: String, params: (String?) -> kotlinx.serialization.json.JsonObject?) {
+    private fun leaseCall(method: String, then: (() -> Unit)? = null, params: (String?) -> kotlinx.serialization.json.JsonObject?) {
         if (leaseBusy) return
         val body = params(viewerId) ?: return
         leaseBusy = true
@@ -340,6 +385,7 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
             try {
                 val lease = ScreenWire.leaseAnswer(conn.call(method, body, ScreenWire.LEASE_TIMEOUT_MS))
                 error = null
+                then?.invoke()
                 if (lease != null) setLease(lease)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 error = ScreenWire.sentence(ScreenWire.message(e))
@@ -406,6 +452,18 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
             ScreenKeys.Paste.Empty -> say(ControlWords.NOTHING_TO_PASTE)
             is ScreenKeys.Paste.Clipboard -> input(p.messages)
             is ScreenKeys.Paste.Typed -> type(p.text)
+        }
+    }
+
+    /** The Mac plugin's health every 15 s while a Mac screen is live; a failed read keeps the last value. */
+    private fun syncHealth() {
+        if (status?.isMac != true || closed) { healthJob?.cancel(); healthJob = null; return }
+        if (healthJob?.isActive == true) return
+        healthJob = scope.launch {
+            while (isActive) {
+                try { mac = MacScreen.parse(health.read()) } catch (e: CancellationException) { throw e } catch (e: Exception) { Unit }
+                delay(MacScreenHealthReader.EVERY_MS)
+            }
         }
     }
 
@@ -483,25 +541,40 @@ class ScreenController(private val conn: GatewayConnection, val profile: String,
      * without a close frame, which keeps any lease where it is.
      */
     fun close() {
+        if (closed) return
         closed = true
         work?.cancel()
         events?.cancel()
         noticeJob?.cancel()
+        healthJob?.cancel()
         stopPolling()
-        val holding = mine
         val open = socket
         socket = null
-        when {
-            holding && open != null -> open.close(1000, null)
-            holding -> {
-                val params = ScreenWire.releaseParams(profile, viewerId, force = true)
-                CoroutineScope(Dispatchers.IO).launch {
-                    try { withTimeout(ScreenWire.LEASE_TIMEOUT_MS) { conn.call("display.lease.release", params, ScreenWire.LEASE_TIMEOUT_MS) } }
-                    catch (e: Exception) { Log.i(TAG, "hand back on leave failed: ${e.javaClass.simpleName}") }
-                }
-                open?.cancel()
+        when (val action = ScreenHolds.leave(mine, open != null && phase == ScreenPhase.Live, viewerId, holds.saved(account, profile))) {
+            ScreenHolds.Leave.CloseHandsBack -> {
+                // The close frame 1000 hands back. Nothing says it arrived, so the saved hold is kept: the next visit's
+                // status forgets it, or offers "You were in control".
+                holds.clearOwn(account, profile)
+                open?.close(1000, null)
             }
-            else -> open?.cancel()
+            is ScreenHolds.Leave.Release -> { open?.cancel(); release(action.id) }
+            ScreenHolds.Leave.Nothing -> open?.cancel()
+        }
+    }
+
+    /**
+     * `display.lease.release {viewer_id, force}` in a task that outlives the viewer (bounded 10 s). Only its answer
+     * forgets the hold; offline, nothing is forgotten and the next launch offers the hold again.
+     */
+    private fun release(id: String) {
+        val params = ScreenWire.releaseParams(profile, id, force = true)
+        val account = account
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                withTimeout(ScreenWire.LEASE_TIMEOUT_MS) { conn.call("display.lease.release", params, ScreenWire.LEASE_TIMEOUT_MS) }
+                if (holds.saved(account, profile)?.id == id) holds.forget(account, profile)
+                if (holds.own(account, profile) == id) holds.clearOwn(account, profile)
+            } catch (e: Exception) { Log.i(TAG, "hand back on leave failed: ${e.javaClass.simpleName}") }
         }
     }
 
@@ -522,7 +595,9 @@ fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClo
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val screen = remember(conn, profile) { ScreenController(conn, profile, name, scope, context.cacheDir) }
+    val screen = remember(conn, profile) {
+        ScreenController(conn, profile, name, scope, context.cacheDir, ScreenHolds(context.getSharedPreferences(ScreenHolds.PREFS, Context.MODE_PRIVATE)))
+    }
     var typing by remember { mutableStateOf(false) }
     if (!screen.mine || screen.phase != ScreenPhase.Live) typing = false
     LaunchedEffect(screen) { screen.open() }
@@ -559,9 +634,10 @@ fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClo
                 item(key = "live") { LivePicture(screen) }
                 item(key = "control") { ControlBar(screen, typing) { typing = it } }
                 val notes = listOfNotNull(
-                    ControlWords.OTHER_NOTE.takeIf { screen.status?.lease?.holder == ScreenHolder.HUMAN && !screen.mine },
+                    ControlWords.HELD_NOTE.takeIf { screen.held != null && !screen.mine },
+                    ControlWords.OTHER_NOTE.takeIf { screen.otherHolds },
                     "This is the Mac’s own screen, shared by all bots on this Mac.".takeIf { screen.status?.isMac == true },
-                )
+                ) + MacScreen.notes(screen.mac)
                 group("about", footer = notes.joinToString(" ").ifEmpty { null }) {
                     ScreenWire.screenLabel(screen.status).takeIf { it.isNotEmpty() }?.let { InfoRow("Screen", it) }
                 }
@@ -688,7 +764,8 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.trackpad
 private fun ControlBar(screen: ScreenController, typing: Boolean, onTyping: (Boolean) -> Unit) {
     val lease = screen.status?.lease
     val mine = screen.mine
-    val other = lease?.holder == ScreenHolder.HUMAN && !mine
+    val other = screen.otherHolds
+    val held = screen.held != null && !mine
     val clip = LocalClipboardManager.current
     var mods by remember { mutableStateOf(emptySet<ScreenKeys.Mod>()) }
     fun key(keysym: Int) { screen.key(keysym, mods); mods = emptySet() }
@@ -701,11 +778,13 @@ private fun ControlBar(screen: ScreenController, typing: Boolean, onTyping: (Boo
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(ControlWords.screenCaption(lease, mine, screen.name), style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.weight(1f))
+            Text(ControlWords.screenCaption(lease, mine, screen.name, held), style = HQType.subheadline,
+                color = if (held) HQColors.orange else HQColors.label2, modifier = Modifier.weight(1f))
             if (screen.leaseBusy) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
             if (mine) ControlButton(ControlWords.GIVE, enabled = !screen.leaseBusy) { onTyping(false); screen.give() }
             else {
-                ControlButton(ControlWords.TAKE, prominent = true, enabled = !screen.leaseBusy) { screen.take() }
+                ControlButton(ControlWords.take(held), prominent = true, enabled = !screen.leaseBusy && screen.canTake) { screen.take() }
+                if (held) ControlButton(ControlWords.GIVE, enabled = !screen.leaseBusy) { screen.give() }
                 if (other) ControlButton(ControlWords.END_OTHER, enabled = !screen.leaseBusy) { screen.endTheirs() }
             }
         }

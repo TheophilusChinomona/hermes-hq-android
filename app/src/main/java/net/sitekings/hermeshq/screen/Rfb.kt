@@ -2,10 +2,12 @@ package net.sitekings.hermeshq.screen
 
 // A view-only RFB 3.8 client (upstream HermesKit/Screen/RFBProtocol.swift and RFBDecoders.swift, docs/spec/3x-screen.md
 // §2.3): an incremental parser over a growing byte buffer (RFB messages do not line up with WebSocket frames, so it
-// gives the same result fed one byte at a time), the handshake, the server messages, and the client messages a viewer
-// sends. Android asks only for Raw, CopyRect, LastRect and the two desktop-size pseudo-encodings: every RFB server must
-// speak Raw, so no Tight or JPEG decoder is needed. Bad data ends in a typed error, never a crash, and never grows
-// memory without bound. Pointer and key events are not sent: this viewer watches, it never takes control.
+// gives the same result fed one byte at a time), the handshake, the server messages, the decoders (Raw, CopyRect,
+// Tight Fill / JPEG / Basic with its four zlib streams) and the client messages. Bad data ends in a typed error, never
+// a crash, and never grows memory without bound. Pure Kotlin but for the JPEG decoder, which is passed in.
+
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
 
 class RfbException(val reason: String) : Exception(reason)
 
@@ -30,6 +32,36 @@ class RfbFramebuffer private constructor(val width: Int, val height: Int) {
         }
     }
 
+    /** Tight Fill: one colour over the rect. */
+    fun fill(x: Int, y: Int, w: Int, h: Int, r: Int, g: Int, b: Int) {
+        if (w <= 0 || h <= 0) return
+        val colour = (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
+        for (row in 0 until h) java.util.Arrays.fill(pixels, (y + row) * width + x, (y + row) * width + x + w, colour)
+    }
+
+    /** Tight's 3-byte RGB pixels, row by row. */
+    fun writeRGB(x: Int, y: Int, w: Int, h: Int, rgb: ByteArray) {
+        var at = 0
+        for (row in 0 until h) {
+            var p = (y + row) * width + x
+            repeat(w) {
+                pixels[p++] = (0xFF shl 24) or ((rgb[at].toInt() and 0xFF) shl 16) or ((rgb[at + 1].toInt() and 0xFF) shl 8) or (rgb[at + 2].toInt() and 0xFF)
+                at += 3
+            }
+        }
+    }
+
+    /** A decoded JPEG drawn into the rect (scaled to it when its size differs). */
+    fun draw(image: RfbImage, x: Int, y: Int, w: Int, h: Int) {
+        if (w <= 0 || h <= 0 || image.width <= 0 || image.height <= 0) return
+        for (row in 0 until h) {
+            val sy = if (image.height == h) row else row * image.height / h
+            val line = (y + row) * width + x
+            if (image.width == w) System.arraycopy(image.pixels, sy * image.width, pixels, line, w)
+            else for (col in 0 until w) pixels[line + col] = image.pixels[sy * image.width + col * image.width / w] or (0xFF shl 24)
+        }
+    }
+
     /** Overlap-safe: rows go bottom-up when the copy moves down. */
     fun copyRect(x: Int, y: Int, w: Int, h: Int, fromX: Int, fromY: Int) {
         if (w <= 0 || h <= 0) return
@@ -51,8 +83,12 @@ class RfbFramebuffer private constructor(val width: Int, val height: Int) {
 
 /** What the client sends: 0, 2 and 3, and 4, 5 and 6 while this phone holds the screen (docs/spec/3x-screen.md §2.3). */
 object RfbMessage {
-    /** CopyRect, Raw, LastRect, DesktopSize, ExtendedDesktopSize: in this order. Never Cursor or anything push-based. */
-    val ENCODINGS = intArrayOf(1, 0, -224, -223, -308)
+    /**
+     * Tight, CopyRect, Raw, quality 7, compression 2, LastRect, DesktopSize, ExtendedDesktopSize: in this order. Never
+     * Cursor, ExtendedMouseButtons, ContinuousUpdates, Fence, XVP or H.264 (they break the gateway's framing or the pull
+     * model).
+     */
+    val ENCODINGS = intArrayOf(7, 1, 0, -25, -254, -224, -223, -308)
 
     /** 32 bits per pixel, depth 24, little-endian, true colour, 255/255/255, shifts R 16 · G 8 · B 0 (BGRX in memory). */
     fun setPixelFormat(): ByteArray = byteArrayOf(0, 0, 0, 0, 32, 24, 0, 1, 0, 255.toByte(), 0, 255.toByte(), 0, 255.toByte(), 16, 8, 0, 0, 0, 0)
@@ -83,8 +119,96 @@ object RfbMessage {
     private fun be32(v: Int): List<Byte> = listOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
 }
 
-/** One connection's parser. Owned by the stream's reader (not thread-safe). */
-class RfbParser {
+/** A decoded picture: one opaque ARGB int per pixel. */
+class RfbImage(val width: Int, val height: Int, val pixels: IntArray)
+
+/** Decodes a Tight JPEG rect. Null when the bytes are not a JPEG that decodes, or its size is over [maxW] × [maxH]. */
+fun interface RfbJpeg {
+    fun decode(data: ByteArray, maxW: Int, maxH: Int): RfbImage?
+}
+
+/** Tight's four zlib streams. They live as long as the connection: a rect continues the stream an earlier one left. */
+class TightStreams {
+    private val streams = arrayOfNulls<Inflater>(4)
+
+    fun reset(index: Int) { streams[index]?.end(); streams[index] = null }
+
+    fun close() { for (i in 0 until 4) reset(i) }
+
+    /** Inflates [length] bytes at [offset] of [input] on stream [index] into exactly [count] bytes. */
+    fun inflate(index: Int, input: ByteArray, offset: Int, length: Int, count: Int): ByteArray {
+        val stream = streams[index] ?: Inflater().also { streams[index] = it }
+        val out = ByteArray(count)
+        try {
+            stream.setInput(input, offset, length)
+            var got = 0
+            var idle = 0
+            while (got < count) {
+                val n = stream.inflate(out, got, count - got)
+                if (n == 0) {
+                    if (stream.needsInput() || stream.needsDictionary() || stream.finished() || ++idle > 8) throw RfbException("zlib")
+                } else idle = 0
+                got += n
+            }
+            // The sync marker after the last byte may still be unread: take it in, so the next rect starts clean.
+            val scratch = ByteArray(16)
+            var rounds = 0
+            while (stream.remaining > 0 && !stream.finished() && rounds < 4) {
+                rounds++
+                if (stream.inflate(scratch) != 0) throw RfbException("zlib") // more pixels than the rect holds
+            }
+            if (stream.remaining > 0) throw RfbException("zlib")
+        } catch (e: DataFormatException) {
+            throw RfbException("zlib")
+        }
+        return out
+    }
+}
+
+/** Tight's palette and gradient filters (upstream `TightFilter`). */
+object TightFilter {
+    /** The palette filter's index data → RGB triples. Null when an index points past the palette. */
+    fun palette(data: ByteArray, palette: ByteArray, w: Int, h: Int): ByteArray? {
+        val colours = palette.size / 3
+        val out = ByteArray(w * h * 3)
+        if (colours == 2) {
+            val rowBytes = (w + 7) / 8
+            if (data.size < rowBytes * h) return null
+            for (row in 0 until h) for (col in 0 until w) {
+                val index = ((data[row * rowBytes + col / 8].toInt() and 0xFF) shr (7 - col % 8)) and 1
+                val at = (row * w + col) * 3
+                System.arraycopy(palette, index * 3, out, at, 3)
+            }
+        } else {
+            if (data.size < w * h) return null
+            for (i in 0 until w * h) {
+                val index = data[i].toInt() and 0xFF
+                if (index >= colours) return null
+                System.arraycopy(palette, index * 3, out, i * 3, 3)
+            }
+        }
+        return out
+    }
+
+    /** The gradient filter: each component is stored as its difference from left + up − up-left (clamped). */
+    fun gradient(data: ByteArray, w: Int, h: Int): ByteArray {
+        val out = ByteArray(w * h * 3)
+        for (row in 0 until h) for (col in 0 until w) {
+            val at = (row * w + col) * 3
+            for (c in 0 until 3) {
+                val left = if (col > 0) out[at - 3 + c].toInt() and 0xFF else 0
+                val up = if (row > 0) out[at - w * 3 + c].toInt() and 0xFF else 0
+                val corner = if (row > 0 && col > 0) out[at - w * 3 - 3 + c].toInt() and 0xFF else 0
+                val predicted = (left + up - corner).coerceIn(0, 255)
+                out[at + c] = (((data[at + c].toInt() and 0xFF) + predicted) and 0xFF).toByte()
+            }
+        }
+        return out
+    }
+}
+
+/** One connection's parser. Owned by the stream's reader (not thread-safe). [close] it when the stream ends. */
+class RfbParser(private val jpeg: RfbJpeg = AndroidRfbJpeg) {
     class Output {
         /** Bytes to send now (handshake replies, then SetPixelFormat, SetEncodings and the first request). */
         val send = ArrayList<ByteArray>()
@@ -121,6 +245,15 @@ class RfbParser {
     private var head = 0
     private var minor = 8
     private var rectsLeft = 0
+    private var jpegRun = 0
+    private val streams = TightStreams()
+
+    /** JPEG rects that did not decode (three in a row end the stream). */
+    var failedJPEGs = 0
+        private set
+
+    /** Lets go of the zlib streams. */
+    fun close() = streams.close()
 
     private val available get() = size - head
     private fun u8(o: Int) = bytes[head + o].toInt() and 0xFF
@@ -322,13 +455,135 @@ class RfbParser {
                 buffer.copyRect(x, y, w, h, fromX, fromY)
                 endRect(out)
             }
+            7 -> return tight(out, buffer, x, y, w, h)
             else -> throw RfbException("unknown-encoding")
         }
         return true
     }
 
+    /** Tight's 1–3 byte length at [offset]: (value, bytes used), null when it has not all arrived. */
+    private fun compact(offset: Int): Pair<Int, Int>? {
+        if (available <= offset) return null
+        var value = u8(offset) and 0x7F
+        if (u8(offset) and 0x80 == 0) return value to 1
+        if (available <= offset + 1) return null
+        value = value or ((u8(offset + 1) and 0x7F) shl 7)
+        if (u8(offset + 1) and 0x80 == 0) return value to 2
+        if (available <= offset + 2) return null
+        return (value or (u8(offset + 2) shl 14)) to 3
+    }
+
+    private fun tight(out: Output, buffer: RfbFramebuffer, x: Int, y: Int, w: Int, h: Int): Boolean {
+        if (available < 13) return false
+        val control = u8(12)
+        val kind = control shr 4
+        var at = 13
+        if (kind == 8) { // Fill
+            if (available < at + 3) return false
+            resetStreams(control)
+            buffer.fill(x, y, w, h, u8(at), u8(at + 1), u8(at + 2))
+            head += at + 3
+            endRect(out)
+            return true
+        }
+        if (kind == 9) { // JPEG
+            val (length, used) = compact(at) ?: return false
+            if (length > MAX_TIGHT) throw RfbException("too-long")
+            at += used
+            if (available < at + length) return false
+            resetStreams(control)
+            val image = if (w > 0 && h > 0) jpegImage(bytes.copyOfRange(head + at, head + at + length), buffer) else null
+            head += at + length
+            if (image != null) { buffer.draw(image, x, y, w, h); jpegRun = 0 } else {
+                jpegRun++
+                failedJPEGs++
+                if (jpegRun >= 3) throw RfbException("bad-jpegs")
+            }
+            endRect(out)
+            return true
+        }
+        if (kind >= 8) throw RfbException("bad-filter")
+        // Basic: the stream in bits 4–5, bit 6 an explicit filter byte.
+        val stream = kind and 3
+        var filter = 0
+        var palette = ByteArray(0)
+        if (kind and 4 != 0) {
+            if (available < at + 1) return false
+            filter = u8(at)
+            at += 1
+        }
+        var size = w * h * 3
+        when (filter) {
+            0, 2 -> Unit
+            1 -> {
+                if (available < at + 1) return false
+                val colours = u8(at) + 1
+                if (colours < 2) throw RfbException("bad-filter")
+                if (available < at + 1 + colours * 3) return false
+                palette = bytes.copyOfRange(head + at + 1, head + at + 1 + colours * 3)
+                at += 1 + colours * 3
+                size = if (colours == 2) (w + 7) / 8 * h else w * h
+            }
+            else -> throw RfbException("bad-filter")
+        }
+        val data: ByteArray
+        if (size < 12) {
+            if (available < at + size) return false
+            resetStreams(control)
+            data = bytes.copyOfRange(head + at, head + at + size)
+            at += size
+        } else {
+            val (length, used) = compact(at) ?: return false
+            if (length > MAX_TIGHT) throw RfbException("too-long")
+            at += used
+            if (available < at + length) return false
+            resetStreams(control)
+            data = streams.inflate(stream, bytes, head + at, length, size)
+            at += length
+        }
+        head += at
+        val rgb = when (filter) {
+            1 -> TightFilter.palette(data, palette, w, h) ?: throw RfbException("bad-filter")
+            2 -> TightFilter.gradient(data, w, h)
+            else -> data
+        }
+        if (w > 0 && h > 0) buffer.writeRGB(x, y, w, h, rgb)
+        endRect(out)
+        return true
+    }
+
+    /** The JPEG's picture, or null for bytes that are not one (SOI first) or that don't decode. */
+    private fun jpegImage(data: ByteArray, buffer: RfbFramebuffer): RfbImage? {
+        if (data.size <= 3 || data[0] != 0xFF.toByte() || data[1] != 0xD8.toByte()) return null
+        val image = try { jpeg.decode(data, buffer.width, buffer.height) } catch (e: Exception) { null } ?: return null
+        if (!RfbFramebuffer.allowed(image.width, image.height) || image.width > buffer.width || image.height > buffer.height) return null
+        if (image.pixels.size < image.width * image.height) return null
+        return image
+    }
+
+    /** The control byte's low four bits reset zlib streams 0–3 (applied once the whole rect has arrived). */
+    private fun resetStreams(control: Int) {
+        for (index in 0 until 4) if (control and (1 shl index) != 0) streams.reset(index)
+    }
+
     companion object {
         const val MAX_BUFFER = 16 * 1024 * 1024
+        const val MAX_TIGHT = 4 * 1024 * 1024
         const val MAX_SKIP = 16L * 1024 * 1024
+    }
+}
+
+/** The platform's JPEG decoder: the size is read first, so a JPEG bigger than the screen is never decoded. */
+object AndroidRfbJpeg : RfbJpeg {
+    override fun decode(data: ByteArray, maxW: Int, maxH: Int): RfbImage? {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth > maxW || bounds.outHeight > maxH) return null
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size) ?: return null
+        return try {
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            RfbImage(bitmap.width, bitmap.height, pixels)
+        } finally { bitmap.recycle() }
     }
 }
