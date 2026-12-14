@@ -661,7 +661,7 @@ private fun AgentPage(model: CloudModel, agent: CloudAgent, openUrl: (String) ->
             }
             if (model.can(CloudAction.UPDATE_IMAGE)) {
                 if (sep()) Hairline(66.dp)
-                ActionRow(Icons.Rounded.ArrowDownward, HQColors.tint, CloudCopy.UPDATE_WORD, CloudCopy.updateDetail(agent), busy == null) { asking = CloudAction.UPDATE_IMAGE }
+                ActionRow(Icons.Rounded.ArrowDownward, HQColors.tint, CloudCopy.UPDATE_WORD, CloudCopy.updateDetail(agent), busy == null) { model.askUpdate(agent) }
             }
         }
         Label(CloudCopy.SETTINGS_LABEL, top = 24.dp)
@@ -707,8 +707,6 @@ private fun AgentPage(model: CloudModel, agent: CloudAgent, openUrl: (String) ->
             destructive = true, onConfirm = { asking = null; model.stop(agent) }, onDismiss = { asking = null })
         CloudAction.RESTART -> ConfirmDialog(CloudCopy.restartTitle(agent.name), CloudCopy.RESTART_MESSAGE, CloudCopy.RESTART_WORD,
             destructive = true, onConfirm = { asking = null; model.restart(agent) }, onDismiss = { asking = null })
-        CloudAction.UPDATE_IMAGE -> ConfirmDialog(CloudCopy.updateTitle(agent.name), CloudCopy.UPDATE_MESSAGE, "Update",
-            onConfirm = { asking = null; model.updateHermes(agent) }, onDismiss = { asking = null })
         else -> Unit
     }
     growing?.let { gb ->

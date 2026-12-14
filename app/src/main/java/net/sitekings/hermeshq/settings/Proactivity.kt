@@ -945,7 +945,7 @@ internal class ProactivityModel(
         bump("restart", 1)
         clearFeedback()
         try {
-            MainBotRequest.queue(app, MainBotRequest.restartPrompt(ProactivityApi.TITLE, ProLogic.PLUGIN, botName))
+            MainBotRequest.queue(app, MainBotRequest.restartPrompt(ProactivityApi.TITLE, ProLogic.PLUGIN, botName), MainBotRequest.restartTitle(ProactivityApi.TITLE))
             say("Asked $mainBotName to restart Hermes. Tap Check Again once it’s back.", ProPlace.Setup)
         } catch (e: Exception) {
             if (e is CancellationException) throw e

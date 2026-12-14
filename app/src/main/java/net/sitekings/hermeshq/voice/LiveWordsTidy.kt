@@ -314,6 +314,9 @@ object WordFixes {
     /** Tests: nothing kept, nothing read. */
     fun resetForTests() { prefs = null; _all.value = emptyList() }
 
+    /** [sync] Another device's list was written underneath: read it again. */
+    fun reload() { prefs?.let { _all.value = decode(it.getString(KEY, null)) } }
+
     fun decode(text: String?): List<WordFix> {
         val array = text?.let { runCatching { HermesJson.parseToJsonElement(it) }.getOrNull() } as? JsonArray ?: return emptyList()
         return array.mapNotNull { e ->

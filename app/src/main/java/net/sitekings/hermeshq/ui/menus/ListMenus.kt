@@ -292,7 +292,7 @@ fun BotRowMenu(
     ) { info = false }
     if (screen) Dialog(onDismissRequest = { screen = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(HQSheetColors.page)) {
-            net.sitekings.hermeshq.screen.BotScreenPage(model.connection, bot.profile, bot.name) { screen = false }
+            net.sitekings.hermeshq.screen.BotScreenPage(model.connection, bot.profile, bot.name, model) { screen = false }
         }
     }
     val askScope = androidx.compose.runtime.rememberCoroutineScope() // [main-bot] outlives the viewer: the request goes once it has closed

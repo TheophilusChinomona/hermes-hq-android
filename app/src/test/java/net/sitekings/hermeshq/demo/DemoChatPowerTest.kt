@@ -155,6 +155,8 @@ class DemoChatPowerTest {
                 assertEquals(ids, frames.take(2).map { it.payload.str("subagent_id") })
                 assertEquals(DemoState.HERO_REPLY, frames[2].payload.str("text"))
                 assertEquals(false, frames[3].payload.bool("running"))
+                // An idle heartbeat must not reapply the bot's default model/provider over a chat-level pick.
+                assertEquals(setOf("running"), frames[3].payload.keys)
 
                 val settled = withTimeout(10_000) { chat.state.first { s -> !s.busy && s.messages.any { it.text == DemoState.HERO_REPLY } } }
                 val reply = settled.messages.single { it.text == DemoState.HERO_REPLY }

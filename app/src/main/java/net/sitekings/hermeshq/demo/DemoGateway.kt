@@ -616,6 +616,7 @@ class DemoGateway internal constructor(scheduleSeededHero: (Long, () -> Unit) ->
         val turn = (turns[c.id] ?: 0) + 1
         turns[c.id] = turn
         stream(c.id, turn, DemoTiles.reply(state, text) ?: REPLY)
+        if (DemoPluginCards.wanted(text)) postCard(c.id, turn)
         return buildJsonObject { put("status", "streaming"); put("user_row_id", user.long("row_id") ?: 0) }
     }
 
@@ -651,21 +652,33 @@ class DemoGateway internal constructor(scheduleSeededHero: (Long, () -> Unit) ->
         later(at + WORD_MS) { finish(chatId, turn, text) }
     }
 
+    /** [plugin-card] An invented CI plugin posts its card a moment into the reply. */
+    private fun postCard(chatId: String, turn: Int) {
+        val cardId = synchronized(lock) { state.newId("build-card") }
+        later(THINK_MS + 3 * WORD_MS) {
+            val go = synchronized(lock) {
+                live(chatId, turn).also { if (it) state.chats[chatId]?.let { c -> state.append(c, "system", DemoPluginCards.TEXT, DemoPluginCards.row(cardId)) } }
+            }
+            if (go) emit("plugin.card", runtime(chatId), DemoPluginCards.event(cardId))
+        }
+    }
+
     private fun live(chatId: String, turn: Int): Boolean = synchronized(lock) { state.chats[chatId]?.running == true && (turns[chatId] ?: 0) == turn }
 
     private fun finish(chatId: String, turn: Int, text: String) {
-        val (row, helpers, idle) = synchronized(lock) {
+        val (row, helpers) = synchronized(lock) {
             if (!live(chatId, turn)) return
             val c = state.chats.getValue(chatId)
             c.running = false; c.partial = ""
-            Triple(state.append(c, "assistant", text), activity.subagentList(c).arr("subagents"), info(c))
+            state.append(c, "assistant", text) to activity.subagentList(c).arr("subagents")
         }
         val rid = runtime(chatId)
         // List reads and live events describe the same completed helpers. Send their terminal frames
         // before closing the parent turn, then advertise idle only after the final row is stored.
         helpers?.mapNotNull { it.asObj() }?.forEach { emit("subagent.complete", rid, it) }
         emit("message.complete", rid, buildJsonObject { put("text", text); put("row_id", row.long("row_id") ?: 0) })
-        emit("session.info", rid, idle)
+        // This is a turn heartbeat; info(c)'s bot defaults would overwrite the model picked in the chat.
+        emit("session.info", rid, buildJsonObject { put("running", false) })
         emit("sessions.changed", "")
     }
 

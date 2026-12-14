@@ -44,6 +44,10 @@ class HostedRooms(
     private val owner: () -> String?,
     private val scope: CoroutineScope,
 ) {
+    private val _listed = MutableStateFlow(false)
+    /** [all-gateways] A listing has answered for at least one bot: [rooms] is the gateway's word, not just a start. */
+    val listed: kotlinx.coroutines.flow.StateFlow<Boolean> = _listed
+
     private val _rooms = MutableStateFlow<Map<String, HostedRoom>>(emptyMap())
     /** Every room by key, in the order they were first seen. */
     val rooms: StateFlow<Map<String, HostedRoom>> = _rooms
@@ -124,6 +128,7 @@ class HostedRooms(
             }
         }
         if (closed) return
+        if (listed.isNotEmpty()) _listed.value = true
         for ((owner, found) in listed) {
             val keys = found.map { it.key }.toSet()
             _rooms.value.values.filter { it.owner == owner && it.key !in keys && (made[it.key] ?: 0L) < started }.forEach { remove(it.key) }

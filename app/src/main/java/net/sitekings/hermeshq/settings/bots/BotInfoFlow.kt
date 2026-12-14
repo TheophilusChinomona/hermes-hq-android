@@ -182,7 +182,7 @@ fun BotInfoFlow(
                 else ConfigPageScreen("Voice", store, BotVoice.page(state.config), footer = BotVoice.footer(bot.name, bot.isDefault || profile == "default"), onBack = ::pop)
             } else SettingsPage("Voice", ::pop) { item { SectionFooter("Not connected to your gateway.") } }
         }
-        BotRoute.Screen -> net.sitekings.hermeshq.screen.BotScreenPage(model.connection, profile, bot.name, onClose = ::pop)
+        BotRoute.Screen -> net.sitekings.hermeshq.screen.BotScreenPage(model.connection, profile, bot.name, model, onClose = ::pop)
     }
     lifecycle?.Dialogs()
 }

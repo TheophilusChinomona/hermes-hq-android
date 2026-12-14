@@ -343,6 +343,31 @@ object TileJobs {
 
     fun isPaused(job: CronJob) = job.enabled == false || job.state?.lowercase() == "paused"
 
+    /** [tiles-v2] About how many times a day the job runs (Settings › Tile Model's activity); null when paused or unknown. */
+    fun estimatedRunsPerDay(job: CronJob): Double? {
+        if (isPaused(job)) return null
+        frequency(job)?.takeIf { it.minutes > 0 }?.let { return 1440.0 / it.minutes }
+        job.schedule?.minutes?.takeIf { it > 0 }?.let { return 1440.0 / it }
+        val expr = job.schedule?.expr?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val fields = expr.split(Regex("\\s+"))
+        if (fields.size != 5) return null
+        val (minF, hourF) = fields[0] to fields[1]
+        val dowF = fields[4]
+        val dayFactor = if (dowF == "1-5" || dowF.lowercase() == "mon-fri") 5.0 / 7.0 else 1.0
+        if (minF.startsWith("*/") && hourF == "*") minF.drop(2).toDoubleOrNull()?.takeIf { it > 0 }?.let { return 1440.0 / it * dayFactor }
+        if (hourF.startsWith("*/")) hourF.drop(2).toDoubleOrNull()?.takeIf { it > 0 }?.let { return 24.0 / it * dayFactor }
+        if (hourF == "*") {
+            val perHour = if (minF == "*") 60.0 else minF.split(',').size.toDouble()
+            return perHour * 24.0 * dayFactor
+        }
+        val hours = hourF.split(',').size.toDouble()
+        val minutes = if (minF == "*") 60.0 else minF.split(',').size.toDouble()
+        return maxOf(0.0, hours * minutes * dayFactor)
+    }
+
+    /** The last run failed and nothing is running now (upstream `TileJobs.health` == `.failed`). */
+    fun failing(job: CronJob) = !isPaused(job) && !net.sitekings.hermeshq.pages.jobs.JobWords.runIsOut(job) && failed(job)
+
     fun frequency(job: CronJob): Frequency? {
         job.schedule?.expr?.trim()?.let { expr -> frequencies.firstOrNull { it.cron == expr }?.let { return it } }
         job.schedule?.minutes?.let { m -> frequencies.firstOrNull { it.minutes.toDouble() == m }?.let { return it } }
@@ -722,3 +747,48 @@ object TilePins {
 
 /** A list of JSON strings, as prefs keep a small list. */
 internal fun jsonList(items: List<JsonObject>): String = buildJsonArray { items.forEach { add(it) } }.toString()
+
+/** [tiles-v2] What the tiles' jobs do, for Settings › Tile Model › Tile Activity (upstream `TileActivitySummary`). */
+data class TileActivitySummary(
+    val totalJobs: Int, val activeJobs: Int, val pausedJobs: Int, val failingJobs: Int, val scriptJobs: Int, val estimatedModelRunsPerDay: Int,
+) {
+    /** "4 active tiles · ~64 model runs/day". */
+    val headline: String get() {
+        if (totalJobs == 0) return "No scheduled tiles yet"
+        val active = if (activeJobs == 1) "1 active tile" else "$activeJobs active tiles"
+        if (activeJobs == 0) return if (pausedJobs == 1) "1 tile paused" else "$pausedJobs tiles paused"
+        if (estimatedModelRunsPerDay > 0) return "$active · ~$estimatedModelRunsPerDay model runs/day"
+        return if (scriptJobs == activeJobs) "$active (scripts only)" else active
+    }
+
+    /** "1 failing · 1 paused · 1 script-only", or null. */
+    val detail: String? get() {
+        val parts = ArrayList<String>()
+        if (failingJobs > 0) parts += if (failingJobs == 1) "1 failing" else "$failingJobs failing"
+        if (pausedJobs > 0 && activeJobs > 0) parts += "$pausedJobs paused"
+        if (scriptJobs in 1 until activeJobs) parts += "$scriptJobs script-only"
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    /** Pause All (some are running) or Resume All (every one is paused). */
+    val willPause: Boolean get() = activeJobs > 0
+
+    companion object {
+        fun summarize(jobs: List<CronJob>): TileActivitySummary {
+            var active = 0; var paused = 0; var failing = 0; var scripts = 0
+            var runs = 0.0
+            for (job in jobs) {
+                val script = net.sitekings.hermeshq.models.TileModels.isScriptOnly(job)
+                if (script) scripts++
+                if (TileJobs.isPaused(job)) { paused++; continue }
+                active++
+                if (TileJobs.failing(job)) failing++
+                if (!script) TileJobs.estimatedRunsPerDay(job)?.let { runs += it }
+            }
+            return TileActivitySummary(jobs.size, active, paused, failing, scripts, Math.round(runs).toInt())
+        }
+
+        /** The jobs that change for Pause All ([pause]) or Resume All. */
+        fun toToggle(jobs: List<CronJob>, pause: Boolean): List<CronJob> = jobs.filter { TileJobs.isPaused(it) != pause }
+    }
+}

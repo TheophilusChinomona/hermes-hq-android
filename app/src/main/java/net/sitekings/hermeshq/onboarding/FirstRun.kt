@@ -71,8 +71,25 @@ object FirstRun {
     fun greets(running: Boolean, queued: Int, typed: String, lastIsMine: Boolean): Boolean =
         !running && queued == 0 && typed.isEmpty() && !lastIsMine
 
+    // [first-run] After the greeting (upstream `ArrivalFirstWords`): starters at once, and once Hermes has said hello
+    // in a chat still untouched, the "Get a Ping When It's Done" card while the system can still ask.
+    enum class FirstWordsStep { PING, STARTERS, DONE }
+
+    fun firstWordsStep(replied: Boolean, running: Boolean, engaged: Boolean, canAsk: Boolean): FirstWordsStep = when {
+        engaged -> FirstWordsStep.DONE
+        replied && !running && canAsk -> FirstWordsStep.PING
+        else -> FirstWordsStep.STARTERS
+    }
+
+    /** The ping card asked once on this phone (the system's own prompt is not asked from it again). */
+    var pingAsked: Boolean
+        get() = prefs?.getBoolean(KEY_PING_ASKED, false) ?: pingAskedMemory
+        set(value) { pingAskedMemory = value; prefs?.edit()?.putBoolean(KEY_PING_ASKED, value)?.apply() }
+    private var pingAskedMemory = false
+    const val KEY_PING_ASKED = "hq.onboarding.pingAsked"
+
     /** Tests: nothing remembered. */
-    fun resetForTests() { prefs = null; signedInBeforeMemory = false; drawn = false; _arriving.value = false; greetings.clear() }
+    fun resetForTests() { prefs = null; signedInBeforeMemory = false; pingAskedMemory = false; drawn = false; _arriving.value = false; greetings.clear() }
 
     /** The bot whose face arrives: the profile named "default", else the one marked default, else the first. */
     fun arriving(bots: List<Bot>): Bot? = bots.firstOrNull { it.profile == "default" } ?: bots.firstOrNull { it.isDefault } ?: bots.firstOrNull()
@@ -136,6 +153,12 @@ object FirstRunCopy {
     const val HERE_LEAD = "The same one that runs on your computer. Now it goes where you go."
     fun others(count: Int) = if (count == 1) "and 1 more agent came with it" else "and $count more agents came with it"
     const val SAY_HELLO = "Say Hello"
+    const val PING_TITLE = "Get a Ping When It’s Done"
+    const val PING_BODY = "HQ can tell you the moment Hermes finishes or needs you. Android asks next."
+    const val PING_ON = "Turn On"
+    const val PINGS_ON = "Pings are on."
+    /** Each goes out as a typed message would. */
+    val STARTERS = listOf("What can you do for me?", "What are you working on?", "Show me around")
 
     /**
      * For the person's own Hermes, sent with no bubble once the chat has opened: it writes the first message itself

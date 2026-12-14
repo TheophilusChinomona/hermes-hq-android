@@ -60,6 +60,16 @@ class VoicePrefs private constructor(private val prefs: SharedPreferences?) {
             ?: UUID.randomUUID().toString().lowercase().also { prefs?.edit()?.putString(KEY_INSTALL_ID, it)?.apply() }
     }
 
+    /** [sync] Settings from another device were written underneath: the synced ones are read again. */
+    internal fun reloadSynced() {
+        val p = prefs ?: return
+        _sendOnRelease.value = p.getBoolean(KEY_SEND_ON_RELEASE, true)
+        _readReplies.value = if (p.contains(KEY_READ_REPLIES)) p.getBoolean(KEY_READ_REPLIES, false) else null
+        _memoSpeed.value = p.getFloat(KEY_MEMO_SPEED, 1f)
+        _phoneVoice.value = p.getString(KEY_REPLY_VOICE, "computer") == "phone"
+        _engine.value = TalkEngine.fromRaw(p.getString(KEY_ENGINE, null))
+    }
+
     companion object {
         private const val FILE = "hq_voice_prefs"
         const val KEY_SEND_ON_RELEASE = "hq.voice.sendOnRelease"

@@ -417,17 +417,40 @@ class GatewayHttp internal constructor(
         val startedWith = account
         refreshLock.withLock {
             if (account !== startedWith) return // another caller already renewed
+            refreshesRun++
             val n = account.nous
-            if (n == null) { refreshCookies(); return }
-            NousRenewals.lock(account.key).withLock {
-                val newer = NousRenewals.newer(account.key, n)
-                if (newer != null) {
-                    account = account.copy(nous = newer)
-                    onAccountChanged(account)
-                } else refreshNous(n)
+            val began = System.nanoTime()
+            val what = if (n == null) "cookie" else "nous"
+            var how = "renewed"
+            var ok = false
+            try {
+                if (n == null) refreshCookies()
+                else NousRenewals.lock(account.key).withLock {
+                    val newer = NousRenewals.newer(account.key, n)
+                    if (newer != null) {
+                        how = "took the pair another client renewed"
+                        account = account.copy(nous = newer)
+                        onAccountChanged(account)
+                    } else refreshNous(n)
+                }
+                ok = true
+            } catch (e: Throwable) {
+                if (e !is kotlinx.coroutines.CancellationException) {
+                    net.sitekings.hermeshq.diagnostics.AppLog.note("net", net.sitekings.hermeshq.diagnostics.PerfEvents.authRefresh(what,
+                        net.sitekings.hermeshq.diagnostics.PerfEvents.ms(began), failure = (e as? GatewayError)?.code ?: e.javaClass.simpleName))
+                }
+                throw e
+            } finally {
+                if (ok && !rejected) net.sitekings.hermeshq.diagnostics.AppLog.trace("net") {
+                    net.sitekings.hermeshq.diagnostics.PerfEvents.authRefresh(what, net.sitekings.hermeshq.diagnostics.PerfEvents.ms(began), how = how)
+                }
             }
         }
     }
+
+    /** [perf-returns] Credential refreshes this client has run (a dial's ticket says when it waited for one). */
+    @Volatile var refreshesRun = 0
+        private set
 
     private suspend fun refreshCookies() {
         val rb = Request.Builder().url(url("/api/auth/me")).get().header("Accept", "application/json")

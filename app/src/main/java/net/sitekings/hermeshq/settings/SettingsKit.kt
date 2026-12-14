@@ -82,11 +82,25 @@ fun LazyListScope.group(
     item(key = key) { DividedGroup(header, footer, dividerStart, content) }
 }
 
+/** A [LazyListScope] section whose header is drawn by [headerContent] (a heading with buttons on its line). */
+fun LazyListScope.groupWithHeader(
+    key: String? = null,
+    footer: String? = null,
+    headerContent: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    item(key = key) { DividedGroupBody(headerContent, footer, 16.dp, content) }
+}
+
 /** [SettingsGroup] with the hairlines drawn between its rows. */
 @Composable
-fun DividedGroup(header: String?, footer: String?, dividerStart: Dp = 16.dp, content: @Composable () -> Unit) {
+fun DividedGroup(header: String?, footer: String?, dividerStart: Dp = 16.dp, content: @Composable () -> Unit) =
+    DividedGroupBody(header?.let { h -> { SectionHeader(h) } }, footer, dividerStart, content)
+
+@Composable
+private fun DividedGroupBody(header: (@Composable () -> Unit)?, footer: String?, dividerStart: Dp, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        if (header != null) SectionHeader(header) else androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 18.dp))
+        if (header != null) header() else androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 18.dp))
         val separator = HQColors.separator
         val card = SettingsColors.card
         val cuts = remember { ArrayList<Float>() }

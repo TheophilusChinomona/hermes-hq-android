@@ -1,5 +1,7 @@
 package net.sitekings.hermeshq.chat
 
+import net.sitekings.hermeshq.diagnostics.PerfEvents
+import net.sitekings.hermeshq.diagnostics.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -117,6 +119,8 @@ class ChatSession(
     // Turn state (spec 04 §4).
     private var busy = false
     private var awaitingResponse = false
+    /** [perf] When the gateway took the newest prompt, until its first reply (the log's "first reply after"). */
+    @Volatile private var submittedAt: Long? = null
     private var sawAssistantPayload = false
     private var turnLive = false
     private var interrupted = false
@@ -205,6 +209,7 @@ class ChatSession(
         val firstReady = conn.readyCount.value
         jobs += scope.launch { conn.readyCount.filter { it > firstReady }.collectLatest { rebind() } }
         jobs += scope.launch {
+            val openBegan = System.nanoTime()
             val beforeHistory = messages.associateBy { it.id }
             val rest = async { runCatching { readTail(OPEN_PAGE_ROWS) } }
             val resumed = async {
@@ -212,6 +217,11 @@ class ChatSession(
                 runCatching { Triple(resume(deferAttachment = true), conn.socketEpoch, revision) }
             }
             val page = rest.await()
+            // [perf] How long the first page took (or the error's code): no text, the chat by its tag only.
+            page.onSuccess { (msgs, _) -> AppLog.trace("history") { PerfEvents.historyOpened(storedId, msgs.size, PerfEvents.ms(openBegan)) } }
+            page.exceptionOrNull()?.takeIf { it !is kotlinx.coroutines.CancellationException }?.let { e ->
+                AppLog.note("history", PerfEvents.historyOpened(storedId, null, PerfEvents.ms(openBegan), failure = (e as? GatewayError)?.code ?: e.javaClass.simpleName))
+            }
             page.onSuccess { (msgs, p) ->
                 nextOffset = p.nextOffset
                 setMessages(mergeFresh(msgs, beforeHistory))
@@ -256,7 +266,7 @@ class ChatSession(
         }
         val body = conn.http.json("GET", "/api/sessions/${java.net.URLEncoder.encode(storedId, "UTF-8").replace("+", "%20")}/messages", q)
         val page = HistoryPage.parse(body, limit, offset)
-        return HistoryFold.fold(page.rows, offset) to page
+        return SentTitles.applied(HistoryFold.fold(page.rows, offset)) to page // [presence] a titled request keeps its title
     }
 
     /** Older history: one page above what is shown (spec 03 §5). */
@@ -288,9 +298,30 @@ class ChatSession(
         val liveTail = shown.filter {
             val addedOrUpdated = beforeHistory != null && beforeHistory[it.id] != it && it !in olderKept
             ((it.rowId == null && (it.pending || busy)) || addedOrUpdated) &&
-                it.id !in freshIds && (it.rowId == null || it.rowId !in freshRows) && !SideTaskRow.isSideRow(it)
+                it.id !in freshIds && (it.rowId == null || it.rowId !in freshRows) &&
+                !SideTaskRow.isSideRow(it) && !isLivePluginCard(it)
         }
-        return withSideRows(olderKept + fresh + liveTail)
+        return withSideRows(keepLivePluginCards(shown, olderKept + fresh + liveTail))
+    }
+
+    private fun isLivePluginCard(m: ChatMessage) = m.pluginCard != null && m.id.startsWith(PLUGIN_CARD_PREFIX)
+
+    /**
+     * [plugin-card] A card that arrived live and isn't in the page yet stays, after the message it followed (upstream
+     * `LiveChatSession+Sync` against `withoutStoredPluginCards`); once stored, the stored row stands for it.
+     */
+    private fun keepLivePluginCards(shown: List<ChatMessage>, merged: List<ChatMessage>): List<ChatMessage> {
+        if (shown.none(::isLivePluginCard)) return merged
+        fun key(c: net.sitekings.hermeshq.model.PluginCard) = "${c.pluginId}\u0000${c.cardId}"
+        val stored = merged.mapNotNull { m -> m.pluginCard?.takeIf { !isLivePluginCard(m) }?.let(::key) }.toSet()
+        val out = merged.toMutableList()
+        shown.forEachIndexed { i, card ->
+            if (!isLivePluginCard(card) || key(card.pluginCard!!) in stored || out.any { it.id == card.id }) return@forEachIndexed
+            val anchor = shown.subList(0, i).lastOrNull { prev -> out.any { it.id == prev.id } }
+            val at = anchor?.let { a -> out.indexOfFirst { it.id == a.id } + 1 } ?: out.size
+            out.add(at, card)
+        }
+        return out
     }
 
     private val sideScope: String get() = "${conn.http.account.key}|$profile|$storedId"
@@ -311,6 +342,15 @@ class ChatSession(
     private fun resumeParams() = buildJsonObject {
         put("session_id", storedId); put("cols", 96); put("source", "desktop")
         put("defer_history", true); put("omit_messages", true); put("profile", profile)
+    }
+
+    /**
+     * [screen] This chat's runtime id for a call made beside a send (Enable Screen Control's `file.attach`), resuming
+     * the chat when it has none; [fresh]: the id went stale (4001), resume again.
+     */
+    suspend fun runtimeForCall(fresh: Boolean = false): String {
+        if (fresh) runtimeId = null
+        return runtimeId ?: resume().str("session_id") ?: throw GatewayError("gateway-error", "Couldn't attach to this chat.")
     }
 
     private suspend fun resume(deferAttachment: Boolean = false): JsonObject {
@@ -466,6 +506,9 @@ class ChatSession(
     fun send(text: String, items: List<DraftAttachment> = emptyList(), mode: SendMode = SendMode.AUTO) {
         val t = text.trim()
         if (t.isEmpty() && items.isEmpty()) return
+        // [presence] A titled request whose title came back to the field (a refused send, or its queue row taken out to
+        // edit) and is sent again goes out as the request it stands for, in the main bot's chat only.
+        if (items.isEmpty() && profile == "default") SentTitles.prompt(forTitle = t)?.let { send(it, display = t); return }
         // A typed "/command" runs here instead of prompt.submit (spec 1x-menus §8).
         if (items.isEmpty() && mode != SendMode.QUEUE && SlashCatalog.matches(t)) { runSlash(t); return }
         if (busy || System.currentTimeMillis() < stopHeldUntil || (mode == SendMode.QUEUE && busy)) {
@@ -477,6 +520,9 @@ class ChatSession(
         if (parked && queue.isNotEmpty()) parked = false
         submit(t, queued = false, items)
     }
+
+    /** [presence] The words each queued send will send (not the titles the queue shows). */
+    val queuedPrompts: List<String> get() = queue.map { it.text }
 
     /**
      * [page-talk] A message whose bubble shows [display] while the bot gets [text] (upstream `send(_:display:)`): a
@@ -703,9 +749,14 @@ class ChatSession(
                 if (queued) put("queued", true)
                 extra?.forEach { (k, v) -> put(k, v) }
             }
+            val sendBegan = System.nanoTime()
             try {
-                return conn.call("prompt.submit", params, 1_800_000)
+                return conn.call("prompt.submit", params, 1_800_000).also {
+                    submittedAt = System.nanoTime()
+                    AppLog.trace("send") { PerfEvents.sendAnswered(rid, PerfEvents.ms(sendBegan), queued) }
+                }
             } catch (e: RpcException) {
+                AppLog.note("send", PerfEvents.sendAnswered(rid, PerfEvents.ms(sendBegan), queued, failure = "rpc-${e.code}"))
                 when {
                     (e.code == 4001 || (e.code == 4007 && e.message.contains("retry resume"))) && !resumed -> {
                         resumed = true; runtimeId = null
@@ -833,12 +884,24 @@ class ChatSession(
             "tool.generating" -> { generatingTool = e.payload.str("name"); publish() }
             "tool.start" -> onToolStart(e.payload)
             "tool.complete" -> onToolComplete(e.payload)
+            "plugin.card" -> onPluginCard(e.payload)
             "message.interim" -> onInterim(e.payload)
             "message.complete" -> onComplete(e.payload)
             "session.info" -> onInfo(e.payload)
             "status.update" -> onStatus(e.payload)
             "error" -> onError(e.payload)
         }
+    }
+
+    /** [plugin-card] A display-only card a plugin posted while the reply runs (`ctx.post_card` → `plugin.card`). */
+    private fun onPluginCard(p: JsonObject) {
+        flushDeltas()
+        val text = HistoryFold.textFromUnknown(p["text"]).trim()
+        val card = net.sitekings.hermeshq.model.PluginCard.parse(p) ?: return
+        if (text.isEmpty()) return
+        val id = "$PLUGIN_CARD_PREFIX${card.pluginId}-${card.cardId}"
+        if (messages.any { it.id == id || (it.pluginCard?.pluginId == card.pluginId && it.pluginCard.cardId == card.cardId) }) return
+        setMessages(messages + ChatMessage(id, Role.SYSTEM, listOf(Part.Text(text)), now(), serverRowSpan = 0, systemNotice = true, pluginCard = card))
     }
 
     private fun onStart() {
@@ -877,6 +940,10 @@ class ChatSession(
                 kind == "reasoning" && last is Part.Reasoning && last.open -> parts.dropLast(1) + last.copy(text = last.text + text)
                 else -> closeOpen(parts) + if (kind == "text") Part.Text(text, now(), open = true) else Part.Reasoning(text, open = true)
             }
+        }
+        if (!sawAssistantPayload) submittedAt?.let { at ->
+            submittedAt = null
+            AppLog.trace("turn") { PerfEvents.firstReply(runtimeId, PerfEvents.ms(at)) }
         }
         sawAssistantPayload = true; awaitingResponse = false
         publish()
@@ -1247,8 +1314,36 @@ class ChatSession(
     /** [recents] Told after a switch went through: the (provider, model) left and the one picked. */
     var onModelSwitched: ((before: Pair<String, String>, after: Pair<String, String>) -> Unit)? = null
 
-    /** `config.set model` on this chat's session (applies to this chat only); an expensive model asks first. */
-    suspend fun switchModel(model: String, provider: String, confirmed: Boolean = false): SwitchResult {
+    /** [model-presets] This gateway account's saved Reasoning and Fast per model; null leaves presets alone (tests). */
+    @Volatile var modelPrefs: net.sitekings.hermeshq.models.ModelPrefs? = null
+
+    /**
+     * `config.set model` on this chat's session (applies to this chat only); an expensive model asks first. Then, as
+     * upstream `ModelSwitcher.performSwitch`: the model's saved Reasoning (else the bot's own default) and, where the
+     * model has a Fast tier, its saved Fast are set again ([restorePreset]); a saved Fast with only a `-fast` sibling
+     * switches to the sibling.
+     */
+    suspend fun switchModel(model: String, provider: String, confirmed: Boolean = false, restorePreset: Boolean = true): SwitchResult {
+        val prefs = modelPrefs
+        val catalog = net.sitekings.hermeshq.models.ModelCatalogCache.cached(accountKey, profile)
+        val pickedProvider = provider.ifBlank { _state.value.model.provider }
+        val preset = prefs?.preset(pickedProvider, model) ?: net.sitekings.hermeshq.models.ModelPreset()
+        val target = if (prefs == null) model else net.sitekings.hermeshq.models.ModelPresets.switchTarget(catalog, pickedProvider, model, preset, restorePreset)
+        val result = sendSwitch(target, provider, confirmed)
+        if (result == SwitchResult.Done && restorePreset && prefs != null) {
+            val caps = net.sitekings.hermeshq.models.ModelPresets.capabilities(catalog, pickedProvider, target)
+            val default = if (caps?.reasoning == false || preset.effort != null) null else profileDefaultEffort()
+            val restore = net.sitekings.hermeshq.models.ModelPresets.restore(caps, preset, default)
+            if (restore.effort != null || restore.fast != null) {
+                if (!patchOption(pickedProvider, target, restore.effort, restore.fast)) {
+                    _state.value = _state.value.copy(notice = if (restore.effort != null) "Couldn’t change Thinking." else "Couldn’t change Fast.")
+                }
+            }
+        }
+        return result
+    }
+
+    private suspend fun sendSwitch(model: String, provider: String, confirmed: Boolean): SwitchResult {
         val label = ModelNames.pillLabel(model)
         val before = _state.value.model
         switching = true
@@ -1272,9 +1367,13 @@ class ChatSession(
                 SwitchResult.Done
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             val msg = (e as? GatewayError)?.friendly ?: e.message ?: "Couldn’t switch models."
             if (msg.contains("busy", ignoreCase = true)) {
-                _state.value = _state.value.copy(switchNotice = "$label will be used for your next message.")
+                _state.value = _state.value.copy(
+                    model = _state.value.model.copy(model = model, provider = provider.ifBlank { before.provider }),
+                    switchNotice = "$label will be used for your next message.",
+                )
                 onModelSwitched?.invoke(before.provider to before.model, provider.ifBlank { before.provider } to model)
                 SwitchResult.Done
             } else {
@@ -1284,13 +1383,61 @@ class ChatSession(
         } finally { switching = false }
     }
 
-    /** Thinking: `config.set reasoning`; shown at once, put back if the write fails. */
+    /**
+     * The bot's own reasoning default (`config.get reasoning` with no session: its config.yaml's effort), read once
+     * per gateway account and bot; null when it couldn't be read (the session's reasoning is then left as it is).
+     */
+    private suspend fun profileDefaultEffort(): String? {
+        net.sitekings.hermeshq.models.ModelPresets.profileEffort(accountKey, profile)?.let { return it }
+        if (!online) return null
+        val answer = runCatching {
+            conn.call("config.get", buildJsonObject { put("key", "reasoning"); put("profile", profile) }, 10_000)
+        }.getOrNull() ?: return null
+        val value = net.sitekings.hermeshq.models.ModelPresets.normalizeConfigEffort(answer.asObj()?.get("value")) ?: return null
+        net.sitekings.hermeshq.models.ModelPresets.storeProfileEffort(accountKey, profile, value)
+        return value
+    }
+
+    /**
+     * Saves the preset, paints the value, then `config.set` (upstream `patchOption`); a failure puts both back. Null
+     * [effort] or [fast] leaves that one alone.
+     */
+    private suspend fun patchOption(provider: String, model: String, effort: String?, fast: Boolean?): Boolean {
+        val prefs = modelPrefs?.takeIf { model.isNotBlank() }
+        val previous = _state.value.model
+        val oldPreset = prefs?.preset(provider, model)
+        prefs?.setPreset(provider, model, net.sitekings.hermeshq.models.ModelPreset(effort, fast))
+        _state.value = _state.value.copy(model = previous.copy(
+            reasoningEffort = effort ?: previous.reasoningEffort, fast = fast ?: previous.fast,
+        ))
+        return try {
+            if (effort != null) sessionCall("config.set", 15_000) { put("key", "reasoning"); put("value", effort) }
+            if (fast != null) sessionCall("config.set", 15_000) { put("key", "fast"); put("value", if (fast) "fast" else "normal") }
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (prefs != null && oldPreset != null) {
+                val now = prefs.preset(provider, model)
+                prefs.replacePreset(provider, model, net.sitekings.hermeshq.models.ModelPreset(
+                    if (effort != null) oldPreset.effort ?: previous.reasoningEffort.ifEmpty { null } else now.effort,
+                    if (fast != null) oldPreset.fast ?: previous.fast else now.fast,
+                ))
+            }
+            val cur = _state.value.model
+            _state.value = _state.value.copy(model = cur.copy(
+                reasoningEffort = if (effort != null) previous.reasoningEffort else cur.reasoningEffort,
+                fast = if (fast != null) previous.fast else cur.fast,
+            ))
+            false
+        }
+    }
+
+    /** Thinking: saved for the model in use, shown at once, then `config.set reasoning`; put back if the write fails. */
     suspend fun setReasoning(level: String): Boolean {
-        val before = _state.value.model
-        _state.value = _state.value.copy(model = before.copy(reasoningEffort = level))
-        return runCatching { sessionCall("config.set", 15_000) { put("key", "reasoning"); put("value", level) } }
-            .onFailure { _state.value = _state.value.copy(model = _state.value.model.copy(reasoningEffort = before.reasoningEffort), notice = "Couldn’t change Thinking.") }
-            .isSuccess
+        val m = _state.value.model
+        val ok = patchOption(m.provider, m.model, level, null)
+        if (!ok) _state.value = _state.value.copy(notice = "Couldn’t change Thinking.")
+        return ok
     }
 
     fun consumeSwitchNotice() { _state.value = _state.value.copy(switchNotice = null) }
@@ -1631,6 +1778,8 @@ class ChatSession(
         const val SILENCE_TIMEOUT = 45_000L
         const val QUEUE_DRAIN_FALLBACK = 1_500L
         const val SLASH_PREFIX = "slash-"
+        /** [plugin-card] A card that arrived live (`plugin.card`) until its stored row replaces it. */
+        const val PLUGIN_CARD_PREFIX = "plugin-card-"
         /** [page-talk] `prompt.submit`'s `display_kind` for a turn with no bubble. */
         const val HIDDEN_KIND = "hidden"
         /** [page-talk] A hidden send's queue card with no words of its own (upstream). */

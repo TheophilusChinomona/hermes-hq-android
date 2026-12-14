@@ -74,6 +74,8 @@ class AppModel(private val context: Context) {
     private var attachments: AttachmentCenter? = null
     /** [ui-prefs-sync] Model favourites, lists and presets shared with Hermes Desktop and Webapp, for the gateway in use. */
     private var uiPrefs: net.sitekings.hermeshq.models.UiPreferencesSync? = null
+    /** [sync] The settings and library documents every HQ device signed in to this gateway shares (upstream SyncHub). */
+    private var settingsSync: net.sitekings.hermeshq.sync.SettingsSyncHub? = null
 
     data class RosterState(val bots: List<Bot> = emptyList(), val loading: Boolean = true, val error: String? = null, val refreshedAt: Long = 0)
     private val _roster = MutableStateFlow(RosterState())
@@ -179,6 +181,7 @@ class AppModel(private val context: Context) {
     }
 
     init {
+        net.sitekings.hermeshq.settings.MainBotRequest.noteStandingTitles() // [presence]
         // Links held while signed out (or launching) are replayed once, after signing in.
         scope.launch {
             _phase.collect { p ->
@@ -386,6 +389,7 @@ class AppModel(private val context: Context) {
         if (foreground) syncService()
         conn.start()
         startUiPrefs(http)
+        settingsSync = net.sitekings.hermeshq.sync.SettingsSyncHub(context, http.account.key, net.sitekings.hermeshq.sync.SettingsSyncHub.transport(conn), scope)
         // [perf-log] Logs go to the gateway signed in to, through its own hermes-hq-push add-on, and nowhere else.
         net.sitekings.hermeshq.diagnostics.LogUploader.shared.setSender({ body ->
             conn.http.request("POST", net.sitekings.hermeshq.diagnostics.LogUploader.ROUTE, body = body, timeoutS = 30).status
@@ -447,11 +451,14 @@ class AppModel(private val context: Context) {
     private fun forgetModelPrefs(key: String) {
         net.sitekings.hermeshq.models.ModelPrefs.forget(context, key)
         net.sitekings.hermeshq.models.UiPreferencesSync.forget(context, key)
+        net.sitekings.hermeshq.sync.SettingsSyncHub.forget(context, key)
         net.sitekings.hermeshq.models.ModelCatalogCache.forget(key)
+        net.sitekings.hermeshq.models.ModelPresets.forget(key)
     }
 
     private fun endSession() {
         uiPrefs?.stop(); uiPrefs = null   // as upstream SyncHub.tearDown: leaving the app is what flushes
+        settingsSync?.stop(); settingsSync = null
         if (connection != null) net.sitekings.hermeshq.diagnostics.LogUploader.shared.setSender(null)
         sessionJobs.forEach { it.cancel() }; sessionJobs.clear()
         chats.values.forEach { it.close() }; chats.clear()
@@ -512,6 +519,7 @@ class AppModel(private val context: Context) {
         scope.launch {
             gatewayPool.release(key)
             cache.purge(key)
+            withContext(Dispatchers.IO) { roomCache.remove(key) }
             forgetModelPrefs(key)
             net.sitekings.hermeshq.diagnostics.LogUploader.shared.forget(key)
             val next = withContext(Dispatchers.IO) { vault.remove(key) }
@@ -528,6 +536,10 @@ class AppModel(private val context: Context) {
         val was = foreground
         foreground = true
         backgroundJob?.cancel()
+        // [perf-returns] The dial after a return says how long the app was away.
+        if (!was) backgroundAt?.let { at -> connection?.noteReturn(System.currentTimeMillis() - at) }
+        backgroundAt = null
+        if (!was) net.sitekings.hermeshq.settings.AppPrefs.get(context).launchCameToFront(connection?.http?.account?.key) // [restore]
         connection?.resume()
         switcher.appDidBecomeActive()   // [all-gateways]
         gatewayPool.setAppActive(true)
@@ -539,13 +551,17 @@ class AppModel(private val context: Context) {
     }
 
     private var backgroundJob: Job? = null
+    @Volatile private var backgroundAt: Long? = null
     fun onBackground() {
         foreground = false
+        backgroundAt = System.currentTimeMillis()
+        net.sitekings.hermeshq.settings.AppPrefs.get(context).launchWentToBackground() // [restore]
         // [all-gateways] Other gateways' sockets close as HQ leaves the screen (no service keeps them), and their news waits.
         switcher.appDidEnterBackground()
         gatewayPool.setAppActive(false)
         publishSessions()
         uiPrefs?.let { s -> scope.launch { s.flushNow() } }
+        settingsSync?.let { s -> scope.launch { s.flushNow() } }
         net.sitekings.hermeshq.diagnostics.LogUploader.shared.kick("background", force = true)
         backgroundJob?.cancel()
         backgroundJob = scope.launch {
@@ -625,7 +641,11 @@ class AppModel(private val context: Context) {
         makeRooms = { link, s, profiles ->
             net.sitekings.hermeshq.groups.HostedRooms({ m, p, t -> link.call(m, p, t) }, link.events, profiles, owner = { null }, s)
         },
+        // [all-gateways] Its room list from the last run, so a gateway not connected yet still shows its group chats.
+        cachedRooms = { roomCache.read(it.key) },
+        saveRooms = { a, rooms -> scope.launch(Dispatchers.IO) { roomCache.write(a.key, rooms) } },
     )
+    private val roomCache by lazy { net.sitekings.hermeshq.gateways.RoomListCache(context.filesDir) }
 
     init {
         switcher.currentKey = { currentKey }
@@ -814,6 +834,7 @@ class AppModel(private val context: Context) {
                 val bots = botFence.apply(parseRoster(full), issued)
                 _roster.value = RosterState(bots, loading = false, error = null, refreshedAt = System.currentTimeMillis())
                 writeRosterCache(conn.http.account, full.toString())
+                settingsSync?.rosterArrived(full)
                 photos.rowsArrived(bots, conn)
                 _unreadBots.value = unread.update(conn.http.account.key, bots, openChatKey)
             } catch (e: Exception) {
@@ -1178,6 +1199,7 @@ class AppModel(private val context: Context) {
         return chats.getOrPut(key) {
             ChatSession(storedId, profile, title, conn, cache, scope, attachments).also {
                 it.onModelSwitched = { before, after -> rememberModels(conn.http.account.key, profile, before, after) }
+                it.modelPrefs = net.sitekings.hermeshq.models.ModelPrefs.get(context, conn.http.account.key) // [model-presets]
                 it.open()
             }
         }

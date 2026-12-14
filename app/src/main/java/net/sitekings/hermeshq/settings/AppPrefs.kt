@@ -299,8 +299,34 @@ class AppPrefs private constructor(private val prefs: SharedPreferences) {
 
     /** The chat on show when the app last left the foreground (upstream `launchChat.chat.<account>`), as LaunchChat's line. */
     fun lastChat(account: String): String? = prefs.getString(accountKey("hq.launchChat.chat.", account), null)
-    fun setLastChat(account: String, line: String?) {
-        prefs.edit().apply { if (line == null) remove(accountKey("hq.launchChat.chat.", account)) else putString(accountKey("hq.launchChat.chat.", account), line) }.apply()
+    fun setLastChat(account: String, line: String?, foreground: Boolean = true) {
+        prefs.edit().apply {
+            if (line == null) remove(accountKey("hq.launchChat.chat.", account)) else putString(accountKey("hq.launchChat.chat.", account), line)
+            // [restore] While HQ is in front a chat on show also sets the "on screen" marker, which a trip to the background clears.
+            if (line != null && foreground) putString(LAUNCH_ON_SCREEN, accountKey("", account)) else remove(LAUNCH_ON_SCREEN)
+        }.apply()
+    }
+
+    /** [restore] Back in front with [account]'s chat still on show: the marker is set again. */
+    fun launchCameToFront(account: String?) {
+        if (account != null && lastChat(account) != null) prefs.edit().putString(LAUNCH_ON_SCREEN, accountKey("", account)).apply()
+    }
+
+    /** [restore] HQ left the foreground cleanly: no chat of this run counts as crashed any more. */
+    fun launchWentToBackground() { if (prefs.contains(LAUNCH_ON_SCREEN)) prefs.edit().remove(LAUNCH_ON_SCREEN).apply() }
+
+    /**
+     * [restore] First thing at a cold launch: a marker still set means the run before ended (a crash, or killed in front)
+     * with that account's chat on screen. Its remembered chat is dropped (it may crash again on the same data) and the
+     * marker cleared. True when it was [account]'s.
+     */
+    fun takeLaunchCrash(account: String): Boolean {
+        val marked = prefs.getString(LAUNCH_ON_SCREEN, null) ?: return false
+        prefs.edit().apply {
+            remove(LAUNCH_ON_SCREEN)
+            remove("hq.launchChat.chat.$marked")
+        }.commit()
+        return marked == accountKey("", account)
     }
 
     private val _tabOrder = MutableStateFlow(0)
@@ -372,6 +398,22 @@ class AppPrefs private constructor(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_SEND_ON_ENTER, on).apply()
     }
 
+    /** [sync] Settings from another device were written underneath: the synced ones are read again. */
+    internal fun reloadSynced() {
+        _themeMode.value = ThemeMode.from(prefs.getString(KEY_THEME, null))
+        _completionSound.value = prefs.getBoolean(KEY_COMPLETION_SOUND, true)
+        _completionSoundVariant.value = CompletionSoundVariant.from(prefs.getInt(KEY_COMPLETION_VARIANT, 1))
+        _attachmentLimitMb.value = clampAttachment(prefs.getInt(KEY_ATTACHMENT_MB, ATTACHMENT_DEFAULT_MB))
+        _reactions.value = prefs.getBoolean(KEY_REACTIONS, false)
+        _introSplash.value = prefs.getBoolean(KEY_INTRO_SPLASH, true)
+        _fileBrowser.value = prefs.getBoolean(KEY_FILE_BROWSER, false)
+        _toolCallStyle.value = ToolCallStyle.from(prefs.getString(KEY_TOOL_STYLE, null))
+        _toolCallsAfterReply.value = ToolCallsAfterReply.from(prefs.getString(KEY_TOOL_AFTER, null))
+        _fileChanges.value = FileChangesLook.from(prefs.getString(KEY_FILE_CHANGES, null))
+        _inAppTips.value = prefs.getBoolean(KEY_TIPS, true)
+        _newChatAsksProject.value = prefs.getBoolean(KEY_NEW_CHAT_PROJECT, true)
+    }
+
     companion object {
         private const val FILE = "hq_app_prefs"
         const val KEY_THEME = "hq.appearance"
@@ -408,6 +450,7 @@ class AppPrefs private constructor(private val prefs: SharedPreferences) {
 
         @Volatile private var instance: AppPrefs? = null
 
+        private const val LAUNCH_ON_SCREEN = "hq.launchChat.onScreen"
         fun get(context: Context): AppPrefs = instance ?: synchronized(this) {
             instance ?: AppPrefs(context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)).also { instance = it }
         }
