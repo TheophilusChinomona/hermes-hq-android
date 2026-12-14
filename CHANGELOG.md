@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.15] - 2026-12-13
+
 ### Added
 - More of live voice and Hermes Cloud, as on the iPhone. When a GPT-Live or Grok Live talk ends, what was said stays in
   the chat as one "Voice Chat · 4:12" line that opens on the words. A question your bot asks during a live talk is
