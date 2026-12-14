@@ -11,6 +11,8 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import net.sitekings.hermeshq.chat.Ask
+import net.sitekings.hermeshq.settings.Haptics
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.chat.ChatSession
@@ -80,6 +82,12 @@ object Talk {
         var lastOpen = true
         var replyFeed: Job? = null
         var level = 0.0
+        /** [voice record] Everything said with the live voice, both speakers: sent to the chat when the talk ends. */
+        val record = ArrayList<VoiceChatRecord.Turn>()
+        /** [voice questions] The bot's open question, and the one the live voice was last handed. */
+        var clarify: Ask.Clarify? = null
+        var voicedQuestion: String? = null
+        var lastWaiting: Boolean? = null
         val scope: String get() = "${chat.profile}/${chat.storedId}"
     }
 
@@ -221,8 +229,17 @@ object Talk {
         }
         c.requests?.let { rc ->
             c.jobs += main.launch {
-                rc.open.map { asks -> asks.any { it.sessionId == c.chat.runtimeId } }.distinctUntilChanged().collect { waiting ->
-                    if (live === c) send(TalkLoopInput.QuestionWaiting(waiting))
+                rc.open.collect { asks ->
+                    if (live !== c) return@collect
+                    val mine = asks.filter { it.sessionId == c.chat.runtimeId }
+                    c.clarify = mine.firstNotNullOfOrNull { it as? Ask.Clarify }
+                    checkQuestion(c)
+                    val waiting = mine.isNotEmpty()
+                    if (waiting == c.lastWaiting) return@collect
+                    c.lastWaiting = waiting
+                    // A live voice asks the bot's question itself and takes the answer by voice: no muting for that card.
+                    if (waiting && c.engine.isLive && c.clarify != null) return@collect
+                    send(TalkLoopInput.QuestionWaiting(waiting))
                 }
             }
         }
@@ -337,7 +354,7 @@ object Talk {
             TalkLoopEffect.StopSpeech -> { c.speech?.stop(); c.speech = null }
             TalkLoopEffect.ArmBarge -> c.capture.armBarge({ c.speech?.isPlaying == true }, c.config.bargeMultiplier, c.config.silenceMs)
             TalkLoopEffect.DisarmBarge -> c.capture.disarmBarge()
-            is TalkLoopEffect.Haptic -> Unit // the bar shows the problem line; Android plays no haptic here
+            is TalkLoopEffect.Haptic -> haptic(c, e.haptic)
             is TalkLoopEffect.Ended -> teardown(c, e.end)
         }
     }
@@ -391,6 +408,13 @@ object Talk {
             if (end != TalkEnd.Gone) c.liveState.unheardRequest?.let { resumes[c.scope] = LiveTalkResume(it, now()) }
         }
         c.transport?.let { t -> c.transport = null; closeTransport(t) }
+        // [voice record] The live voice's conversation goes into the chat, for the person and the bot: nothing for a
+        // chat that went away, or when the person said nothing. It never stops or steers a running reply.
+        if (end != TalkEnd.Gone) VoiceChatRecord.message(c.record, elapsed, c.state.stopPhrases)?.let { record ->
+            VoiceEvents.note("voice record sent: ${c.record.size} turns, ${record.length} chars")
+            c.chat.sendVoice(ChatSession.VoiceSend(shown = record, spoken = true, label = VoiceChatRecord.parse(record)?.title))
+        }
+        c.record.clear()
         c.speech?.stop(); c.speech = null
         c.capture.shutDown()
         routeCallback?.let { VoiceAudio.audioManager(c.context)?.unregisterAudioDeviceCallback(it) }
@@ -406,6 +430,11 @@ object Talk {
         }
         TalkService.stop(c.context)
         VoiceEvents.note("conversation ended (${endWords(end)}, ${elapsed.toLong()} s)")
+        when (end) { // as the iPhone: a pause is a warning, a stop an error
+            is TalkEnd.Paused -> Haptics.warning(c.context)
+            is TalkEnd.Stopped -> Haptics.error(c.context)
+            else -> Unit
+        }
         val notice = when (end) {
             is TalkEnd.Paused -> TalkDockState.pausedNotice(end.cause, c.name, end.detail)
             is TalkEnd.Stopped -> TalkDockState.stoppedNotice(end.title, end.message, end.detail)
@@ -521,7 +550,9 @@ object Talk {
     fun seedTurns(messages: List<ChatMessage>): List<LiveVoiceWire.Turn> = messages.takeLast(SEED_ROWS).mapNotNull { m ->
         if (m.systemNotice) return@mapNotNull null
         when (m.role) {
-            ChatMessage.Role.USER -> m.text.takeIf { it.isNotEmpty() }?.let { LiveVoiceWire.Turn(false, it) }
+            // [voice record] The next voice chat is told what was said, not the note written for the bot.
+            ChatMessage.Role.USER -> VoiceChatRecord.parse(m.text)?.let { LiveVoiceWire.Turn(false, VoiceChatRecord.seedText(it)) }
+                ?: m.text.takeIf { it.isNotEmpty() }?.let { LiveVoiceWire.Turn(false, it) }
             ChatMessage.Role.ASSISTANT -> {
                 if (m.pending || SilentWords.isSilent(m.text)) return@mapNotNull null
                 SpeechText.sanitizeForSpeech(m.text).takeIf { it.isNotEmpty() }?.let { LiveVoiceWire.Turn(true, it) }
@@ -625,6 +656,7 @@ object Talk {
             if (reason == GrokLiveWire.SETUP_TIMEOUT_REASON && live === c && !c.state.ended) {
                 c.state.problem = TalkDockState.problemLine(reason, "Using the standard voice instead")
                 c.state.problemDetail = TalkDockState.problemDetail(reason, "Using the standard voice instead", null)
+                Haptics.warning(c.context)
                 publish()
             }
         }
@@ -637,7 +669,10 @@ object Talk {
                     VoiceEvents.note("${c.engine.raw} start to ready: ${SystemClock.elapsedRealtime() - c.startedAt} ms")
                     sendLive(LiveTalkInput.SessionReady)
                 }
-                is LiveServerEvent.Transcript -> sendLive(LiveTalkInput.Transcript(event.fragment))
+                is LiveServerEvent.Transcript -> {
+                    VoiceChatRecord.add(event.fragment, c.record) // [voice record]
+                    sendLive(LiveTalkInput.Transcript(event.fragment))
+                }
                 is LiveServerEvent.Delegation -> sendLive(LiveTalkInput.Delegation(event.id))
                 is LiveServerEvent.AskAgent -> sendLive(LiveTalkInput.AskAgent(event.callId, event.request))
                 LiveServerEvent.BargeIn -> sendLive(LiveTalkInput.BargeIn)
@@ -680,12 +715,11 @@ object Talk {
             is LiveTalkEffect.Speak -> transport?.speak(e.delegationId, e.text)
             is LiveTalkEffect.Think -> transport?.think(e.delegationId, e.text)
             is LiveTalkEffect.Instruct -> transport?.instruct(e.text)
-            LiveTalkEffect.ConnectedChime -> chime()
-            // Android does not read a bot's question aloud yet: nothing feeds [LiveTalkInput.Question], so this never comes.
-            is LiveTalkEffect.AnswerQuestion -> Unit
+            LiveTalkEffect.ConnectedChime -> chime(c)
+            is LiveTalkEffect.AnswerQuestion -> answerQuestion(c, e.id, e.text)
             is LiveTalkEffect.SetMuted -> transport?.setMuted(e.muted)
             LiveTalkEffect.CloseSession -> Unit // teardown closes it, after the end is recorded
-            is LiveTalkEffect.Haptic -> Unit // the bar shows the problem line
+            is LiveTalkEffect.Haptic -> haptic(c, e.haptic)
             is LiveTalkEffect.Ended -> teardown(c, e.end)
             is LiveTalkEffect.FallBack -> fallBack(c, e.reason)
         }
@@ -696,12 +730,51 @@ object Talk {
         main.launch { t.close() }
     }
 
-    /** The live session is ready for the person to speak: a short tone on the conversation's stream. */
-    private fun chime() {
+    /**
+     * The live session is ready for the person to speak: the iPhone's own two-note chime (upstream VoiceConnectedChime,
+     * `voice-connected.wav`) on the conversation's voice stream, only while that conversation is still held.
+     */
+    private fun chime(c: Conversation) {
+        if (live !== c) return
         runCatching {
-            val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_VOICE_CALL, 40)
-            tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
-            handler.postDelayed({ tone.release() }, 400)
-        }
+            val player = android.media.MediaPlayer()
+            player.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            )
+            c.context.resources.openRawResourceFd(net.sitekings.hermeshq.R.raw.voice_connected).use { fd ->
+                player.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+            }
+            player.setOnCompletionListener { it.release() }
+            player.setOnErrorListener { mp, _, _ -> mp.release(); true }
+            player.prepare()
+            if (live === c) player.start() else player.release()
+        }.onFailure { VoiceEvents.note("connected chime not played") }
+    }
+
+    /** A warning or an error, felt (upstream `Haptics.play(kind == .error ? .error : .warning)`). */
+    private fun haptic(c: Conversation, kind: TalkHaptic) {
+        if (kind == TalkHaptic.ERROR) Haptics.error(c.context) else Haptics.warning(c.context)
+    }
+
+    /** [voice questions] The bot's open question, handed to a live voice once (and its going, once). */
+    private fun checkQuestion(c: Conversation) {
+        if (!c.engine.isLive || live !== c) return
+        val clarify = c.clarify?.takeIf { it.questions.isNotEmpty() }
+        val question = clarify?.let { VoiceQuestion(it.id, VoiceQuestionText.spoken(it.questions)) }
+        if (question?.id == c.voicedQuestion) return
+        c.voicedQuestion = question?.id
+        if (question != null) VoiceEvents.note("${c.engine.raw} asks the bot's question aloud")
+        sendLive(LiveTalkInput.Question(question))
+    }
+
+    /** [voice questions] What the person said, sent as the answer to each of the bot's questions. */
+    private fun answerQuestion(c: Conversation, id: String, said: String) {
+        val clarify = c.clarify?.takeIf { it.id == id } ?: return
+        val rc = c.requests ?: return
+        VoiceEvents.note("${c.engine.raw} answer to the bot's question: ${said.split(' ').size} words")
+        val answers = clarify.questions.map { VoiceQuestionText.answer(said, it) }
+        main.launch { if (!rc.answerClarify(clarify, answers)) VoiceEvents.note("spoken answer to a question not sent") }
     }
 }

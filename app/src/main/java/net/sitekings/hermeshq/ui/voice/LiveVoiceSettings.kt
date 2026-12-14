@@ -254,6 +254,44 @@ fun LiveVoiceSection(engine: TalkEngine, store: ConfigStore?, conn: GatewayConne
     }
 }
 
+/**
+ * [bot voices] Bot Info › Settings › Voice with a live engine (upstream BotVoicePage): the engine's voices for this bot
+ * only, written to its own config at once, so the next conversation may start with it.
+ */
+@Composable
+fun BotLiveVoicePage(botName: String, engine: TalkEngine, store: ConfigStore, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val state by store.state.collectAsState()
+    val playing by LiveVoiceSamples.playing.collectAsState()
+    val current = LiveVoices.current(engine, state.config)
+    LaunchedEffect(store) { store.load() }
+    DisposableEffect(store) { onDispose { LiveVoiceSamples.stop(); store.flush() } }
+    fun pick(voice: LiveVoice) {
+        LiveVoiceSamples.play(context, engine, voice.id)
+        val key = LiveVoices.key(engine) ?: return
+        if (current == voice.id) return
+        store.set(key, JsonPrimitive(voice.id))
+        store.flush() // now, not after the autosave's wait
+        VoiceEvents.note("${engine.raw} voice set to ${voice.id} for one bot (bot info)")
+    }
+    SettingsPage("Voice", onBack) {
+        val failed = state.phase as? ConfigStore.Phase.Failed
+        if (failed != null && state.config == null) item { FailureCard("Couldn’t load these settings. ${failed.message}", onRetry = { store.load(force = true) }) }
+        else if (state.config == null) item { LoadingRow() }
+        else item {
+            DividedGroup("${engine.title} Voice", LiveVoices.botFooter(botName)) {
+                LiveVoices.voices(engine).forEach { voice ->
+                    LiveVoiceRow(voice, selected = current == voice.id, playing = playing == LiveVoiceSamples.tag(engine, voice.id), enabled = true,
+                        onPick = { pick(voice) }, onHear = { LiveVoiceSamples.toggle(context, engine, voice.id) })
+                }
+                if (LiveVoices.voices(engine).none { it.id == current }) {
+                    RadioRow(LiveVoices.name(current, engine), selected = true, help = "Custom voice") {}
+                }
+            }
+        }
+    }
+}
+
 /** A voice: its name and feel (a tap picks it and plays its sample), and ▶ to hear it without picking. */
 @Composable
 private fun LiveVoiceRow(voice: LiveVoice, selected: Boolean, playing: Boolean, enabled: Boolean, onPick: () -> Unit, onHear: () -> Unit) {
@@ -291,6 +329,7 @@ fun ElevenLabsVoicePage(store: ConfigStore, list: suspend () -> List<LiveVoiceGa
     var phase by remember { mutableStateOf<ElevenLabsPhase>(ElevenLabsPhase.Loading) }
     LaunchedEffect(Unit) {
         phase = list()?.let { ElevenLabsPhase.Loaded(it) } ?: ElevenLabsPhase.Unavailable
+        (phase as? ElevenLabsPhase.Loaded)?.let { ElevenLabsVoiceNames.remember(it.voices) }
         VoiceEvents.note(if (phase is ElevenLabsPhase.Loaded) "ElevenLabs voices loaded" else "ElevenLabs voices unavailable")
     }
     fun commit() {
@@ -330,3 +369,17 @@ fun ElevenLabsVoicePage(store: ConfigStore, list: suspend () -> List<LiveVoiceGa
 }
 
 const val KEY_ELEVENLABS_VOICE = "tts.elevenlabs.voice_id"
+
+/**
+ * The ElevenLabs voices' names, kept for the process once the account's list was read (upstream
+ * `ElevenLabsVoices.shared.label(for:)`): Text to Speech's row shows the voice's name, not its id.
+ */
+object ElevenLabsVoiceNames {
+    private val names = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    val known: Boolean get() = names.isNotEmpty()
+
+    fun remember(voices: List<LiveVoiceGateway.Voice>) { voices.forEach { names[it.id] = it.label } }
+
+    /** "Not Set" when empty, else the voice's name, else its id (a custom voice). */
+    fun label(id: String): String = if (id.isEmpty()) "Not Set" else names[id] ?: id
+}

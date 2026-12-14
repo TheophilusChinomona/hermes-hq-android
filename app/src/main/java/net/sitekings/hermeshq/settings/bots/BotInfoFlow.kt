@@ -174,7 +174,12 @@ fun BotInfoFlow(
             val store = remember(conn, profile) { conn?.let { ConfigStore.over(SettingsApi(it, scopeQuery(profile)), scope) } }
             if (store != null) {
                 val state by store.state.collectAsState()
-                ConfigPageScreen("Voice", store, BotVoice.page(state.config), footer = BotVoice.footer(bot.name, bot.isDefault || profile == "default"), onBack = ::pop)
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val chosen by net.sitekings.hermeshq.voice.VoicePrefs.get(context).engine.collectAsState()
+                // [bot voices] The live engine's voices for this bot; for Standard, its own Text to Speech page.
+                val engine = net.sitekings.hermeshq.voice.LiveVoices.engine(chosen, state.config)
+                if (state.config != null && engine.isLive) net.sitekings.hermeshq.ui.voice.BotLiveVoicePage(bot.name, engine, store, onBack = ::pop)
+                else ConfigPageScreen("Voice", store, BotVoice.page(state.config), footer = BotVoice.footer(bot.name, bot.isDefault || profile == "default"), onBack = ::pop)
             } else SettingsPage("Voice", ::pop) { item { SectionFooter("Not connected to your gateway.") } }
         }
         BotRoute.Screen -> net.sitekings.hermeshq.screen.BotScreenPage(model.connection, profile, bot.name, onClose = ::pop)
@@ -378,8 +383,11 @@ private fun BotInfoPage(
                         run("Couldn’t Change the Alert") { model.setScreenNotice(bot, on) }
                     }
                 }
-                group("talk", header = "Talk", footer = BotVoice.footer(bot.name, isDefault)) {
-                    NavRow("Voice", BotVoice.value(botConfig), enabled = online) { open(BotRoute.Voice) }
+                group("talk", header = "Talk") {
+                    val chosenEngine by net.sitekings.hermeshq.voice.VoicePrefs.get(context).engine.collectAsState()
+                    NavRow("Voice", net.sitekings.hermeshq.voice.LiveVoices.botValue(chosenEngine, botConfig), enabled = online) {
+                        Haptics.selection(context); open(BotRoute.Voice)
+                    }
                 }
                 group("organize", header = "Organize", footer = if (online) null else "You can change this bot again once its gateway is back.") {
                     SwitchRow("Pinned", bot.meta.pinned, enabled = online) { on ->

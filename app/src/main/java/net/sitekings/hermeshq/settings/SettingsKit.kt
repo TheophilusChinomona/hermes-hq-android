@@ -148,6 +148,7 @@ object Haptics {
     fun selection(context: Context) = play(context, VibrationEffect.EFFECT_TICK)
     fun success(context: Context) = play(context, VibrationEffect.EFFECT_CLICK)
     fun error(context: Context) = play(context, VibrationEffect.EFFECT_DOUBLE_CLICK)
+    fun warning(context: Context) = play(context, VibrationEffect.EFFECT_HEAVY_CLICK)
 }
 
 /** A glass capsule with words (iOS bar buttons: Cancel, Save, Edit). [prominent] fills it with the tint. */

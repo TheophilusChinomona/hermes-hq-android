@@ -131,6 +131,9 @@ fun MessageRow(
     if (cards != null && m.id in cards.state.hiddenEchoes) return
     if (slashCommand != null) { SlashRow(slashCommand, m.text, onHold); return }
     if (net.sitekings.hermeshq.chat.SideTaskRow.isSideRow(m)) net.sitekings.hermeshq.chat.SideTaskRow.parse(m.text)?.let { SideResultRow(m, it); return }
+    // [voice record] A live voice chat's words: one line that opens on them; the bot's NO_REPLY to it is not drawn.
+    if (m.role == ChatMessage.Role.USER) net.sitekings.hermeshq.voice.VoiceChatRecord.parse(m.text)?.let { net.sitekings.hermeshq.ui.voice.VoiceRecordRow(m, it); return }
+    if (m.role == ChatMessage.Role.ASSISTANT && !m.pending && m.error == null && m.parts.all { it is Part.Text && net.sitekings.hermeshq.voice.SilentWords.isMarker(it.text) } && m.parts.isNotEmpty()) return
     if (m.systemNotice || m.role == ChatMessage.Role.SYSTEM) {
         Text(
             m.text, color = colors.secondaryText, fontSize = (13 * scale).sp, textAlign = TextAlign.Center,

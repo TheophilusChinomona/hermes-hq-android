@@ -99,9 +99,10 @@ object SessionLatestRules {
                 // A photo's own words, or "Photo" (the chat hides its generated question; upstream AttachmentSender).
                 if (hasImage(source)) raw = raw.trim().takeUnless { it.isEmpty() || it == DEFAULT_PHOTO_QUESTION } ?: "Photo"
                 if (taskSnapshot.containsMatchIn(raw.trim())) continue
+                if (net.sitekings.hermeshq.voice.VoiceChatRecord.isRecord(raw.trim())) continue // [voice record] its line is not a message to preview
             }
             val text = raw.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
-            if (text.isEmpty() || (role == "assistant" && silent.matches(text))) continue
+            if (text.isEmpty() || (role == "assistant" && (silent.matches(text) || net.sitekings.hermeshq.voice.SilentWords.isSilent(text)))) continue
             return (if (text.length > 200) text.take(200) else text) to role
         }
         return null

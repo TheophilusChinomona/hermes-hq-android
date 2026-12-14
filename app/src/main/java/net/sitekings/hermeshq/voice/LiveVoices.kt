@@ -122,5 +122,21 @@ object LiveVoices {
     fun keepOwnTitle(count: Int): String = if (count == 1) "Keep Its Own Voice" else "Keep Their Own Voices"
 
     /** Settings' footer under the list. */
+    /** Bot Info › Settings › Voice, under a bot's own live voices. */
+    fun botFooter(bot: String): String = "Heard the next time you talk with $bot. Your other bots keep their voices."
+
+    /** Bot Info's row for a bot Talk would use Standard with: its voice is its Text to Speech voice. */
+    const val STANDARD_VALUE = "Text to Speech"
+
+    /**
+     * Bot Info's Voice row: the voice's name with the engine Talk would start with here (this phone's choice, else the
+     * bot's own mode), or [STANDARD_VALUE]. Null until the bot's settings are read.
+     */
+    fun botValue(chosen: TalkEngine?, config: JsonElement?): String? {
+        if (config == null) return null
+        val engine = engine(chosen, config)
+        return if (engine.isLive) name(current(engine, config), engine) else STANDARD_VALUE
+    }
+
     const val SHARED_FOOTER = "Heard the next time you talk. A bot can have a voice of its own: Bot Info › Settings › Voice."
 }

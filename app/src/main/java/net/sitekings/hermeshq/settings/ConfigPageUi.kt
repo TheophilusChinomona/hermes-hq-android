@@ -33,6 +33,14 @@ fun ConfigPageScreen(
         return
     }
 
+    // The row names the chosen voice: the account's list is read once for the names when the page shows the field.
+    val showsElevenLabs = net.sitekings.hermeshq.ui.voice.KEY_ELEVENLABS_VOICE in page.keys
+    LaunchedEffect(showsElevenLabs, voices) {
+        if (showsElevenLabs && voices != null && !net.sitekings.hermeshq.ui.voice.ElevenLabsVoiceNames.known) {
+            voices()?.let { net.sitekings.hermeshq.ui.voice.ElevenLabsVoiceNames.remember(it) }
+        }
+    }
+
     SettingsPage(title, onBack) {
         item(key = "scope") { scopePicker() }
         configStatus(state, store)
@@ -77,7 +85,12 @@ fun ConfigFieldRow(field: ConfigField, store: ConfigStore, onEdit: () -> Unit) {
         FieldControl.Toggle -> SwitchRow(field.label, field.value.asBoolOrNull() == true, help = field.description) {
             store.set(field.key, JsonPrimitive(it))
         }
-        else -> NavRow(field.label, ConfigRenderer.summary(field), help = field.description, onClick = onEdit)
+        else -> {
+            val value = if (field.key == net.sitekings.hermeshq.ui.voice.KEY_ELEVENLABS_VOICE && store.elevenLabsVoices != null) {
+                net.sitekings.hermeshq.ui.voice.ElevenLabsVoiceNames.label(configText(field.value))
+            } else ConfigRenderer.summary(field)
+            NavRow(field.label, value, help = field.description, onClick = onEdit)
+        }
     }
 }
 
