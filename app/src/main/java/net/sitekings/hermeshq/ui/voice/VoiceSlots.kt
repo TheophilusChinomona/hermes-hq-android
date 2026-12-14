@@ -118,7 +118,7 @@ fun VoiceComposerFrame(voice: ChatVoice, composer: @Composable () -> Unit) {
     Column {
         // [live words] A held memo's words grow above the bar, so nothing moves under the finger on the mic.
         if (ui.scope == voice.scope && ui.gesture.phase == MemoPhase.HOLDING) ui.words?.let { words ->
-            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 76.dp, top = 4.dp)) {
+            Column(Modifier.weight(1f, fill = false).fillMaxWidth().padding(start = 12.dp, end = 76.dp, top = 4.dp)) {
                 Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp), 8.dp).padding(bottom = 6.dp)) { LiveWordsView(words) }
             }
         }

@@ -4,31 +4,32 @@ import net.sitekings.hermeshq.ui.kit.HQAlertButton
 import net.sitekings.hermeshq.ui.kit.HQAlertDialog
 import net.sitekings.hermeshq.ui.kit.HQSheet
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
@@ -39,10 +40,8 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -50,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +62,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -73,24 +75,18 @@ import androidx.compose.ui.unit.sp
 import net.sitekings.hermeshq.AppModel
 import net.sitekings.hermeshq.chat.ChatSession
 import net.sitekings.hermeshq.chat.ChatWorkspace
-import net.sitekings.hermeshq.chat.ModelNames
 import net.sitekings.hermeshq.chat.PromptLibrary
 import net.sitekings.hermeshq.model.Bot
 import net.sitekings.hermeshq.net.GatewayError
 import net.sitekings.hermeshq.ui.CodeBlock
-import net.sitekings.hermeshq.ui.kit.GlassCircleButton
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.glass
-import net.sitekings.hermeshq.ui.kit.tap
 
-/**
- * The chat's top bar (the owner's screenshots): ‹ with the unread count, the bot capsule (head, name, and the model
- * "✳ Opus 4.5" under it) whose tap opens the title menu, the ⋯ on the right, and the status pill under it.
- */
 /** The open chat's project under its title, as on the iPhone: the project's emoji, else a folder in its colour. */
 data class ChatProjectBadge(val name: String, val emoji: String? = null, val color: Color? = null)
 
+/** Floating chat identity, measured above the transcript rather than over it. */
 @Composable
 fun ChatHeader(
     title: String, model: String, head: (@Composable () -> Unit)?, unread: Int, onBack: () -> Unit,
@@ -103,78 +99,103 @@ fun ChatHeader(
     /** [pr-status] A coding chat's pull request: its state's mark before the title (upstream ChatChrome `nameText`). */
     pullRequest: net.sitekings.hermeshq.sessions.PrStatus? = null,
 ) {
-    var menu by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.height(44.dp).widthIn(min = 44.dp).glass(CircleShape).tap(onClick = onBack).padding(horizontal = if (unread > 0) 12.dp else 0.dp)
-                    .semantics { contentDescription = if (unread > 0) "Back, $unread unread" else "Back" },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(if (unread > 0) 20.dp else 44.dp), Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, null, tint = HQColors.label, modifier = Modifier.size(20.dp).padding(start = 4.dp))
-                }
-                if (unread > 0) Text(if (unread > 99) "99+" else unread.toString(), style = HQType.headline, color = HQColors.label)
-            }
-            Box(Modifier.weight(1f), Alignment.Center) {
-                Box {
-                    // The iPhone's capsule (ChatTitleView): 44 tall, at most two thirds of the screen (300 cap), the title
-                    // 15 medium over a 12 line, centred; the bot's face only in its own chat, a thread or a group. The
-                    // words follow the system text size up to a little larger, as the iPhone caps its bar.
-                    val density = LocalDensity.current
-                    val grow = minOf(density.fontScale, 1.1f) / density.fontScale
-                    val titleStyle = HQType.headline.copy(fontSize = (15 * grow).sp, lineHeight = (18 * grow).sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp)
-                    val lineStyle = HQType.caption1.copy(fontSize = (12 * grow).sp, lineHeight = (15 * grow).sp, color = HQColors.label2)
-                    val maxWidth = minOf(LocalConfiguration.current.screenWidthDp * 0.66f, 300f).dp
-                    Row(
-                        Modifier.height(44.dp).widthIn(max = maxWidth).glass(CircleShape).tap(onClick = { menu = true })
-                            .padding(start = if (head != null) 8.dp else 16.dp, end = 16.dp)
-                            .semantics { contentDescription = listOfNotNull(title, pullRequest?.let { "Pull request ${it.label}" }, project?.let { "Project: ${it.name}" }, subtitle, model.ifEmpty { null }).joinToString(", ") },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (head != null) {
-                            head()
-                            Spacer(Modifier.width(9.dp))
-                        }
-                        Column(horizontalAlignment = if (head != null) Alignment.Start else Alignment.CenterHorizontally) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (pullRequest != null) {
-                                    net.sitekings.hermeshq.ui.sessions.PrGlyph(pullRequest.state, (12 * grow).dp)
-                                    Spacer(Modifier.width(4.dp))
-                                }
-                                Text(title, style = titleStyle, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            val lead = project?.name ?: subtitle?.takeIf { it.isNotBlank() }
-                            if (lead != null || model.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (project != null) {
-                                    if (!project.emoji.isNullOrEmpty()) Text(project.emoji + "\u2009", style = lineStyle)
-                                    else {
-                                        Icon(Icons.Rounded.Folder, null, tint = project.color ?: HQColors.label2, modifier = Modifier.size((11 * grow).dp))
-                                        Spacer(Modifier.width(3.dp))
-                                    }
-                                }
-                                // The project or bot gives way first; the separator and the model always show.
-                                if (lead != null) Text(lead, style = lineStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                if (lead != null && model.isNotEmpty()) Text(" · ", style = lineStyle, maxLines = 1)
-                                if (model.isNotEmpty()) {
-                                    Icon(Icons.Rounded.AutoAwesome, null, tint = HQColors.label2, modifier = Modifier.size((10 * grow).dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(model, style = lineStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 124.dp))
-                                }
-                            }
-                        }
-                    }
-                    titleMenu(menu) { menu = false }
-                }
-            }
-            more()
-        }
+    val sheets = LocalChatSheets.current
+    var menu by remember(sheets, if (sheets == null) title else null) { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ChatHeaderSlots(
+            back = { ChatHeaderBack(unread, onBack) },
+            identity = {
+                ChatIdentity(title, model, head, project, subtitle, pullRequest) { menu = true }
+                titleMenu(menu) { menu = false }
+            },
+            more = { key(sheets) { more() } },
+        )
         if (!status.isNullOrBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(
                 status, style = HQType.footnote, color = statusColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.glass(CircleShape, 2.dp).padding(horizontal = 12.dp, vertical = 3.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun ChatHeaderBack(unread: Int, onBack: () -> Unit) {
+    Row(
+        Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).chatChromePlate()
+            .clickable(role = Role.Button, onClick = onBack)
+            .semantics { contentDescription = if (unread > 0) "Back, $unread unread" else "Back" }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, null, tint = HQColors.label, modifier = Modifier.size(20.dp))
+        if (unread > 0) {
+            Spacer(Modifier.width(2.dp))
+            Text(if (unread > 99) "99+" else unread.toString(), style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold),
+                color = HQColors.label, maxLines = 1, overflow = TextOverflow.Clip, modifier = Modifier.clearAndSetSemantics {})
+        }
+    }
+}
+
+@Composable
+private fun ChatIdentity(
+    title: String, model: String, head: (@Composable () -> Unit)?, project: ChatProjectBadge?, subtitle: String?,
+    pullRequest: net.sitekings.hermeshq.sessions.PrStatus?, onOpen: () -> Unit,
+) {
+    val lead = project?.name ?: subtitle?.takeIf { it.isNotBlank() }
+    val modelName = model.takeIf { it.isNotBlank() }
+    val description = listOfNotNull(title, pullRequest?.let { "Pull request ${it.label}" },
+        project?.let { "Project: ${it.name}" } ?: lead, modelName).joinToString(", ")
+    val lineStyle = HQType.caption1.copy(color = HQColors.label2)
+    Box(
+        Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).chatChromePlate()
+            .clickable(role = Role.Button, onClickLabel = "Open chat identity menu", onClick = onOpen)
+            .semantics { contentDescription = description }
+            .padding(start = if (head != null) 8.dp else 12.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
+            if (head != null) {
+                head()
+                Spacer(Modifier.width(6.dp))
+            }
+            Column(Modifier.weight(1f, fill = false), horizontalAlignment = if (head != null) Alignment.Start else Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (pullRequest != null) {
+                        net.sitekings.hermeshq.ui.sessions.PrGlyph(pullRequest.state, 12.dp)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(title, style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (lead != null || modelName != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (lead != null) Row(
+                        Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (project != null && project.emoji.isNullOrEmpty()) {
+                            Icon(Icons.Rounded.Folder, null, tint = project.color ?: HQColors.label2, modifier = Modifier.size(11.dp))
+                            Spacer(Modifier.width(3.dp))
+                        }
+                        val marker = project?.emoji?.takeIf { it.isNotEmpty() }?.let { "$it " }.orEmpty()
+                        Text(marker + lead, style = lineStyle, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                    if (modelName != null) {
+                        if (lead != null) Text(" · ", style = lineStyle, maxLines = 1)
+                        Icon(Icons.Rounded.AutoAwesome, null, tint = HQColors.label2, modifier = Modifier.size(10.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(modelName, style = lineStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = if (lead != null) Modifier.weight(1f, fill = false) else Modifier)
+                    }
+                }
+            }
         }
     }
 }

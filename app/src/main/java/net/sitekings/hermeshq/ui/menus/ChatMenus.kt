@@ -13,7 +13,6 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.MarkChatRead
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -21,7 +20,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Send
@@ -31,6 +29,7 @@ import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,10 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.sitekings.hermeshq.AppModel
 import net.sitekings.hermeshq.actions.ActionError
 import net.sitekings.hermeshq.actions.ChatRef
+import net.sitekings.hermeshq.actions.ConnectionTransport
+import net.sitekings.hermeshq.actions.SessionWrite
 import net.sitekings.hermeshq.actions.TranscriptText
 import net.sitekings.hermeshq.actions.deleteSession
 import net.sitekings.hermeshq.actions.hideSession
@@ -58,7 +60,9 @@ import net.sitekings.hermeshq.model.ChatMessage
 import net.sitekings.hermeshq.model.SessionRow
 import net.sitekings.hermeshq.net.GatewayConnection
 import net.sitekings.hermeshq.ui.attachments.MediaIntents
+import net.sitekings.hermeshq.ui.chat.ChatOverflowMenu
 import net.sitekings.hermeshq.ui.chat.ChatSheets
+import net.sitekings.hermeshq.ui.chat.GlassMenu
 import net.sitekings.hermeshq.ui.chat.LocalChatSheets
 import net.sitekings.hermeshq.ui.chat.LocalChatSlots
 import net.sitekings.hermeshq.ui.kit.HQAlertButton
@@ -69,7 +73,6 @@ import net.sitekings.hermeshq.ui.kit.HQMenuHeader
 import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQMenuTile
 import net.sitekings.hermeshq.ui.kit.HQMenuTiles
-import net.sitekings.hermeshq.ui.kit.HQSubmenu
 import net.sitekings.hermeshq.chat.ModelPricesModel
 import net.sitekings.hermeshq.chat.ModelsDevCache
 import net.sitekings.hermeshq.chat.UsageLimitsModel
@@ -82,15 +85,12 @@ import java.io.File
 /** The open chat's bot name, for the hold menu's title ("Otto · 9:14 AM"). */
 val LocalBotName = staticCompositionLocalOf { "Hermes" }
 
-/** The ⋯'s rows (upstream `ChatMenuModel` + `ChatMenus.compactElements`): ids for the tiles and More ›. */
+/** Chat actions shared by the quick tiles and the menu rows. */
 private enum class More { FIND, PIN, ARCHIVE, SHARE, INFO, UNREAD, FILES, CHANGES, BRANCH, EXPORT, DELETE }
 
 /**
- * The chat's ⋯ (spec 1x §4.1, iPhone compact layout since 2026-11-15, the owner's screenshots): three tiles — Find · Pin
- * · Archive, with Share and Info filling a gap (a bot's own chat: Find · Pin · Share); New Chat, Prompts, the voice and
- * browser rows other features add ([LocalChatSlots]), Chats with <bot> in a bot's own chat, Rename…; then More › opening
- * in place: Mark as Unread, Share and Info when not tiles; Files, Changes, Branch in New Chat, Export Chat…; Delete Chat
- * last, in red. A bot's own chat offers no Rename, Archive or Delete. Writes are off while the gateway can't be reached.
+ * The chat's ⋯: Find · Pin · Share above the main rows, with less frequent actions on the More page.
+ * A bot's own chat offers no Rename, Archive or Delete. Writes are off while the gateway can't be reached.
  */
 @Composable
 fun ChatMoreMenu(
@@ -106,15 +106,31 @@ fun ChatMoreMenu(
     val sessions by model.sessions.collectAsState()
     val link by (model.connection?.link ?: remember { MutableStateFlow<GatewayConnection.Link>(GatewayConnection.Link.Connecting) }).collectAsState()
     val botName = LocalBotName.current
-    var open by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
-    // A chat the Sessions list doesn't hold (a bot's own chat is hidden there) keeps what this screen last wrote.
-    var own by remember(ref) { mutableStateOf(Triple(false, false, false)) }
-    val row: SessionRow? = sessions.rows.firstOrNull { it.profile == ref.profile && it.id == ref.id }
-    val pinned = row?.pinned ?: own.first
-    val unread = row?.unread ?: own.second
-    val archived = row?.archived ?: own.third
+    var open by remember(chat, ref) { mutableStateOf(false) }
+    var renaming by remember(chat, ref) { mutableStateOf(false) }
+    val conn = chat.voiceConnection
+    val currentGateway = model.connection === conn
+    var ownUnread by remember(chat, ref) { mutableStateOf(false) }
+    var ownArchived by remember(chat, ref) { mutableStateOf(false) }
+    var hiddenPinned by remember(conn, ref) { mutableStateOf<Boolean?>(null) }
+    val row: SessionRow? = sessions.rows.firstOrNull { currentGateway && it.profile == ref.profile && it.id == ref.id }
+    val pinState = row?.pinned ?: hiddenPinned
+    val pinned = pinState == true
+    val unread = row?.unread ?: ownUnread
+    val archived = row?.archived ?: ownArchived
     val offline = link != GatewayConnection.Link.Ready
+    val readHiddenPin = open && currentGateway && !offline && row == null && hiddenPinned == null
+    LaunchedEffect(conn, ref, readHiddenPin) {
+        if (readHiddenPin) {
+            try {
+                hiddenPinned = SessionWrite.readPinned(ConnectionTransport(conn), ref)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Leave Pin disabled if the stored state is unknown; reopening the menu retries the read.
+            }
+        }
+    }
     val empty = state.messages.none { it.role != ChatMessage.Role.SYSTEM && !it.systemNotice && it.parts.isNotEmpty() }
     val bot = model.botFor(ref.profile)
 
@@ -131,14 +147,16 @@ fun ChatMoreMenu(
             More.FIND -> sheets?.finding = true
             More.INFO -> sheets?.info = true
             More.SHARE -> share()
-            More.PIN -> ui.run(if (pinned) "Couldn’t Unpin Chat" else "Couldn’t Pin Chat") {
-                model.setSessionPinned(ref, !pinned); own = own.copy(first = !pinned)
+            More.PIN -> if (pinState != null) ui.run(if (pinned) "Couldn’t Unpin Chat" else "Couldn’t Pin Chat", once = "pin:${chat.draftKey}") {
+                if (model.connection !== conn) throw ActionError("This chat’s gateway is no longer selected.")
+                model.setSessionPinned(ref, !pinned)
+                hiddenPinned = !pinned
             }
             More.UNREAD -> ui.run(if (unread) "Couldn’t Mark as Read" else "Couldn’t Mark as Unread") {
-                model.setSessionUnread(ref, !unread); own = own.copy(second = !unread)
+                model.setSessionUnread(ref, !unread); ownUnread = !unread
             }
             More.ARCHIVE -> if (archived) {
-                ui.run("Couldn’t Unarchive Chat") { model.setSessionArchived(ref, false, row); own = own.copy(third = false) }
+                ui.run("Couldn’t Unarchive Chat") { model.setSessionArchived(ref, false, row); ownArchived = false }
             } else {
                 ui.run("Couldn’t Archive Chat") {
                     model.setSessionArchived(ref, true)
@@ -170,27 +188,12 @@ fun ChatMoreMenu(
         }
     }
 
-    // Tiles by use: Find · Pin · Archive, then Share and Info fill a gap.
-    val offered = buildList {
-        if (!empty) add(More.FIND)
-        add(More.PIN)
-        if (!botChat) add(More.ARCHIVE)
-        if (!empty) add(More.SHARE)
-        add(More.INFO)
-    }
-    val tiles = offered.take(3)
-    Box {
-        net.sitekings.hermeshq.ui.kit.GlassCircleButton(Icons.Rounded.MoreHoriz, "Chat Actions", onClick = { open = true })
-        HQMenu(expanded = open, onDismissRequest = { open = false }) {
-            HQMenuTiles(tiles.map { t ->
-                when (t) {
-                    More.FIND -> HQMenuTile("Find", Icons.Rounded.Search) { perform(t) }
-                    More.PIN -> HQMenuTile(if (pinned) "Unpin" else "Pin", Icons.Outlined.PushPin, disabled = offline) { perform(t) }
-                    More.ARCHIVE -> HQMenuTile(if (archived) "Unarchive" else "Archive", if (archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, disabled = offline) { perform(t) }
-                    More.SHARE -> HQMenuTile("Share", Icons.Rounded.Share) { perform(t) }
-                    else -> HQMenuTile("Info", Icons.Outlined.Info) { perform(t) }
-                }
-            })
+    ChatOverflowMenu(
+        expanded = open, onOpen = { open = true }, onDismiss = { open = false }, pinned = pinned, pinEnabled = currentGateway && !offline && pinState != null,
+        onFind = if (!empty && sheets != null) ({ perform(More.FIND) }) else null,
+        onTogglePin = { perform(More.PIN) },
+        onShare = if (!empty) ({ perform(More.SHARE) }) else null,
+        rows = {
             HQMenuItem("New Chat", Icons.Outlined.Edit, enabled = !(bot == null || offline)) {
                 open = false
                 ui.run("Couldn’t Start a New Chat", once = "new:" + ref.profile) {
@@ -207,24 +210,25 @@ fun ChatMoreMenu(
             slots.moreMenuItems(chat).forEach { extra -> HQMenuItem(extra.title, extra.icon, enabled = !extra.disabled) { open = false; extra.onClick() } }
             if (botChat) HQMenuItem("Chats with $botName", Icons.Outlined.Forum) { open = false; sheets?.botChats = true }
             if (!botChat) HQMenuItem("Rename…", Icons.Rounded.EditNote, enabled = !offline) { open = false; renaming = true }
-            HQSubmenu("More", Icons.Rounded.MoreHoriz) {
-                if (!empty || unread) HQMenuItem(if (unread) "Mark as Read" else "Mark as Unread", if (unread) Icons.Outlined.MarkChatRead else Icons.Outlined.MarkChatUnread, enabled = !offline) { perform(More.UNREAD) }
-                if (More.SHARE !in tiles && !empty) HQMenuItem("Share", Icons.Rounded.Share) { perform(More.SHARE) }
-                if (More.INFO !in tiles) HQMenuItem("Info", Icons.Outlined.Info) { perform(More.INFO) }
-                HQMenuDivider()
-                HQMenuItem("Files", Icons.Outlined.Folder) { perform(More.FILES) }
-                HQMenuItem("Changes", Icons.Rounded.Difference) { perform(More.CHANGES) }
-                if (!empty) {
-                    HQMenuItem("Branch in New Chat", Icons.Rounded.AccountTree, enabled = !offline) { perform(More.BRANCH) }
-                    HQMenuItem("Export Chat…", Icons.Rounded.Download, enabled = !offline) { perform(More.EXPORT) }
-                }
-                if (!botChat) {
-                    HQMenuDivider()
-                    HQMenuItem("Delete Chat", Icons.Outlined.Delete, destructive = true, enabled = !offline) { perform(More.DELETE) }
-                }
+            if (!botChat) {
+                HQMenuItem(if (archived) "Unarchive" else "Archive", if (archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, enabled = !offline) { perform(More.ARCHIVE) }
             }
-        }
-    }
+            HQMenuItem("Info", Icons.Outlined.Info) { perform(More.INFO) }
+        },
+        moreRows = {
+            if (!empty || unread) HQMenuItem(if (unread) "Mark as Read" else "Mark as Unread", if (unread) Icons.Outlined.MarkChatRead else Icons.Outlined.MarkChatUnread, enabled = !offline) { perform(More.UNREAD) }
+            HQMenuItem("Files", Icons.Outlined.Folder) { perform(More.FILES) }
+            HQMenuItem("Changes", Icons.Rounded.Difference) { perform(More.CHANGES) }
+            if (!empty) {
+                HQMenuItem("Branch in New Chat", Icons.Rounded.AccountTree, enabled = !offline) { perform(More.BRANCH) }
+                HQMenuItem("Export Chat…", Icons.Rounded.Download, enabled = !offline) { perform(More.EXPORT) }
+            }
+            if (!botChat) {
+                HQMenuDivider()
+                HQMenuItem("Delete Chat", Icons.Outlined.Delete, destructive = true, enabled = !offline) { perform(More.DELETE) }
+            }
+        },
+    )
     if (renaming) RenameDialog(row?.title?.trim() ?: title, onDismiss = { renaming = false }) { typed ->
         val before = title
         onTitle(typed.ifEmpty { "Untitled Chat" })
@@ -245,7 +249,7 @@ fun ChatMoreMenu(
  */
 @Composable
 fun ChatTitleMenu(expanded: Boolean, onDismiss: () -> Unit, botName: String, sheets: ChatSheets) {
-    HQMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    GlassMenu(expanded = expanded, onDismiss = onDismiss, centered = true) {
         HQMenuItem("All Models…", Icons.Rounded.Search) { onDismiss(); sheets.models = true }
         HQMenuDivider()
         HQMenuItem("Chats with $botName", Icons.Outlined.ChatBubbleOutline) { onDismiss(); sheets.botChats = true }

@@ -324,13 +324,15 @@ fun ThreadsSheet(threads: List<ChatThread>, onOpen: (ChatThread) -> Unit, onDism
 
 /** Over the message field: the next send starts a thread under this message. */
 @Composable
-fun ThreadBanner(m: ChatMessage, onCancel: () -> Unit) {
+fun ThreadBanner(m: ChatMessage, onCancel: () -> Unit, hasAttachments: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.AutoMirrored.Rounded.Reply, null, tint = HQColors.tint, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f)) {
             Text("Reply in Thread", style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint)
-            Text(net.sitekings.hermeshq.chat.ThreadSeed.words(m).lineSequence().firstOrNull().orEmpty(), style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val detail = if (hasAttachments) "Remove attachments or cancel to send them here."
+                else net.sitekings.hermeshq.chat.ThreadSeed.words(m).lineSequence().firstOrNull().orEmpty()
+            Text(detail, style = HQType.footnote, color = HQColors.label2, maxLines = if (hasAttachments) 2 else 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCancel).semantics { contentDescription = "Cancel Thread" }, Alignment.Center) {
             Icon(Icons.Rounded.Close, null, tint = HQColors.label2, modifier = Modifier.size(16.dp))

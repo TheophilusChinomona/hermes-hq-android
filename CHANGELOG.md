@@ -7,6 +7,11 @@ Release flow: bump `hqVersionName` in `gradle.properties`, move the `Unreleased`
 version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
+### Changed
+- Refined the floating chat header and composer, with a centered title, quick access to Find, Pin and Share, and clearer message and send controls.
+
+### Fixed
+- Kept the composer reachable above the keyboard, made voice memo recording accessible to TalkBack, prevented attachments from being left behind by Reply in Thread, and restored the saved pin state when reopening a bot chat.
 
 ## [0.4.20] - 2026-12-13
 
