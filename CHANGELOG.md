@@ -8,6 +8,9 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Update Hermes from each gateway's row in Settings › Gateways and from a Nous agent's page, Enable Screen Control on a bot's screen, Share Logs in Diagnostics, connection timings in performance logs, other gateways' group chats listed before they connect, and Reopen Last Chat skips a chat that was on screen when HQ last closed unexpectedly.
+
 ## [0.4.22] - 2026-12-14
 
 ### Fixed
