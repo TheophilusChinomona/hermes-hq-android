@@ -9,7 +9,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -266,6 +269,7 @@ class AppModel(private val context: Context) {
         scope.launch {
             val saved = withContext(Dispatchers.IO) { vault.load() }
             _accounts.value = saved.accounts
+            switcher.start()
             val current = saved.currentAccount
             when {
                 current == null -> _phase.value = Phase.SignedOut()
@@ -362,6 +366,10 @@ class AppModel(private val context: Context) {
         photos.use(http.account.key)
         alerts.reset()
         _phase.value = Phase.SignedIn(http.account)
+        switchingTo = null
+        switcher.switched(http.account.key)
+        gatewayPool.clearAuthPark(http.account.key)
+        reconcileGateways()
         if (foreground) syncService()
         conn.start()
         sessionJobs += scope.launch { conn.readyCount.collect { if (it > 0) { refreshRoster(); refreshSessions() } } }
@@ -433,9 +441,16 @@ class AppModel(private val context: Context) {
 
     fun switchTo(account: GatewayAccount) {
         scope.launch {
-            withContext(Dispatchers.IO) { vault.setCurrent(account.key) }
+            // [all-gateways] The gateway's pooled socket and reads end first, and its freshest saved sign-in is used (a
+            // parked gateway's reads may have renewed it meanwhile), so two clients never hold one account at once.
+            switchingTo = account.key
+            gatewayPool.release(account.key)
+            val fresh = withContext(Dispatchers.IO) {
+                vault.setCurrent(account.key)
+                vault.load().accounts.firstOrNull { it.key == account.key }
+            } ?: account
             endSession()
-            if (account.signedIn) restore(account) else _phase.value = Phase.SignedOut(account)
+            if (fresh.signedIn) restore(fresh) else { switchingTo = null; _phase.value = Phase.SignedOut(fresh) }
         }
     }
 
@@ -453,6 +468,7 @@ class AppModel(private val context: Context) {
     fun removeAccount(key: String) {
         if (connection?.http?.account?.key == key) { signOut(); return }
         scope.launch {
+            gatewayPool.release(key)
             cache.purge(key)
             val next = withContext(Dispatchers.IO) { vault.remove(key) }
             _accounts.value = next.accounts
@@ -469,6 +485,8 @@ class AppModel(private val context: Context) {
         foreground = true
         backgroundJob?.cancel()
         connection?.resume()
+        switcher.appDidBecomeActive()   // [all-gateways]
+        gatewayPool.setAppActive(true)
         if (_phase.value is Phase.SignedIn) syncService()
         // [refresh] Back in front: the lists catch up at once (another device may have read or answered meanwhile).
         if (!was && connection != null) { refreshSessions(); refreshRoster(); sessionsCenterOrNull()?.sessionsChanged() }
@@ -478,12 +496,158 @@ class AppModel(private val context: Context) {
     private var backgroundJob: Job? = null
     fun onBackground() {
         foreground = false
+        // [all-gateways] Other gateways' sockets close as HQ leaves the screen (no service keeps them), and their news waits.
+        switcher.appDidEnterBackground()
+        gatewayPool.setAppActive(false)
         publishSessions()
         backgroundJob?.cancel()
         backgroundJob = scope.launch {
             delay(25_000) // grace period (spec 01 §13.7)
             if (!foreground && !alertPrefs.keepConnected.value && chats.values.none { it.state.value.busy }) connection?.pause()
         }
+    }
+
+    // ---- [all-gateways] Other saved gateways: their news, All Gateways Together ---------------------------------
+
+    val gatewayPrefs = net.sitekings.hermeshq.gateways.GatewayPrefs.get(context)
+
+    /** A bot picked in the merged list on another gateway, opened once the switch to it lands (never on any other gateway). */
+    data class PendingBot(val accountKey: String, val profile: String)
+    val pendingBot = MutableStateFlow<PendingBot?>(null)
+
+    /** The gateway a switch is going to, until it lands (the pool and the news check treat it as the one in use). */
+    @Volatile private var switchingTo: String? = null
+    private val currentKey: String? get() = switchingTo ?: (_phase.value as? Phase.SignedIn)?.account?.key
+
+    /** One writer for parked gateways' renewals, in the order they happen. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val secondaryWrites = Dispatchers.IO.limitedParallelism(1)
+
+    /**
+     * A client for a saved gateway that isn't in use, made from its own saved sign-in exactly as the gateway in use is
+     * (its own cookie jar or bearer, its own renewal, a refusal ends its session). A renewal or refusal is saved only while
+     * the saved copy is still the one this client started from: a newer sign-in, or the gateway in use, owns it otherwise.
+     */
+    internal fun secondaryHttp(account: GatewayAccount): GatewayHttp {
+        var base = account
+        return GatewayHttp(
+            account,
+            onAccountChanged = { a ->
+                scope.launch(secondaryWrites) {
+                    val next = vault.update { s ->
+                        val saved = s.accounts.firstOrNull { it.key == a.key }
+                        if (saved != base || connection?.http?.account?.key == a.key) s
+                        else { base = a; s.copy(accounts = s.accounts.map { if (it.key == a.key) a else it }) }
+                    }
+                    _accounts.value = next.accounts
+                }
+            },
+            onRejected = {},
+        )
+    }
+
+    /** The news check for the other saved gateways ("N New", "Signed Out", "Can’t Reach" in the title menu). */
+    val switcher = net.sitekings.hermeshq.gateways.GatewaySwitcherModel(
+        scope,
+        accounts = { _accounts.value },
+        parkedChats = { a ->
+            net.sitekings.hermeshq.gateways.GatewayNews.parkedChats(
+                readRosterCache(a).orEmpty(), baselineMs = { unread.baselineMs(a.key, it) }, marked = { it in unread.unreadSet(a.key) },
+            )
+        },
+        makeProbe = { net.sitekings.hermeshq.gateways.HttpParkedReader(secondaryHttp(it)) },
+    )
+
+    /** All Gateways Together: the other gateways' sockets and rosters. */
+    val gatewayPool = net.sitekings.hermeshq.gateways.MultiGatewayPool(
+        scope,
+        accounts = { _accounts.value },
+        makeLink = { a, s -> net.sitekings.hermeshq.gateways.ConnectionLink(GatewayConnection(secondaryHttp(a), s, defaultProfile = { "default" }, answersRequests = false)) },
+        cachedBots = { readRosterCache(it).orEmpty() },
+        saveRoster = { a, json -> writeRosterCache(a, json) },
+        unreadOf = { a, bots -> unread.update(a.key, bots, openChatKey = null) },
+    )
+
+    init {
+        switcher.currentKey = { currentKey }
+        switcher.skipAccounts = { gatewayPool.livePooledKeys }
+        switcher.liveUnreadCount = { gatewayPool.liveUnreadCount(it) }
+        // Added, removed, renamed, signed in or out (not a renewal): news is read again and the pool follows.
+        scope.launch {
+            _accounts.map { list -> list.map { Triple(it.key, it.label, it.signedIn) } }.distinctUntilChanged().drop(1).collect {
+                switcher.accountsChanged()
+                gatewayPrefs.prune(_accounts.value.map { it.key }.toSet())
+                reconcileGateways()
+            }
+        }
+        scope.launch { gatewayPrefs.allGateways.drop(1).collect { reconcileGateways() } }
+        scope.launch { _phase.collect { if (it !is Phase.SignedIn) { switchingTo = null; pendingBot.value = null; gatewayPool.tearDownAll() } } }
+        scope.launch { net.sitekings.hermeshq.gateways.CloudSleepTracker.sleeping.drop(1).collect { reconcileGateways() } }
+    }
+
+    private fun reconcileGateways() {
+        val key = currentKey ?: return gatewayPool.tearDownAll()
+        gatewayPool.reconcile(key, gatewayPrefs.allGateways.value)
+    }
+
+    /** Whether the merged list is in effect: the switch is on and two or more gateways are saved. */
+    fun allGatewaysActive(on: Boolean = gatewayPrefs.allGateways.value, accounts: List<GatewayAccount> = _accounts.value): Boolean =
+        net.sitekings.hermeshq.gateways.AllGatewaysMode.effective(on, accounts, accounts.firstOrNull { it.key == currentKey })
+
+    /**
+     * Opens [profile]'s Bot Chat on the gateway [accountKey] (iOS `focusGatewayForUnifiedOpen`): the gateway in use opens
+     * it at once; another one is switched to first, keeping the merged list, and a signed-out one asks to sign in again.
+     */
+    fun openOnGateway(accountKey: String, profile: String) {
+        val target = _accounts.value.firstOrNull { it.key == accountKey } ?: return
+        if (accountKey == currentKey) { pendingBot.value = PendingBot(accountKey, profile); return }
+        if (!switcher.hasUsableSession(target) || accountKey in gatewayPool.parkedAuthKeys) { pendingBot.value = null; signInAgain(accountKey); return }
+        if (gatewayPool.context(accountKey)?.status == net.sitekings.hermeshq.gateways.SecondaryStatus.SLEEPING) gatewayPool.wakeAndConnect(accountKey)
+        pendingBot.value = PendingBot(accountKey, profile)
+        switchTo(target)
+    }
+
+    /** A gateway whose sign-in ended (or was refused in a news read): its sign-in form, prefilled (iOS AddGatewayFlow prefill). */
+    fun signInAgain(accountKey: String) {
+        val target = _accounts.value.firstOrNull { it.key == accountKey } ?: return
+        scope.launch {
+            gatewayPool.release(accountKey)
+            withContext(Dispatchers.IO) { vault.setCurrent(accountKey) }
+            endSession()
+            _phase.value = Phase.SignedOut(target, "Sign in again.")
+        }
+    }
+
+    /**
+     * The merged Bots list across every saved gateway: the one in use from its live roster, pooled ones from their sockets,
+     * the rest from what this phone last cached for them. Every row keeps its gateway's account key.
+     */
+    fun unifiedRoster(query: String = "", matches: ((net.sitekings.hermeshq.gateways.ScopedBot) -> Boolean)? = null, showHiddenInSearch: Boolean = false): net.sitekings.hermeshq.gateways.UnifiedGatewayRoster {
+        val primaryKey = currentKey
+        val news = switcher.state.value
+        val sources = net.sitekings.hermeshq.gateways.AllGatewaysMode.eligible(_accounts.value).map { a ->
+            val title = net.sitekings.hermeshq.settings.GatewayNaming.title(a)
+            val host = net.sitekings.hermeshq.settings.GatewayNaming.host(a.url, port = true)
+            val cloud = net.sitekings.hermeshq.cloud.CloudCopy.isCloud(a.url)
+            val ctx = gatewayPool.context(a.key)
+            when {
+                a.key == primaryKey -> {
+                    val status = net.sitekings.hermeshq.gateways.GatewayPoolPolicy.resolveStatus(true, false, false, connection?.link?.value)
+                    net.sitekings.hermeshq.gateways.GatewayRosterBuilder.Source(a.key, title, host, cloud, status.tone, status.shortLabel, true,
+                        _roster.value.loading && _roster.value.bots.isEmpty(), _roster.value.bots, _unreadBots.value)
+                }
+                ctx != null -> net.sitekings.hermeshq.gateways.GatewayRosterBuilder.Source(a.key, title, host, cloud, ctx.status.tone, ctx.status.shortLabel, false,
+                    ctx.isHydrating && ctx.bots.isEmpty(), ctx.bots, ctx.unread)
+                else -> {
+                    val status = net.sitekings.hermeshq.gateways.GatewayPoolPolicy.resolveStatus(
+                        a.signedIn && a.key !in news.expired, cloud && net.sitekings.hermeshq.gateways.CloudSleepTracker.isSleeping(a.url), a.key in gatewayPool.parkedAuthKeys, null,
+                    )
+                    net.sitekings.hermeshq.gateways.GatewayRosterBuilder.Source(a.key, title, host, cloud, status.tone, status.shortLabel, false, false,
+                        readRosterCache(a).orEmpty(), unread.unreadSet(a.key))
+                }
+            }
+        }
+        return net.sitekings.hermeshq.gateways.GatewayRosterBuilder.build(sources, gatewayPrefs.order.value, query, matches, showHiddenInSearch)
     }
 
     // ---- Roster ----------------------------------------------------------------------------------------------
