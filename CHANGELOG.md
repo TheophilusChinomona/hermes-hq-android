@@ -8,6 +8,14 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Live Words, first run and a Tile widget, as on the iPhone. Settings › Voice › Live Words: Words as You Speak shows
+  your words while you dictate or record a voice memo (and sends them), from This Phone or Hermes' live speech to
+  text; if live words fail, Hermes transcribes after you stop, as before. A new install opens on the welcome (Where is
+  your Hermes?, the note to send it, Get Hermes first) and ends on "Hermes is here." after the first sign-in or Try the
+  Demo; anyone who has signed in before goes straight to the sign-in form. The Tile widget puts one of your page tiles
+  on the Home Screen, picked in its settings, and a tap opens it in HQ; its picture is drawn while HQ is open.
+
 ### Changed
 - A project on Sessions › Projects shows the working spinner while any of its chats is running, so a closed
   project tells you work is going on inside it.
