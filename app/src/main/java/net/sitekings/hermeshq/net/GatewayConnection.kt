@@ -298,6 +298,9 @@ class GatewayConnection(
     /** Remember which profile owns a runtime session, for replays. */
     fun noteSessionProfile(runtimeId: String, profile: String) { cursorProfile[runtimeId] = profile }
 
+    /** The profile that owns a runtime session, when a chat has said ([noteSessionProfile]). */
+    fun sessionProfile(runtimeId: String): String? = cursorProfile[runtimeId]
+
     /** Waits up to [timeoutMs] for the link to be ready. */
     suspend fun awaitReady(timeoutMs: Long = 20_000): Boolean =
         withTimeoutOrNull(timeoutMs) { link.first { it is Link.Ready } } != null

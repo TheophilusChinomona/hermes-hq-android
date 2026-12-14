@@ -762,6 +762,10 @@ class ChatSession(
 
     // ---- Events ----------------------------------------------------------------------------------------------
 
+    /** Tests: an event as if the socket had delivered it. */
+    @androidx.annotation.VisibleForTesting
+    internal fun deliverForTests(e: GatewayEvent) = onEvent(e)
+
     private fun onEvent(e: GatewayEvent) {
         val rid = runtimeId
         if (e.type == "session.reclaimed") {
@@ -783,12 +787,36 @@ class ChatSession(
             "tool.generating" -> { generatingTool = e.payload.str("name"); publish() }
             "tool.start" -> onToolStart(e.payload)
             "tool.complete" -> onToolComplete(e.payload)
+            "tool.output_risk" -> onToolOutputRisk(e.payload)
             "plugin.card" -> onPluginCard(e.payload)
             "message.interim" -> onInterim(e.payload)
             "message.complete" -> onComplete(e.payload)
             "session.info" -> onInfo(e.payload)
             "status.update" -> onStatus(e.payload)
             "error" -> onError(e.payload)
+            // Hydration failed and the gateway discarded this runtime: the next send resumes (03 §3.1.2, iOS).
+            "session.resume_progress" -> if (e.payload.str("status") == "failed") runtimeId = null
+        }
+    }
+
+    /** [output-risk] A risk notice for a running or just-finished step (`tool.output_risk {tool_id, risk, redacted}`). */
+    private fun onToolOutputRisk(p: JsonObject) {
+        val id = p.str("tool_id")?.takeIf { it.isNotEmpty() } ?: return
+        val risk = p.str("risk")?.takeIf { it.isNotEmpty() } ?: return
+        flushDeltas()
+        val summary = if (p.bool("redacted") == true) "Output redacted ($risk)" else "Output risk: $risk"
+        val list = messages.toMutableList()
+        for (i in list.indices.reversed()) {
+            val m = list[i]
+            if (m.role != Role.ASSISTANT) continue
+            val pi = m.parts.indexOfLast { it is Part.Tool && it.toolCallId == id }
+            if (pi < 0) continue
+            val t = m.parts[pi] as Part.Tool
+            val note = t.outputRisk?.takeIf { it.isNotBlank() }?.let { if (summary in it) it else "$it · $summary" } ?: summary
+            list[i] = m.copy(parts = m.parts.toMutableList().also { it[pi] = t.copy(outputRisk = note) })
+            setMessages(list)
+            publish()
+            return
         }
     }
 

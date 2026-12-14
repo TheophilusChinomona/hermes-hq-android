@@ -338,6 +338,7 @@ private fun StepItem(t: Part.Tool, startOpen: Boolean) {
             t.durationS?.takeIf { it >= 1 }?.let { Text("${it.toInt()}s", style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 6.dp)) }
             Icon(if (open) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(18.dp))
         }
+        t.outputRisk?.let { Text(it, color = colors.danger, fontSize = 13.sp, modifier = Modifier.padding(start = 40.dp, end = 12.dp, bottom = 8.dp)) }
         if (open) Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
             ToolWords.details(t).forEach { (label, body) ->
                 Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = HQColors.label2, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))

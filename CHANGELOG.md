@@ -8,6 +8,15 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Fixed
+- Approvals your bot waits on now always show. Commands the gateway holds in its approval queue, with no live request
+  to announce them, used to wait unseen; they now appear as the usual approval card (while a step runs, when the chat
+  opens, and when the gateway says one is waiting), and Run or Reject goes back to the gateway. Approvals and questions
+  answered on another device, cancelled, or left behind after a reconnect now leave the screen, and a question that
+  never reached the phone says so instead of leaving the bot waiting in silence. Steps whose output Hermes flagged as
+  risky or redacted say so, the Tasks page and project lists follow changes made elsewhere, and a chat whose session
+  the gateway dropped attaches again on your next message.
+
 ## [0.4.25] - 2026-12-14
 
 ### Fixed

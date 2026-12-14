@@ -25,6 +25,8 @@ import net.sitekings.hermeshq.model.SessionRow
 import net.sitekings.hermeshq.net.GatewayError
 import net.sitekings.hermeshq.net.RpcException
 import net.sitekings.hermeshq.net.arr
+import net.sitekings.hermeshq.net.asStr
+import net.sitekings.hermeshq.net.bool
 import net.sitekings.hermeshq.net.asObj
 import net.sitekings.hermeshq.net.str
 import java.util.WeakHashMap
@@ -628,11 +630,32 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
 
     // ---- Projects ------------------------------------------------------------------------------------------------
 
-    /** `projects.tree {preview_limit:3, profile}` for each bot; a bot whose read fails keeps what it had. */
-    suspend fun refreshProjects(profiles: List<String>) {
+    private var lastProjectsBroadcast: String? = null
+    private var projectsChangedJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * A `projects.changed {profiles?, profile_seqs?, full_refresh?, broadcast_id?}` (iOS `handleProjectsChanged`): the
+     * named bots' projects are read again (all of them for `{}` or a full refresh), once a second at most.
+     */
+    fun projectsChanged(payload: kotlinx.serialization.json.JsonObject) {
+        val broadcast = payload.str("broadcast_id")?.trim()?.takeIf { it.isNotEmpty() }
+        if (broadcast != null && broadcast == lastProjectsBroadcast) return
+        broadcast?.let { lastProjectsBroadcast = it }
+        val known = _projects.value.keys.toList()
+        if (known.isEmpty() || _noProjects.value) return
+        val only = projectsAffected(payload)
+        if (projectsChangedJob?.isActive == true) return
+        projectsChangedJob = model.scope.launch {
+            delay(1_000)
+            refreshProjects(_projects.value.keys.toList(), only)
+        }
+    }
+
+    /** `projects.tree {preview_limit:3, profile}` for each bot ([only]: just these); a bot whose read fails keeps what it had. */
+    suspend fun refreshProjects(profiles: List<String>, only: Set<String>? = null) {
         val conn = model.connection ?: return
         val next = HashMap(_projects.value)
-        coroutineScopeAll(profiles) { profile ->
+        coroutineScopeAll(profiles.filter { only == null || it in only }) { profile ->
             try {
                 val r = conn.call("projects.tree", buildJsonObject { put("preview_limit", 3); put("profile", profile) }, 20_000)
                 profile to SessionProject.decodeTree(r)
@@ -829,4 +852,12 @@ fun AppModel.sessionsCenter(context: Context): SessionsCenter =
 private object SessionsCenterHolder {
     private val centers = WeakHashMap<AppModel, SessionsCenter>()
     fun of(model: AppModel, context: Context) = centers.getOrPut(model) { SessionsCenter(model, context.applicationContext) }
+}
+
+/** The bots a `projects.changed` names (`profiles`, `profile_seqs`' keys); null = every bot (`{}` or `full_refresh`). */
+internal fun projectsAffected(payload: kotlinx.serialization.json.JsonObject): Set<String>? {
+    if (payload.bool("full_refresh") == true) return null
+    val named = (payload.arr("profiles")?.mapNotNull { it.asStr()?.trim()?.takeIf { s -> s.isNotEmpty() } }.orEmpty() +
+        (payload["profile_seqs"] as? kotlinx.serialization.json.JsonObject)?.keys.orEmpty()).toSet()
+    return named.ifEmpty { null }
 }

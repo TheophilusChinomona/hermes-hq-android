@@ -51,6 +51,8 @@ class RpcSocket(
     private val nextId = AtomicInteger(1)
     private val heartbeatN = AtomicInteger(0)
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
+    /** A call's method, its `session_id` and when it went out: resume/activate/events.since answers are authoritative. */
+    private val pendingCalls = ConcurrentHashMap<String, Triple<String, String?, Long>>()
     private val lastInboundMs = AtomicLong(System.currentTimeMillis())
     private var ws: WebSocket? = null
     private var heartbeatJob: Job? = null
@@ -88,6 +90,7 @@ class RpcSocket(
         val id = nextId.getAndIncrement()
         val waiter = CompletableDeferred<JsonElement>()
         pending[id.toString()] = waiter
+        pendingCalls[id.toString()] = Triple(method, params.str("session_id"), System.currentTimeMillis())
         // [authority] The frame as this socket's server takes it; the caller keeps the app's own verb.
         val (verb, wire) = AuthorityWire.adapt(method, params, sessionAuthority, params.str("session_id")?.let { generations[it] })
         val frame = buildJsonObject {
@@ -97,7 +100,7 @@ class RpcSocket(
             put("params", wire)
         }
         if (ws?.send(frame.toString()) != true) {
-            pending.remove(id.toString())
+            pending.remove(id.toString()); pendingCalls.remove(id.toString())
             throw RpcTransportException("socket closed")
         }
         return try {
@@ -110,7 +113,7 @@ class RpcSocket(
         } catch (e: TimeoutCancellationException) {
             throw RpcTransportException("request timed out after ${timeoutMs / 1000}s: $method")
         } finally {
-            pending.remove(id.toString())
+            pending.remove(id.toString()); pendingCalls.remove(id.toString())
         }
     }
 
@@ -172,7 +175,7 @@ class RpcSocket(
         if (!opened.isCompleted) opened.completeExceptionally(RpcTransportException("WebSocket closed during handshake: code $code"))
         val failure = RpcTransportException("socket closed ($code)")
         pending.values.forEach { it.completeExceptionally(failure) }
-        pending.clear()
+        pending.clear(); pendingCalls.clear()
         onClosed(code, reason, openedAtMs)
     }
 
@@ -232,6 +235,7 @@ class RpcSocket(
                             }
                         }
                     }
+                    pendingCalls[key]?.let { (m, sid, sentAt) -> OpenRequests.event(m, sid, result, sentAt)?.let(onEvent) }
                     waiter.complete(result)
                 }
             }
@@ -268,6 +272,35 @@ class RpcSocket(
 
     companion object {
         private const val TAG = "RpcSocket"
+    }
+}
+
+/**
+ * The authoritative set of open requests one `session.resume` / `session.activate` / `session.events.since` answer names
+ * (iOS `OpenRequestsIntercept`, spec 1x §2.4): an [TYPE] event, after the answer's replayed requests and before its caller
+ * sees it. Payload `{session_id, ids, pending_approval, prompt_ids?, method, sent_at}`; `sent_at` is when the call went out,
+ * so a request delivered live while it was on its way is not taken for one answered elsewhere.
+ */
+internal object OpenRequests {
+    const val TYPE = "hq.open_requests"
+    val methods = setOf("session.resume", "session.activate", "session.events.since")
+
+    fun event(method: String, paramsSession: String?, result: JsonElement, sentAt: Long): GatewayEvent? {
+        val r = result as? JsonObject ?: return null
+        if (method !in methods) return null
+        val session = r.str("session_id")?.takeIf { it.isNotEmpty() } ?: paramsSession?.takeIf { it.isNotEmpty() } ?: return null
+        val ids = r.arr("open_requests")?.mapNotNull { it.asObj()?.str("id") } ?: emptyList()
+        val payload = buildJsonObject {
+            put("session_id", session); put("method", method); put("sent_at", sentAt)
+            put("ids", kotlinx.serialization.json.JsonArray(ids.map { JsonPrimitive(it) }))
+            put("pending_approval", r["pending_approval"] as? JsonObject ?: kotlinx.serialization.json.JsonNull)
+            r.arr("prompts")?.let { prompts ->
+                put("prompt_ids", kotlinx.serialization.json.JsonArray(prompts.mapNotNull { p ->
+                    p.asObj()?.takeIf { it.str("kind") == "clarify" }?.str("prompt_id")?.takeIf { it.isNotEmpty() }?.let { JsonPrimitive(it) }
+                }))
+            }
+        }
+        return GatewayEvent(TYPE, session, payload, null, replayed = true)
     }
 }
 

@@ -127,6 +127,7 @@ fun ChatScreen(
     val openAsks by (requests?.open ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList<Ask>()) }).collectAsState()
     val reqNotice by (requests?.notices ?: remember { kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String>?>(null) }).collectAsState()
     val asks = openAsks.filter { it.sessionId == chat.runtimeId }
+    val undeliveredAsks by (requests?.undelivered ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptySet<String>()) }).collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { AppPrefs.get(ctx) }
@@ -495,9 +496,14 @@ fun ChatScreen(
             server = state.serverQueue, serverHeld = state.serverQueueHeld, running = state.busy,
             onSteerServer = { chat.steerServerQueued(it) }, onDeleteServer = { chat.deleteServerQueued(it) },
         )
-        asks.firstOrNull()?.let { ask ->
+        val firstAsk = asks.firstOrNull()
+        if (firstAsk == null && chat.runtimeId in undeliveredAsks) UndeliveredQuestionNote()
+        firstAsk?.let { ask ->
             when (ask) {
-                is Ask.Approval -> ApprovalCard(ask) { choice -> requests?.answerApproval(ask, choice) }
+                is Ask.Approval -> {
+                    LaunchedEffect(ask.id) { requests?.markApprovalDisplayed(ask) }
+                    ApprovalCard(ask) { choice -> requests?.answerApproval(ask, choice) }
+                }
                 is Ask.Clarify -> ClarifyDock(ask, requests!!)
                 is Ask.Value -> ValueSheet(ask) { v -> requests?.answerValue(ask, v) }
             }
@@ -580,6 +586,19 @@ private fun DockCard(content: @Composable () -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), shape = RoundedCornerShape(18.dp),
         color = LocalChatColors.current.botBubble,
     ) { Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp)) { content() } }
+}
+
+/** A clarify tool runs but its question never reached the phone (iOS `PromptRows` `.undelivered`). */
+@Composable
+private fun UndeliveredQuestionNote() {
+    DockCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.ErrorOutline, null, tint = LocalChatColors.current.danger, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(RequestCenter.UNDELIVERED_TITLE, style = HQType.headline, color = HQColors.label)
+        }
+        Text(RequestCenter.UNDELIVERED, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(top = 6.dp))
+    }
 }
 
 /** Run / Reject, with Allow for This Chat and Always Allow behind More… (spec 1x-questions §approval). */
