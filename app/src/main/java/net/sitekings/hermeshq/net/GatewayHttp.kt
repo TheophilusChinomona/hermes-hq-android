@@ -395,13 +395,24 @@ class GatewayHttp(
         }
     }
 
-    /** Single flight per client. Password: re-ask `/api/auth/me`. Nous: rotate the pair and persist before use. */
+    /**
+     * Single flight per client. Password: re-ask `/api/auth/me`. Nous: rotate the pair and persist before use; single
+     * flight per account across clients too ([all-gateways] a parked gateway's news read and the gateway in use may each
+     * hold a client for one account), and a pair another client already rotated is taken instead of spending the old one.
+     */
     suspend fun refresh() {
         val startedWith = account
         refreshLock.withLock {
             if (account !== startedWith) return // another caller already renewed
             val n = account.nous
-            if (n == null) refreshCookies() else refreshNous(n)
+            if (n == null) { refreshCookies(); return }
+            NousRenewals.lock(account.key).withLock {
+                val newer = NousRenewals.newer(account.key, n)
+                if (newer != null) {
+                    account = account.copy(nous = newer)
+                    onAccountChanged(account)
+                } else refreshNous(n)
+            }
         }
     }
 
@@ -444,6 +455,7 @@ class GatewayHttp(
                     if (next.userId != n.userId) throw GatewayError("unavailable", "Renewal answered for another account")
                     val rotated = next.copy(refreshToken = next.refreshToken.ifEmpty { n.refreshToken })
                     account = account.copy(nous = rotated)
+                    NousRenewals.rotated(account.key, n, rotated)
                     onAccountChanged(account) // persisted before the retried request goes out
                 }
                 a.status in setOf(400, 401, 403) && a.hermesWritten -> reject()
@@ -451,6 +463,37 @@ class GatewayHttp(
                 else -> throw GatewayError("unavailable", "Your gateway didn't answer just now (HTTP ${a.status}). You're still signed in.")
             }
             return
+        }
+    }
+}
+
+/**
+ * [all-gateways] The newest Nous pair this app run rotated, per account key (memory only, never logged), so a second
+ * client for the same account adopts it instead of replaying a spent refresh token.
+ */
+internal object NousRenewals {
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    /** key → (spent refresh token → the pair that replaced it), the last few rotations. */
+    private val chains = java.util.concurrent.ConcurrentHashMap<String, LinkedHashMap<String, NousTokens>>()
+
+    fun lock(key: String): Mutex = locks.getOrPut(key) { Mutex() }
+
+    fun rotated(key: String, from: NousTokens, to: NousTokens) {
+        val chain = chains.getOrPut(key) { LinkedHashMap() }
+        synchronized(chain) {
+            chain[from.refreshToken] = to
+            while (chain.size > 8) chain.remove(chain.keys.first())
+        }
+    }
+
+    /** The newest pair that replaced [held] (same Nous user), when another client already spent [held]'s refresh token. */
+    fun newer(key: String, held: NousTokens): NousTokens? {
+        val chain = chains[key] ?: return null
+        synchronized(chain) {
+            var next = chain[held.refreshToken] ?: return null
+            var steps = 0
+            while (steps++ < 8) next = chain[next.refreshToken] ?: break
+            return next.takeIf { it.userId == held.userId && it.refreshToken != held.refreshToken }
         }
     }
 }
