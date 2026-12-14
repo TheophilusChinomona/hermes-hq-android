@@ -2,7 +2,7 @@ package net.sitekings.hermeshq.ui.chat
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -66,7 +66,7 @@ class FastSwitchTest {
         rule.waitForIdle()
         rule.onNodeWithText("The model's quicker tier, in this chat", useUnmergedTree = true).assertExists()
         assertFalse(chat.state.value.model.fast)
-        rule.onNodeWithText("Fast", useUnmergedTree = true).performClick()
+        rule.onNodeWithText("Fast").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
         rule.waitUntil(8_000) { chat.state.value.model.fast }
         assertEquals(true, prefs.preset("anthropic", "claude-opus-4.5").fast)
