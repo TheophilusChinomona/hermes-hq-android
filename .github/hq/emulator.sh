@@ -7,10 +7,20 @@ image='system-images;android-30;google_apis;x86_64'
 sdkmanager --install emulator platform-tools "$image" >/dev/null
 emulator -accel-check
 avdmanager create avd --name hq-ci --package "$image" <<< no
-emulator -avd hq-ci -port 5554 -accel on -gpu swiftshader -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -skin 720x1280 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+adb start-server
+emulator -avd hq-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-audio -no-snapshot -no-boot-anim -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true' EXIT
+cleanup() {
+  if (( $? != 0 )); then
+    adb devices
+    grep -Ei 'error|fatal|panic|failed|unknown option' "$RUNNER_TEMP/emulator.log" | tail -15 || true
+  fi
+  kill "$pid" 2>/dev/null || true
+}
+trap cleanup EXIT
 export ANDROID_SERIAL=emulator-5554
+sleep 5
+kill -0 "$pid"
 timeout 120 adb wait-for-device
 timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
 adb shell input keyevent 82
