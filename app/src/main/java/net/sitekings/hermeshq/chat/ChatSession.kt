@@ -1108,6 +1108,18 @@ class ChatSession(
     /** The model picker's catalog: `model.options` for this chat (providers with their models). */
     suspend fun modelOptions(): JsonElement = sessionCall("model.options", 30_000) { }
 
+    /** A model card can read an existing runtime, but opening it must never start or resume one. */
+    suspend fun activeContextPercent(): Double? {
+        val runtime = runtimeId ?: return null
+        if (conn.link.value !is GatewayConnection.Link.Ready) return null
+        val reply = conn.call("session.usage", buildJsonObject { put("session_id", runtime); put("profile", profile) }, 5_000)
+        if (runtimeId != runtime) return null
+        val usage = net.sitekings.hermeshq.sessions.SessionUsage.decode(reply.asObj()?.get("usage") ?: reply) ?: return null
+        return usage.contextPercent ?: usage.contextMax?.takeIf { it > 0 }?.let { max ->
+            usage.contextUsed?.let { it * 100.0 / max }
+        }
+    }
+
     /** The last catalog ⋯ › Usage & Limits or Model Prices read: the ⋯ rows' subtitles come from it. */
     @Volatile var usageCatalog: List<CatalogProvider>? = null
 

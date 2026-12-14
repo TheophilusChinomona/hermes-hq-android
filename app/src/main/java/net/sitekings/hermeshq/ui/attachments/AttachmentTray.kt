@@ -88,7 +88,7 @@ fun AttachButton(media: ChatMediaContext, enabled: Boolean = true) {
         add(it, AttachmentImporter.Origin.PHOTOS)
     }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        add(it.take(AttachmentLimits.MAX_PER_PICK), AttachmentImporter.Origin.FILES)
+        add(it, AttachmentImporter.Origin.FILES)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = cameraUri
@@ -123,13 +123,19 @@ fun AttachButton(media: ChatMediaContext, enabled: Boolean = true) {
             }
         }
     }
-    val error by media.center.pickError.collectAsState()
-    error?.let { reason ->
+}
+
+/** Stay mounted after the Add sheet closes, including when the last failed item disappears. */
+@Composable
+private fun PickError(media: ChatMediaContext) {
+    val errors by media.center.pendingPickErrors.collectAsState()
+    errors[media.chatKey]?.let { reason ->
+        val dismiss = { media.center.consumePickError(media.chatKey) }
         HQAlertDialog(
-            onDismissRequest = { media.center.consumePickError() },
+            onDismissRequest = dismiss,
             title = { Text("Couldn’t Attach") },
             text = { Text(reason) },
-            confirmButton = { HQAlertButton(onClick = { media.center.consumePickError() }) { Text("OK") } },
+            confirmButton = { HQAlertButton(onClick = dismiss) { Text("OK") } },
         )
     }
 }
@@ -137,9 +143,10 @@ fun AttachButton(media: ChatMediaContext, enabled: Boolean = true) {
 /** The tray above the composer row (spec §6.2): photo and file tiles with remove, upload state and failure menu. */
 @Composable
 fun AttachmentTray(media: ChatMediaContext, tray: TrayState) {
+    androidx.compose.runtime.key(media.center, media.chatKey) { PickError(media) }
     if (tray.isEmpty) return
-    var viewer by remember { mutableStateOf<Int?>(null) }
-    var failed by remember { mutableStateOf<DraftAttachment?>(null) }
+    var viewer by remember(media) { mutableStateOf<Int?>(null) }
+    var failed by remember(media) { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
     val images = tray.items.filter { it.kind == AttachmentKind.IMAGE && it.localFile != null }
     Row(
@@ -151,7 +158,7 @@ fun AttachmentTray(media: ChatMediaContext, tray: TrayState) {
             TrayTile(a, media,
                 onTap = {
                     when {
-                        a.upload is UploadState.Failed -> failed = a
+                        a.upload is UploadState.Failed -> failed = a.id
                         a.kind == AttachmentKind.IMAGE && a.localFile != null -> viewer = images.indexOfFirst { it.id == a.id }.coerceAtLeast(0)
                         a.localFile != null -> MediaIntents.open(ctx, a.localFile, a.name)
                     }
@@ -163,11 +170,12 @@ fun AttachmentTray(media: ChatMediaContext, tray: TrayState) {
     viewer?.let { start ->
         ImageViewer(images.map { it.asMessageAttachment() }, start, media) { viewer = null }
     }
-    failed?.let { a ->
+    tray.items.firstOrNull { it.id == failed && it.upload is UploadState.Failed }?.let { a ->
         val f = a.upload as? UploadState.Failed
         HQAlertDialog(
             onDismissRequest = { failed = null },
-            title = { Text(f?.reason ?: "Couldn’t upload") },
+            title = { Text("Couldn’t upload") },
+            text = { Text(f?.reason.orEmpty()) },
             confirmButton = {
                 if (f?.retryable == true) HQAlertButton(onClick = { failed = null; media.center.retry(a.id) }) { Text("Try Again") }
             },
@@ -188,7 +196,7 @@ private fun TrayTile(a: DraftAttachment, media: ChatMediaContext, onTap: () -> U
         is UploadState.Failed -> "Couldn’t upload"
     }
     val label = (if (a.kind == AttachmentKind.IMAGE) "Photo, " else "File, ") + a.name.ifEmpty { "preparing" } + ", " + state
-    Box(Modifier.padding(top = 6.dp, end = 6.dp)) {
+    Box(Modifier.padding(top = 8.dp, end = 8.dp)) {
         val base = Modifier.height(64.dp).clip(shape).background(colors.codeBackground)
             .border(0.5.dp, colors.secondaryText.copy(alpha = 0.3f), shape).clickable(onClick = onTap)
             .semantics { contentDescription = label }
@@ -217,7 +225,7 @@ private fun TrayTile(a: DraftAttachment, media: ChatMediaContext, onTap: () -> U
             }
         }
         Box(
-            Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(22.dp).clip(CircleShape)
+            Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-8).dp).size(26.dp).clip(CircleShape)
                 .background(colors.secondaryText).clickable(onClick = onRemove)
                 .semantics { contentDescription = "Remove ${a.name.ifEmpty { "attachment" }}" },
             Alignment.Center,
