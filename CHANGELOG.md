@@ -8,6 +8,12 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- All Gateways Together now tells you when a reply finishes on one of your other gateways: a banner in the app, or an
+  alert when HQ is in the background, naming that gateway. Tapping it switches to that gateway and opens the chat there.
+  Other gateways' group chats also show in the merged Bots list, and opening one switches to its gateway first. Muting
+  a bot now applies to that gateway only, and each gateway's saved lists on this phone are kept fully apart.
+
 ## [0.4.20] - 2026-12-13
 
 ### Added

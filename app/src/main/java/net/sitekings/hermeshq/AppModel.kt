@@ -194,6 +194,8 @@ class AppModel(private val context: Context) {
         kotlinx.coroutines.withTimeoutOrNull(10_000) { _phase.first { it !is Phase.Launching } }
         if (_phase.value !is Phase.SignedIn) return false
         val conn = connection ?: return false
+        // [all-gateways] A reply to another gateway's chat never goes through the gateway in use: it waits as that chat's draft.
+        if (target.accountKey != null && target.accountKey != conn.http.account.key) return false
         if (!foreground) conn.resume()
         val chat = try { chat(target.storedId, target.profile, target.title) } catch (e: IllegalStateException) { return false }
         chat.send(text)
@@ -235,9 +237,9 @@ class AppModel(private val context: Context) {
 
     /** A reply that couldn't go waits in its chat's draft, after anything already typed there. */
     fun keepReplyAsDraft(target: net.sitekings.hermeshq.notify.ChatTarget, text: String) {
-        val account = connection?.http?.account ?: (_phase.value as? Phase.SignedOut)?.prefill ?: return
+        val accountKey = target.accountKey ?: connection?.http?.account?.key ?: (_phase.value as? Phase.SignedOut)?.prefill?.key ?: return
         val drafts = net.sitekings.hermeshq.chat.ChatDrafts.get(context)
-        val key = net.sitekings.hermeshq.chat.ChatDrafts.key(account.key, target.profile, target.storedId)
+        val key = net.sitekings.hermeshq.chat.ChatDrafts.key(accountKey, target.profile, target.storedId)
         val before = drafts.read(key)
         drafts.write(key, if (before.isBlank()) text else "$before\n\n$text")
     }
@@ -267,7 +269,15 @@ class AppModel(private val context: Context) {
 
     fun launch() {
         scope.launch {
-            val saved = withContext(Dispatchers.IO) { vault.load() }
+            val saved = withContext(Dispatchers.IO) {
+                vault.load().also { s ->
+                    // [all-gateways] Caches once named by a 32-bit hash move to full-key names before anything reads them.
+                    runCatching {
+                        net.sitekings.hermeshq.gateways.CacheKeyMigration(context).runIfNeeded(s.accounts.map { it.key })
+                        alertPrefs.adoptUnscopedMutes(s.accounts.map { it.key })
+                    }.onFailure { android.util.Log.w("HQ", "cache names: ${it.javaClass.simpleName}") }
+                }
+            }
             _accounts.value = saved.accounts
             switcher.start()
             val current = saved.currentAccount
@@ -367,6 +377,7 @@ class AppModel(private val context: Context) {
         alerts.reset()
         _phase.value = Phase.SignedIn(http.account)
         switchingTo = null
+        landAlert(http.account.key)
         switcher.switched(http.account.key)
         gatewayPool.clearAuthPark(http.account.key)
         reconcileGateways()
@@ -515,6 +526,14 @@ class AppModel(private val context: Context) {
     data class PendingBot(val accountKey: String, val profile: String)
     val pendingBot = MutableStateFlow<PendingBot?>(null)
 
+    /** A group chat picked in the merged list on another gateway, opened once the switch to it lands. */
+    data class PendingRoom(val accountKey: String, val roomKey: String)
+    val pendingRoom = MutableStateFlow<PendingRoom?>(null)
+
+    /** A tapped alert's chat waiting for the switch to its gateway to land (dropped if any other gateway lands first). */
+    @Volatile private var pendingAlert: net.sitekings.hermeshq.notify.ChatTarget? = null
+
+
     /** The gateway a switch is going to, until it lands (the pool and the news check treat it as the one in use). */
     @Volatile private var switchingTo: String? = null
     private val currentKey: String? get() = switchingTo ?: (_phase.value as? Phase.SignedIn)?.account?.key
@@ -566,12 +585,17 @@ class AppModel(private val context: Context) {
         cachedBots = { readRosterCache(it).orEmpty() },
         saveRoster = { a, json -> writeRosterCache(a, json) },
         unreadOf = { a, bots -> unread.update(a.key, bots, openChatKey = null) },
+        // [all-gateways] Another gateway's group chats, read over its own socket (it never makes rooms: no owner).
+        makeRooms = { link, s, profiles ->
+            net.sitekings.hermeshq.groups.HostedRooms({ m, p, t -> link.call(m, p, t) }, link.events, profiles, owner = { null }, s)
+        },
     )
 
     init {
         switcher.currentKey = { currentKey }
         switcher.skipAccounts = { gatewayPool.livePooledKeys }
         switcher.liveUnreadCount = { gatewayPool.liveUnreadCount(it) }
+        gatewayPool.onTurnEnd = { a, e, profile, bot -> scope.launch { secondaryTurnEnded(a, e, profile, bot) } }
         // Added, removed, renamed, signed in or out (not a renewal): news is read again and the pool follows.
         scope.launch {
             _accounts.map { list -> list.map { Triple(it.key, it.label, it.signedIn) } }.distinctUntilChanged().drop(1).collect {
@@ -581,7 +605,7 @@ class AppModel(private val context: Context) {
             }
         }
         scope.launch { gatewayPrefs.allGateways.drop(1).collect { reconcileGateways() } }
-        scope.launch { _phase.collect { if (it !is Phase.SignedIn) { switchingTo = null; pendingBot.value = null; gatewayPool.tearDownAll() } } }
+        scope.launch { _phase.collect { if (it !is Phase.SignedIn) { switchingTo = null; pendingBot.value = null; pendingRoom.value = null; pendingAlert = null; gatewayPool.tearDownAll() } } }
         scope.launch { net.sitekings.hermeshq.gateways.CloudSleepTracker.sleeping.drop(1).collect { reconcileGateways() } }
     }
 
@@ -603,6 +627,7 @@ class AppModel(private val context: Context) {
         if (accountKey == currentKey) { pendingBot.value = PendingBot(accountKey, profile); return }
         if (!switcher.hasUsableSession(target) || accountKey in gatewayPool.parkedAuthKeys) { pendingBot.value = null; signInAgain(accountKey); return }
         if (gatewayPool.context(accountKey)?.status == net.sitekings.hermeshq.gateways.SecondaryStatus.SLEEPING) gatewayPool.wakeAndConnect(accountKey)
+        pendingRoom.value = null; pendingAlert = null
         pendingBot.value = PendingBot(accountKey, profile)
         switchTo(target)
     }
@@ -618,11 +643,95 @@ class AppModel(private val context: Context) {
         }
     }
 
+    // ---- [all-gateways] Alerts from the other gateways ----------------------------------------------------------------
+
+    private val seenTurnEnds = net.sitekings.hermeshq.gateways.SeenTurnEnds()
+
+    /**
+     * A reply finished on a pooled gateway that isn't in use (iOS `notificationsSecondaryTurnEnded`): a peek on screen, an
+     * alert off it, named for that gateway and tagged with its account key. Never for the gateway in use (its own alerts
+     * cover it), never for a bot muted on that gateway, and once per turn end.
+     */
+    internal fun secondaryTurnEnded(account: GatewayAccount, event: net.sitekings.hermeshq.net.GatewayEvent, profile: String, bot: Bot?) {
+        val title = _accounts.value.firstOrNull { it.key == account.key }?.let { net.sitekings.hermeshq.settings.GatewayNaming.title(it) }
+            ?: net.sitekings.hermeshq.settings.GatewayNaming.title(account)
+        val alert = net.sitekings.hermeshq.gateways.SecondaryAlerts.from(account.key, title, event, profile, bot) ?: return
+        val first = seenTurnEnds.remember(alert.dedupKey)
+        val decision = net.sitekings.hermeshq.gateways.SecondaryAlerts.decide(
+            alert, allGatewaysActive(), currentKey, alertPrefs.isMuted(account.key, profile), foreground, first,
+        )
+        val who = net.sitekings.hermeshq.notify.NotificationWho(alert.sender, alert.gatewayTitle, bot = true)
+        when (decision) {
+            net.sitekings.hermeshq.gateways.SecondaryAlerts.Decision.SKIP -> {}
+            net.sitekings.hermeshq.gateways.SecondaryAlerts.Decision.PEEK -> {
+                val copy = net.sitekings.hermeshq.notify.NotificationText.notification(alert.kind, who, alert.text)
+                peek.show(net.sitekings.hermeshq.notify.PeekAlert(alert.sender.ifEmpty { "New reply" }, if (alert.text.isBlank()) "" else copy.body, alert.gatewayTitle, alert.target))
+            }
+            net.sitekings.hermeshq.gateways.SecondaryAlerts.Decision.POST -> {
+                // No Reply button: words typed there would have to go through the gateway in use.
+                val copy = net.sitekings.hermeshq.notify.NotificationText.notification(alert.kind, who, alert.text, previews = alertPrefs.previews.value)
+                notifier.post(copy, alert.target, needsYou = false, reply = false)
+            }
+        }
+    }
+
+    /** Where a tapped alert or peek goes: here, another saved gateway (switch first), or nowhere. */
+    fun alertRoute(target: net.sitekings.hermeshq.notify.ChatTarget): net.sitekings.hermeshq.gateways.AlertRoute.Step =
+        net.sitekings.hermeshq.gateways.AlertRoute.route(target, connection?.http?.account?.key, _accounts.value.map { it.key }.toSet())
+
+    /**
+     * Opens another gateway's alert (iOS `openScopedNotifiedChat`): HQ switches to that gateway, keeping the merged list,
+     * and the chat opens once it lands there; a signed-out gateway asks to sign in again.
+     */
+    fun switchForAlert(target: net.sitekings.hermeshq.notify.ChatTarget) {
+        val key = target.accountKey ?: return
+        val account = _accounts.value.firstOrNull { it.key == key } ?: run { linkNotice.value = net.sitekings.hermeshq.gateways.AlertRoute.GONE; return }
+        if (key == connection?.http?.account?.key) { pendingOpen.value = target; return }
+        notifier.cancel(target)
+        if (!switcher.hasUsableSession(account) || key in gatewayPool.parkedAuthKeys) { pendingAlert = null; signInAgain(key); return }
+        if (gatewayPool.context(key)?.status == net.sitekings.hermeshq.gateways.SecondaryStatus.SLEEPING) gatewayPool.wakeAndConnect(key)
+        pendingAlert = target
+        pendingBot.value = null; pendingRoom.value = null
+        switchTo(account)
+    }
+
+    /** A gateway landed: the alert waiting for it opens; one waiting for any other gateway is dropped. */
+    private fun landAlert(accountKey: String) {
+        val waiting = pendingAlert ?: return
+        pendingAlert = null
+        if (waiting.accountKey == accountKey) pendingOpen.value = waiting
+    }
+
+    /** The bot head a tagged alert from another gateway shows (null: the gateway in use's own, looked up as usual). */
+    fun scopedBotFor(target: net.sitekings.hermeshq.notify.ChatTarget): net.sitekings.hermeshq.model.Head? {
+        val key = target.accountKey ?: return null
+        if (key == connection?.http?.account?.key) return null
+        val bot = gatewayPool.context(key)?.bots?.firstOrNull { it.profile == target.profile }
+            ?: _accounts.value.firstOrNull { it.key == key }?.let { a -> readRosterCache(a)?.firstOrNull { it.profile == target.profile } }
+        return bot?.let { net.sitekings.hermeshq.gateways.GatewayIsolation.head(it) } ?: net.sitekings.hermeshq.model.Head.default(target.profile)
+    }
+
+    // ---- [all-gateways] Other gateways' group chats ---------------------------------------------------------------------
+
+    /** Opens the room [roomKey] on the gateway [accountKey], switching to that gateway first (as [openOnGateway] does a bot). */
+    fun openRoomOnGateway(accountKey: String, roomKey: String) {
+        val target = _accounts.value.firstOrNull { it.key == accountKey } ?: return
+        if (accountKey == currentKey) { pendingRoom.value = PendingRoom(accountKey, roomKey); return }
+        if (!switcher.hasUsableSession(target) || accountKey in gatewayPool.parkedAuthKeys) { pendingRoom.value = null; signInAgain(accountKey); return }
+        if (gatewayPool.context(accountKey)?.status == net.sitekings.hermeshq.gateways.SecondaryStatus.SLEEPING) gatewayPool.wakeAndConnect(accountKey)
+        pendingBot.value = null; pendingAlert = null
+        pendingRoom.value = PendingRoom(accountKey, roomKey)
+        switchTo(target)
+    }
+
     /**
      * The merged Bots list across every saved gateway: the one in use from its live roster, pooled ones from their sockets,
      * the rest from what this phone last cached for them. Every row keeps its gateway's account key.
      */
-    fun unifiedRoster(query: String = "", matches: ((net.sitekings.hermeshq.gateways.ScopedBot) -> Boolean)? = null, showHiddenInSearch: Boolean = false): net.sitekings.hermeshq.gateways.UnifiedGatewayRoster {
+    fun unifiedRoster(
+        query: String = "", matches: ((net.sitekings.hermeshq.gateways.ScopedBot) -> Boolean)? = null, showHiddenInSearch: Boolean = false,
+        roomMatches: ((net.sitekings.hermeshq.gateways.ScopedRoom) -> Boolean)? = null,
+    ): net.sitekings.hermeshq.gateways.UnifiedGatewayRoster {
         val primaryKey = currentKey
         val news = switcher.state.value
         val sources = net.sitekings.hermeshq.gateways.AllGatewaysMode.eligible(_accounts.value).map { a ->
@@ -634,10 +743,10 @@ class AppModel(private val context: Context) {
                 a.key == primaryKey -> {
                     val status = net.sitekings.hermeshq.gateways.GatewayPoolPolicy.resolveStatus(true, false, false, connection?.link?.value)
                     net.sitekings.hermeshq.gateways.GatewayRosterBuilder.Source(a.key, title, host, cloud, status.tone, status.shortLabel, true,
-                        _roster.value.loading && _roster.value.bots.isEmpty(), _roster.value.bots, _unreadBots.value)
+                        _roster.value.loading && _roster.value.bots.isEmpty(), _roster.value.bots, _unreadBots.value, groups?.rooms?.value?.values?.toList().orEmpty())
                 }
                 ctx != null -> net.sitekings.hermeshq.gateways.GatewayRosterBuilder.Source(a.key, title, host, cloud, ctx.status.tone, ctx.status.shortLabel, false,
-                    ctx.isHydrating && ctx.bots.isEmpty(), ctx.bots, ctx.unread)
+                    ctx.isHydrating && ctx.bots.isEmpty(), ctx.bots, ctx.unread, ctx.rooms)
                 else -> {
                     val status = net.sitekings.hermeshq.gateways.GatewayPoolPolicy.resolveStatus(
                         a.signedIn && a.key !in news.expired, cloud && net.sitekings.hermeshq.gateways.CloudSleepTracker.isSleeping(a.url), a.key in gatewayPool.parkedAuthKeys, null,
@@ -647,7 +756,7 @@ class AppModel(private val context: Context) {
                 }
             }
         }
-        return net.sitekings.hermeshq.gateways.GatewayRosterBuilder.build(sources, gatewayPrefs.order.value, query, matches, showHiddenInSearch)
+        return net.sitekings.hermeshq.gateways.GatewayRosterBuilder.build(sources, gatewayPrefs.order.value, query, matches, showHiddenInSearch, roomMatches)
     }
 
     // ---- Roster ----------------------------------------------------------------------------------------------
@@ -693,7 +802,7 @@ class AppModel(private val context: Context) {
         _unreadBots.value = unread.markUnread(key, bot)
     }
 
-    private fun rosterFile(a: GatewayAccount) = File(context.filesDir, "lists/roster-${a.key.hashCode()}.json")
+    private fun rosterFile(a: GatewayAccount) = File(context.filesDir, "lists/roster-${net.sitekings.hermeshq.gateways.AccountScope.id(a.key)}.json")
     private fun readRosterCache(a: GatewayAccount): List<Bot>? = runCatching {
         parseRoster(net.sitekings.hermeshq.net.HermesJson.parseToJsonElement(rosterFile(a).readText()))
     }.getOrNull()
@@ -810,7 +919,7 @@ class AppModel(private val context: Context) {
     private fun readPrefs() = context.getSharedPreferences("session_unread", Context.MODE_PRIVATE)
 
     private fun loadReadState(account: GatewayAccount) {
-        val key = account.key.hashCode().toString()
+        val key = net.sitekings.hermeshq.gateways.AccountScope.id(account.key)
         readStateKey = key
         unreadState = runCatching {
             net.sitekings.hermeshq.sessions.SessionUnreadState.fromJson(readPrefs().getString(key, null)?.let { net.sitekings.hermeshq.net.HermesJson.parseToJsonElement(it) })
@@ -960,7 +1069,7 @@ class AppModel(private val context: Context) {
     private val latestReads = java.util.Collections.synchronizedSet(HashSet<String>())
     private var latestFlush: Job? = null
 
-    private fun latestFile(a: GatewayAccount) = File(context.filesDir, "lists/latest-${a.key.hashCode()}.json")
+    private fun latestFile(a: GatewayAccount) = File(context.filesDir, "lists/latest-${net.sitekings.hermeshq.gateways.AccountScope.id(a.key)}.json")
 
     private fun latestText(key: String): String? = latestKept[key]?.text
 

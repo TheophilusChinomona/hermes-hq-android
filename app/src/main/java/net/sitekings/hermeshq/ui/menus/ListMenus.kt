@@ -205,7 +205,7 @@ fun BotRowMenu(
     var screen by remember { mutableStateOf(false) }
     var browser by remember { mutableStateOf(false) }
     var newSection by remember { mutableStateOf(false) }
-    val muted = (mutes[bot.profile] ?: 0L) > System.currentTimeMillis()
+    val muted = (net.sitekings.hermeshq.notify.AlertPrefs.lookup(mutes, model.connection?.http?.account?.key, bot.profile) ?: 0L) > System.currentTimeMillis()
     val screenTitle = net.sitekings.hermeshq.screen.ScreenKinds.kind(model.connection?.http?.account?.key).menuTitle
     val menu = BotMenuModel.menu(bot, unread, muted, screen = screenTitle, browser = model.connection != null)
 
@@ -235,7 +235,7 @@ fun BotRowMenu(
             BotMenuItem.VIEW_SESSIONS -> actions.onViewSessions(bot)
             BotMenuItem.SCREEN -> screen = true
             BotMenuItem.WATCH_BROWSER -> browser = true
-            BotMenuItem.MUTE -> model.alertPrefs.setMuted(bot.profile, null)
+            BotMenuItem.MUTE -> model.alertPrefs.setMuted(model.connection?.http?.account?.key, bot.profile, null)
             BotMenuItem.UNREAD -> if (unread) model.markRead(bot) else model.markUnread(bot)
             BotMenuItem.SHOW -> hide(false)
             BotMenuItem.HIDE -> hide(true)
@@ -249,7 +249,7 @@ fun BotRowMenu(
         when {
             r.id == BotMenuItem.MUTE && !muted -> HQSubmenu(r.title, icon) {
                 AlertPrefs.MuteChoice.entries.forEach { c ->
-                    HQMenuItem(c.title) { open = false; model.alertPrefs.setMuted(bot.profile, c.until()) }
+                    HQMenuItem(c.title) { open = false; model.alertPrefs.setMuted(model.connection?.http?.account?.key, bot.profile, c.until()) }
                 }
             }
             r.id == BotMenuItem.CHATS_UNDER -> HQSubmenu(r.title, icon) {

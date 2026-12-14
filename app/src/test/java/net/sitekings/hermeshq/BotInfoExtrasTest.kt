@@ -75,10 +75,11 @@ class BotInfoExtrasTest {
 
     @Test fun muteStoreIsTheRowMenus() {
         val prefs = AlertPrefs(ApplicationProvider.getApplicationContext())
-        prefs.setMuted("ivy", AlertPrefs.MuteChoice.HOUR.until())
-        assertTrue(prefs.isMuted("ivy"))
-        prefs.setMuted("ivy", null)
-        assertFalse(prefs.isMuted("ivy"))
+        val gw = "https://studio.example.com|qa"
+        prefs.setMuted(gw, "ivy", AlertPrefs.MuteChoice.HOUR.until())
+        assertTrue(prefs.isMuted(gw, "ivy"))
+        prefs.setMuted(gw, "ivy", null)
+        assertFalse(prefs.isMuted(gw, "ivy"))
     }
 
     @Test fun botVoiceShowsOneProvider() {

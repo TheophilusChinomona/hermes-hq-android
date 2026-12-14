@@ -166,10 +166,29 @@ private fun SignedIn(model: AppModel) {
     }
 
     // A tapped alert opens its chat on top of whatever is showing.
+    var alertSwitchAsk by remember { mutableStateOf<net.sitekings.hermeshq.notify.ChatTarget?>(null) }
+    alertSwitchAsk?.let { t ->
+        val work = remember(t) { GatewaySwitchGuard.liveWork() }
+        val name = model.accounts.value.firstOrNull { it.key == t.accountKey }?.let { net.sitekings.hermeshq.settings.GatewayNaming.title(it) } ?: "This Gateway"
+        if (work == null) LaunchedEffect(t) { alertSwitchAsk = null; model.switchForAlert(t) }
+        else net.sitekings.hermeshq.settings.ConfirmDialog(
+            "Switch to $name?", work.message, work.action, destructive = true,
+            onConfirm = { alertSwitchAsk = null; work.end(); model.switchForAlert(t) }, onDismiss = { alertSwitchAsk = null },
+        )
+    }
     val pending by model.pendingOpen.collectAsState()
     LaunchedEffect(pending) {
         val t = pending ?: return@LaunchedEffect
         model.pendingOpen.value = null
+        // [all-gateways] Another gateway's alert switches to that gateway first; its chat opens once the switch lands.
+        when (val step = model.alertRoute(t)) {
+            is net.sitekings.hermeshq.gateways.AlertRoute.Step.Open -> {}
+            is net.sitekings.hermeshq.gateways.AlertRoute.Step.Switch -> {
+                if (GatewaySwitchGuard.liveWork() == null) model.switchForAlert(step.target) else alertSwitchAsk = step.target
+                return@LaunchedEffect
+            }
+            net.sitekings.hermeshq.gateways.AlertRoute.Step.Gone -> { model.linkNotice.value = net.sitekings.hermeshq.gateways.AlertRoute.GONE; return@LaunchedEffect }
+        }
         if (stack.lastOrNull()?.let { it.storedId == t.storedId && it.profile == t.profile } != true) {
             stack.add(ChatRoute(t.storedId, t.profile, t.title.ifEmpty { model.ownerName(t.profile) }))
         }
@@ -191,6 +210,18 @@ private fun SignedIn(model: AppModel) {
     // [groups] A gateway-hosted group chat open over the tabs (its own screen, not a ChatRoute).
     var openRoom by remember { mutableStateOf<String?>(null) }
 
+    // [all-gateways] A group chat picked on another gateway in the merged list opens once the switch has landed and that
+    // gateway's own listing names it (never a room with the same key on the gateway before).
+    val pendingRoom by model.pendingRoom.collectAsState()
+    LaunchedEffect(pendingRoom, accountKey) {
+        val p = pendingRoom ?: return@LaunchedEffect
+        if (p.accountKey != accountKey || model.connection?.http?.account?.key != p.accountKey) return@LaunchedEffect
+        model.pendingRoom.value = null
+        val rooms = model.groups ?: return@LaunchedEffect
+        val found = rooms.room(p.roomKey) != null || kotlinx.coroutines.withTimeoutOrNull(20_000) { rooms.rooms.first { p.roomKey in it } } != null
+        if (found && model.connection?.http?.account?.key == p.accountKey && model.groups === rooms) { stack.clear(); openRoom = p.roomKey }
+    }
+
     val top = stack.lastOrNull()
     BackHandler(enabled = top != null) { stack.removeAt(stack.lastIndex) }
     if (top == null) openRoom?.let { key ->
@@ -204,7 +235,7 @@ private fun SignedIn(model: AppModel) {
         DisposableEffect(top) {
             model.openChatKey = "${top.profile}/${top.storedId}"
             model.markChatRead(top.storedId, top.profile) // [read-sync] every way in reads the chat, not a row's tap alone
-            model.notifier.cancel(net.sitekings.hermeshq.notify.ChatTarget(top.storedId, top.profile, top.title))
+            model.notifier.cancel(net.sitekings.hermeshq.notify.ChatTarget(top.storedId, top.profile, top.title, model.connection?.http?.account?.key))
             onDispose {
                 model.openChatKey = null
                 model.markChatRead(top.storedId, top.profile, leaving = true)

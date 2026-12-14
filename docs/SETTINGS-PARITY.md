@@ -82,7 +82,7 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 |---|---|---|---|
 | Completion Sound / Sound (14 presets) / Haptics | toggle / nav / toggle | `hqn.completionSound*`, `hqn.haptics` | Done |
 | Power Saver | menu | local | Done |
-| Notifications page | toggles | push add-on | Done (Android's own Stay Connected) |
+| Notifications page | toggles | push add-on | Done (Android's own Stay Connected). With Show All Gateways Together, replies that finish on another gateway peek in the app or alert, named for that gateway; a tap switches there first (no Reply button on those alerts) |
 | Device Access | rows | system permissions | Done |
 
 ## Gateway pages (ConfigCatalog)
@@ -167,7 +167,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Brain › Context Window, Fallback Models, Auxiliary Models, Subagents | nav | per-bot config | Done |
 | Brain › Skills, Instructions (SOUL) | nav | capabilities, SOUL | Done |
 | Chats › Bot Chat, 3 recent, New Chat, Mark Bot Chat as Read | rows | `session.*`, unread store | Done, with "All Chats with <bot>" (the row menu's View Sessions) and Mark as Read / Mark as Unread |
-| Settings › Notifications › Mute Notifications | menu | `AlertPrefs` per-bot mutes (the row menu's store) | Done (Off, 1 Hour, 8 Hours, 1 Week, Always; a timed mute shows "Until …"). On this phone only, as on iOS |
+| Settings › Notifications › Mute Notifications | menu | `AlertPrefs` per-bot mutes (the row menu's store) | Done (Off, 1 Hour, 8 Hours, 1 Week, Always; a timed mute shows "Until …"). On this phone only, kept per gateway as on iOS (a bot muted on one gateway is not muted on another; it also quiets that gateway's All Gateways Together alerts) |
 | Settings › Talk › Voice | nav | per-bot `tts.*`, `voice.auto_tts` | Done (`BotVoice`: the bot's own config page with only the chosen provider's keys) |
 | Settings › Bot colour | picker | `hqn.botMessageColour.*` | Done |
 | Settings › Organize › Pinned, Show in Bots, Section (+ New Section…) | toggle / menu | `profiles.configure` ui_meta | Done |
