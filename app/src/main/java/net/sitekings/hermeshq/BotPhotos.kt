@@ -98,7 +98,7 @@ class BotPhotoStore(private val context: Context, private val scope: CoroutineSc
     private var queue: Job? = null
     private var pending: List<Bot> = emptyList()
 
-    private fun dir(): File = File(context.filesDir, "botphotos-${account?.hashCode()}")
+    private fun dir(): File = File(context.filesDir, "botphotos-${account?.let { net.sitekings.hermeshq.gateways.AccountScope.id(it) }}")
     private fun file(profile: String) = File(dir(), BotPhotoRules.sha16(profile.toByteArray()) + ".png")
 
     /** A gateway account is in use (null: none): its kept verdicts and photos are loaded. */
@@ -234,7 +234,7 @@ class BotPhotoStore(private val context: Context, private val scope: CoroutineSc
 
     /** Sign-out or gateway removal: the account's photos go. */
     fun purge(accountKey: String) {
-        val folder = File(context.filesDir, "botphotos-${accountKey.hashCode()}")
+        val folder = File(context.filesDir, "botphotos-${net.sitekings.hermeshq.gateways.AccountScope.id(accountKey)}")
         scope.launch(Dispatchers.IO) { runCatching { folder.deleteRecursively() } }
         if (accountKey == account) use(null)
     }

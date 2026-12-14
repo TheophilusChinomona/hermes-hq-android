@@ -94,7 +94,7 @@ class AllGatewaysShotsTest {
                 GatewayNewsTest.row("default", "h-1", 1_790_000_000.0), GatewayNewsTest.row("gardener", "h-2", 1_789_000_000.0),
             )))
         }
-        File(app.filesDir, "lists/roster-${home.key.hashCode()}.json").apply { parentFile?.mkdirs() }.writeText(cached.toString())
+        File(app.filesDir, "lists/roster-${AccountScope.id(home.key)}.json").apply { parentFile?.mkdirs() }.writeText(cached.toString())
 
         val model = AppModel(app)
         model.gatewayPrefs.setAllGateways(true)

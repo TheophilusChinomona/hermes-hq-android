@@ -136,6 +136,11 @@ fun MessageRow(
     if (m.role == ChatMessage.Role.USER) net.sitekings.hermeshq.voice.VoiceChatRecord.parse(m.text)?.let { net.sitekings.hermeshq.ui.voice.VoiceRecordRow(m, it); return }
     if (m.role == ChatMessage.Role.ASSISTANT && !m.pending && m.error == null && m.parts.all { it is Part.Text && net.sitekings.hermeshq.voice.SilentWords.isMarker(it.text) } && m.parts.isNotEmpty()) return
     if (m.systemNotice || m.role == ChatMessage.Role.SYSTEM) {
+        // [alerts] A plugin card with an alert directive is an alert card, not a notice line.
+        TranscriptCards.pluginAlert(m)?.let { card ->
+            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)) { TranscriptCards.Draw(card, m) }
+            return
+        }
         Text(
             m.text, color = colors.secondaryText, fontSize = (13 * scale).sp, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 6.dp),
@@ -159,7 +164,16 @@ fun MessageRow(
         // words beside it are left out once the reply has settled.
         val drawn = if (mine) emptyList() else TranscriptCards.cards(m)
         val drawnIds = drawn.mapTo(HashSet()) { it.callId }
-        for (p in m.parts) {
+        // [alerts] A settled reply with no card of its own: words that are a forwarded notification draw as cards.
+        val readsText = !mine && net.sitekings.hermeshq.chat.cards.MessageAlertCards.readsText(m)
+        for ((index, p) in m.parts.withIndex()) {
+            val fromText = if (p is Part.Text) TranscriptCards.textBlocks(m, index, p.text, readsText,
+                cards?.isOpen(net.sitekings.hermeshq.chat.cards.MessageAlertCards.originalKey(m.id, index)) == true) else null
+            if (fromText != null) {
+                if (run.isNotEmpty()) { blocks.add(run); run = ArrayList() }
+                blocks.addAll(fromText)
+                continue
+            }
             if (p is Part.Tool) {
                 val card = if (p.toolCallId in drawnIds) drawn.first { it.callId == p.toolCallId } else null
                 when {

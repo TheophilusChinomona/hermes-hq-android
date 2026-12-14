@@ -158,6 +158,12 @@ fun TilesScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
         error = null
         try { doc = api.load() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = MoreWire.reason(e) }
         jobs = runCatching { jobsApi.list("all") }.getOrNull()
+        // [tile-models] A tile's job that drifted from Settings › Tile Model (or its own pick) is changed once.
+        val pins = doc?.pins; val read = jobs; val account = model.connection?.http?.account?.key
+        if (pins != null && read != null && account != null &&
+            net.sitekings.hermeshq.models.TileModelSync.quiet(account, net.sitekings.hermeshq.models.TileModelSettings(context, account), jobsApi, pins, read)) {
+            jobs = runCatching { jobsApi.list("all") }.getOrNull() ?: read
+        }
     }
     LaunchedEffect(Unit) {
         TileMakers.outcomes.collect { o ->
@@ -286,6 +292,17 @@ fun TilesScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
                                         },
                                         pause = { job, p -> updateJob(job, if (p) "Updates Paused" else "Updates Resumed") { jobsApi.setPaused(job, p) } },
                                         fix = { job -> change = TileChange(pin, ChangeTileMode.CHANGE, TileJobs.fixPrefill(job.lastError)) },
+                                        modelMenu = { job -> TileModelMenu(model.connection?.http?.account?.key, job, botName(pin.profile), botOf(pin.profile)?.model, close) { pick ->
+                                            val account = model.connection?.http?.account?.key ?: return@TileModelMenu
+                                            val settings = net.sitekings.hermeshq.models.TileModelSettings(context, account)
+                                            settings.setOverride(pick, job.key)
+                                            scope.launch {
+                                                when (val o = net.sitekings.hermeshq.models.TileModelSync.reconcile(job, account, settings, jobsApi, force = true)) {
+                                                    is net.sitekings.hermeshq.models.TileModelSync.Outcome.Failed -> hud = "Couldn’t Change the Model" to true
+                                                    else -> { hud = (if (o == net.sitekings.hermeshq.models.TileModelSync.Outcome.Changed) "Model Changed" else "Model Unchanged") to false; tick++ }
+                                                }
+                                            }
+                                        } },
                                     )
                                     if (maker?.isChange == true) HQMenuItem("Changing…", Icons.Filled.AutoFixHigh) { close(); maker.storedId?.let { openChat(it, pin.profile, "New Chat") } }
                                     else HQMenuItem("Change…", Icons.Filled.AutoFixHigh, enabled = botOf(pin.profile) != null) { close(); change = TileChange(pin, ChangeTileMode.CHANGE) }
@@ -394,6 +411,7 @@ private fun UpdatesMenu(
     pin: Tiles.Pin, name: String, botName: String, jobs: List<CronJob>?, job: CronJob?, close: () -> Unit,
     keep: (TileJobs.Frequency) -> Unit, often: (CronJob, TileJobs.Frequency) -> Unit, now: (CronJob) -> Unit,
     pause: (CronJob, Boolean) -> Unit, fix: (CronJob) -> Unit,
+    modelMenu: (@Composable (CronJob) -> Unit)? = null,
 ) {
     when {
         jobs == null -> HQMenuItem("Couldn’t Read Updates", Icons.Filled.Schedule, enabled = false) {}
@@ -409,11 +427,30 @@ private fun UpdatesMenu(
             HQMenuItem(if (failed) "Retry Now" else "Update Now", Icons.Filled.Refresh) { close(); now(job) }
             val paused = TileJobs.isPaused(job)
             HQMenuItem(if (paused) "Resume Updates" else "Pause Updates", if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause) { close(); pause(job, !paused) }
+            modelMenu?.invoke(job)
             if (failed) {
                 HQMenuItem("Last Update Failed", Icons.Filled.WarningAmber, enabled = false, subtitle = job.lastError?.lineSequence()?.firstOrNull()) {}
                 HQMenuItem("Fix with $botName…", Icons.Filled.Build) { close(); fix(job) }
             }
         }
+    }
+}
+
+/**
+ * [tile-models] A tile's Updates › Model (upstream TileModelSync.shortList): Use Tile Default, then the account's
+ * starred and recent models; a pick is this tile's own model, put on its job at once.
+ */
+@Composable
+private fun TileModelMenu(account: String?, job: CronJob, botName: String, botModel: String?, close: () -> Unit, onPick: (net.sitekings.hermeshq.models.TileModelPick?) -> Unit) {
+    if (account == null || net.sitekings.hermeshq.models.TileModels.isScriptOnly(job)) return
+    val context = LocalContext.current
+    val settings = remember(account) { net.sitekings.hermeshq.models.TileModelSettings(context, account) }
+    val prefs = remember(account) { net.sitekings.hermeshq.models.ModelPrefs.get(context, account) }
+    val own = settings.override(job.key)
+    val list = net.sitekings.hermeshq.models.TileModels.shortList(prefs.favorites, prefs.recents.map { net.sitekings.hermeshq.models.TileModelPick.of(it.provider, it.id) }, emptyList(), own)
+    HQSubmenu("Model", Icons.Filled.AutoFixHigh, subtitle = net.sitekings.hermeshq.models.TileModels.modelSubtitle(job, botName, botModel)) {
+        HQMenuItem(net.sitekings.hermeshq.models.TileModels.useDefaultTitle(settings.defaultModel, botName, botModel), checked = own == null) { close(); if (own != null) onPick(null) }
+        list.forEach { p -> HQMenuItem(net.sitekings.hermeshq.models.TileModels.name(p), subtitle = p.provider.ifEmpty { null }, checked = own == p) { close(); if (own != p) onPick(p) } }
     }
 }
 

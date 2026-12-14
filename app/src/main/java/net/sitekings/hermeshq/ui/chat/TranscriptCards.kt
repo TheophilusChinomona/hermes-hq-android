@@ -56,6 +56,31 @@ object TranscriptCards {
         return out
     }
 
+    /**
+     * [alerts] A settled reply's text part read as alert cards (the iPhone's ChatRow): the bot's words before them, the
+     * cards (row `t<i>`, or `t<i>_<j>` in a digest), the words after; null keeps the part its bubble (prose, a reply
+     * drawing a card of its own, or Show Original on).
+     */
+    fun textBlocks(m: ChatMessage, index: Int, text: String, reads: Boolean, original: Boolean): List<Any>? {
+        if (!reads || original) return null
+        val batch = MessageAlertCards.extractPlainTextBatch(text) ?: return null
+        val out = ArrayList<Any>()
+        if (CardText.trim(batch.before).isNotEmpty()) out += Part.Text(batch.before)
+        batch.alerts.forEachIndexed { j, a ->
+            val suffix = if (batch.alerts.size == 1) "t$index" else "t${index}_$j"
+            out += Card.Alert(suffix, MessageAlertCards.rowId(m.id, suffix), a)
+        }
+        if (CardText.trim(batch.after).isNotEmpty()) out += Part.Text(batch.after)
+        return out
+    }
+
+    /** [alerts] A plugin card's alert (row `pcard`), drawn in place of the notice line; null draws the line. */
+    fun pluginAlert(m: ChatMessage): Card.Alert? {
+        if (m.pluginCard == null) return null
+        val (rowId, a) = MessageAlertCards.alerts(m).firstOrNull() ?: return null
+        return Card.Alert("pcard", rowId, a)
+    }
+
     /** An alert call repeating one already drawn in this reply: it draws nothing (not even a step). */
     fun isRepeatedAlert(t: Part.Tool, drawn: List<Card>): Boolean =
         t.toolName in MessageAlertCards.TOOLS && drawn.none { it.callId == t.toolCallId } &&

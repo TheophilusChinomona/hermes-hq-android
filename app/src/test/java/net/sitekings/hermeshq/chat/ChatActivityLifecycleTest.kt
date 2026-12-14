@@ -126,6 +126,31 @@ class ChatActivityLifecycleTest {
         assertEquals(ActivityPresentation.Status.DONE, ActivityPresentation.status(done.tool("call")))
     }
 
+    @Test fun delayedOpeningSnapshotCannotOverwriteAHiddenSendBeforeItsFirstEvent() = runBlocking {
+        val holdHistory = CountDownLatch(1)
+        gateway.historyGate = holdHistory
+        gateway.history = """{"messages":[{"role":"user","row_id":11,"content":"Earlier prompt"}]}"""
+        gateway.resumeInflight = """{"user":"Old prompt","assistant":"Old reply prefix"}"""
+        try {
+            open(waitForHistory = false)
+            state { it.model.model == "fixture-ready" }
+            assertTrue(chat.state.value.loading)
+            withContext(chatThread) { chat.sendHidden("Check the draft") }
+            val sent = withTimeout(TIMEOUT) { gateway.hiddenSubmit.await() }
+            assertEquals("Check the draft", sent.str("text"))
+        } finally {
+            holdHistory.countDown()
+        }
+        withTimeout(TIMEOUT) { chat.attachment.first { chat.isAttached(it) } }
+        assertTrue(chat.state.value.busy)
+        assertEquals(listOf("Earlier prompt"), chat.messages.map { it.text })
+
+        gateway.event("message.start")
+        gateway.event("message.complete", """{"text":"Draft checked.","row_id":12}""")
+        val done = state { !it.busy }
+        assertEquals(listOf("Earlier prompt", "Draft checked."), done.messages.map { it.text })
+    }
+
     @Test fun delayedOpeningPageDoesNotDropAReplyThatCompletedDuringOpen() = runBlocking {
         val holdHistory = CountDownLatch(1)
         gateway.historyGate = holdHistory
@@ -381,11 +406,13 @@ class ChatActivityLifecycleTest {
         @Volatile private lateinit var socket: WebSocket
         @Volatile var history = """{"messages":[]}"""
         @Volatile var historyGate: CountDownLatch? = null
+        @Volatile var resumeInflight: String? = null
         @Volatile var runtime = OLD_RUNTIME
         @Volatile var refuseLaterProcesses = false
         val resumeCount = AtomicInteger()
         val processCount = AtomicInteger()
         val submitCount = AtomicInteger()
+        val hiddenSubmit = CompletableDeferred<JsonObject>()
         val redirect = CompletableDeferred<JsonObject>()
         val activation = CompletableDeferred<Rpc>()
         val firstHelpers = CompletableDeferred<Rpc>()
@@ -423,7 +450,9 @@ class ChatActivityLifecycleTest {
             when (frame.str("method")) {
                 "session.resume" -> {
                     resumeCount.incrementAndGet()
-                    rpc.result("""{"session_id":"$runtime","running":false,"info":{"model":"fixture-ready"}}""")
+                    val inflight = resumeInflight
+                    val turn = if (inflight == null) """"running":false""" else """"running":true,"inflight":$inflight"""
+                    rpc.result("""{"session_id":"$runtime",$turn,"info":{"model":"fixture-ready"}}""")
                 }
                 "session.activate" -> activation.complete(rpc)
                 "session.redirect" -> {
@@ -444,7 +473,10 @@ class ChatActivityLifecycleTest {
                 }
                 "prompt.submit" -> {
                     submitCount.incrementAndGet()
-                    rpc.error(4009)
+                    if (rpc.params.str("display_kind") == "hidden") {
+                        hiddenSubmit.complete(rpc.params)
+                        rpc.result("""{"status":"streaming"}""")
+                    } else rpc.error(4009)
                 }
                 "bot_delivery.list" -> rpc.result("""{"deliveries":[]}""")
                 else -> rpc.error(-32601)

@@ -10,7 +10,7 @@ import net.sitekings.hermeshq.model.Bot
 class UnreadStore(context: Context) {
     private val prefs = context.getSharedPreferences("unread", Context.MODE_PRIVATE)
 
-    private fun k(account: String, profile: String) = "${account.hashCode()}|$profile"
+    private fun k(account: String, profile: String) = "${net.sitekings.hermeshq.gateways.AccountScope.id(account)}|$profile"
 
     @Synchronized
     fun update(account: String, bots: List<Bot>, openChatKey: String?): Set<String> {
@@ -56,12 +56,12 @@ class UnreadStore(context: Context) {
 
     /** [all-gateways] The bots of [account] still unread on this phone (its own dots, kept while another gateway is in use). */
     @Synchronized
-    fun unreadSet(account: String): Set<String> = prefs.all.filter { it.key.startsWith("u|${account.hashCode()}|") && it.value == true }
+    fun unreadSet(account: String): Set<String> = prefs.all.filter { it.key.startsWith("u|${net.sitekings.hermeshq.gateways.AccountScope.id(account)}|") && it.value == true }
         .map { it.key.substringAfterLast('|') }.toSet()
 
     private fun mark(account: String, bot: Bot, unread: Boolean): Set<String> {
         prefs.edit().putBoolean("u|${k(account, bot.profile)}", unread).commit()
-        return prefs.all.filter { it.key.startsWith("u|${account.hashCode()}|") && it.value == true }
+        return prefs.all.filter { it.key.startsWith("u|${net.sitekings.hermeshq.gateways.AccountScope.id(account)}|") && it.value == true }
             .map { it.key.substringAfterLast('|') }.toSet()
     }
 }

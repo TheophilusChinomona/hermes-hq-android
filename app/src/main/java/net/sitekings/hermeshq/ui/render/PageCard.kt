@@ -390,8 +390,9 @@ internal fun androidx.compose.foundation.layout.ColumnScope.HtmlPageContent(
             val name = fileName.ifEmpty { "the page" }
             target = null
             if (t == null) { js("window.__hqComment&&window.__hqComment.release()"); status = "Couldn’t send the comment"; return@PageCommentBox }
-            // Android's chat send has one text: the bot gets the full message (the bubble shows it too).
-            t.send(PageTalk.message(note, part, name).first)
+            // Your own message: the bot gets the part of the page as well, the bubble shows the shorter words.
+            val (text, display) = PageTalk.message(note, part, name)
+            t.comment(text, display)
             js("window.__hqComment&&window.__hqComment.sent()")
             status = PageTalk.sentStatus(t.botName)
         }, onClose = { target = null; js("window.__hqComment&&window.__hqComment.release()") })

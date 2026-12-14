@@ -98,6 +98,8 @@ internal fun SessionRowLine(
     pr: net.sitekings.hermeshq.sessions.PrStatus? = null,
     /** [coding-pr-review] The mark opens the chat's PR card (instead of the chat). */
     onPr: (() -> Unit)? = null,
+    // Keep the swipe actions covered even when the row sits on an inset panel.
+    rowColor: Color = MaterialTheme.colorScheme.background,
 ) {
     // [density] Compact: a shorter first line, a smaller face and title, less padding (upstream `Density.ios`).
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -132,7 +134,7 @@ internal fun SessionRowLine(
     }
     val verdict = net.sitekings.hermeshq.sessions.PrVerdict.of(pr)
     Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+        Modifier.fillMaxWidth().background(rowColor)
             .workingArc(working, RoundedCornerShape(WorkingArc.ROW_CORNER), WorkingArc.ROW_INSET_H, 2.dp).combinedTap(onClick, onLongClick)
             .heightIn(min = if (compact) 36.dp else 48.dp)
             .padding(start = 4.dp, end = 22.dp, top = if (compact) 6.dp else 10.dp, bottom = if (compact) 6.dp else 10.dp).semantics { contentDescription = spoken },

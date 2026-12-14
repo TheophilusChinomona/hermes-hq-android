@@ -73,7 +73,7 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 | Keyboard Shortcuts › Dictate with Hermes | key recorder | `hqn.dictationShortcut` | N/A (a hardware-keyboard `UIKeyCommand`. Android phones rarely have one, and the composer is owned elsewhere) |
 | Startup & Models › Reopen Last Chat on Launch | toggle | `display.resume_last_session` via `PUT /api/config`; cache `launchChat.resume.<account>`; chat `launchChat.chat.<account>` | Done. Partial: no crash marker, and the chat reopens over the list it came from only for chats on the stack |
 | Startup & Models › In-App Tips | toggle | `hqn.inAppTips` | Done |
-| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Missing (no model favorites on Android) |
+| Favorites Wait for Models / Clear Favorite & Recent Models… | toggle / button | `hq.models.waitForCatalog`, ModelPrefs | Done (`models/ModelPrefs.kt`; favourites, recents and presets per gateway, synced over `/api/ui-preferences` by `models/UiPreferencesSync.kt`) |
 | Inline Embeds, Text Direction, Chat Font, Vibe Hearts | menu / toggle | local, `desktop.font_family` | Done (upstream rows from its desktop parity) |
 
 ## Sounds & Haptics, Notifications, Device Access
@@ -82,7 +82,7 @@ The tables do not cover iOS rows that are Mac-only or OpenClaw-only. Mac-only ro
 |---|---|---|---|
 | Completion Sound / Sound (14 presets) / Haptics | toggle / nav / toggle | `hqn.completionSound*`, `hqn.haptics` | Done |
 | Power Saver | menu | local | Done |
-| Notifications page | toggles | push add-on | Done (Android's own Stay Connected) |
+| Notifications page | toggles | push add-on | Done (Android's own Stay Connected). With Show All Gateways Together, replies that finish on another gateway peek in the app or alert, named for that gateway; a tap switches there first (no Reply button on those alerts) |
 | Device Access | rows | system permissions | Done |
 
 ## Gateway pages (ConfigCatalog)
@@ -96,15 +96,15 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Models › Fallback Models | list | `fallback_providers` | Done, per bot |
 | Models › Auxiliary Models | rows | `/api/model/auxiliary` | Done, per bot |
 | Models › Mixture of Agents | editor | `GET/PUT /api/model/moa`, `/api/model/options?explicit_only=1` | Done (`MixtureOfAgents.kt`, per bot) |
-| Models › Tile Model | page | app-side + cron | Missing |
+| Models › Tile Model | page | app-side + cron | Done (`TileModelPage.kt`, `models/TileModels.kt`; Default and Fallback put on every tile job with `PUT /api/cron/jobs/<id>`, a tile’s own pick under Updates › Model). Partial: no Tile Activity section or Pause All Tile Updates, and a tile’s Model menu offers favourites and recents but no Other Model… chooser |
 | Replies & Attachments › Personality, Time Zone, Reasoning Blocks, Question Timeout, Image Attachments | choice / switch / number | `display.personality`, `timezone`, `display.show_reasoning`, `agent.clarify_timeout`, `agent.image_input_mode` | Done |
 | Memory › Persistent Memory (5 rows), Context & Compression (7 rows) | switch / number / choice / percent | `memory.*`, `context.engine`, `compression.*`, `auxiliary.compression.timeout` | Done |
 | Workspace › Projects, Shell, Files | text / switch / list / choice / number | `terminal.cwd`, `desktop.repo_scan_*`, `terminal.persistent_shell`, `terminal.env_passthrough`, `code_execution.mode`, `file_read_max_chars` | Done |
 | Workspace › Sessions (Auto-Archive, Archive After, Default Project Folder) | switch / number / text | `sessions.auto_archive*`, local folder | Done |
-| Workspace › Tasks | switch | hermes-hq-push TasksHub | Missing (Tasks is not on Android) |
+| Workspace › Tasks | switch | hermes-hq-push TasksHub | Done (`settings/TasksSwitch.kt`: the add-on’s `enabled` setting via `PUT /tasks/settings`; off hides Tasks in More) |
 | Safety › Approvals, Privacy & Network, Checkpoints | choice / number / switch / list | `approvals.*`, `command_allowlist`, `security.*`, `checkpoints.*` | Done |
 | Browser › Browser Profile, Local & Private URLs | switch | `browser.*` | Done |
-| Browser › Browser Use Cloud | page | browser add-on API | Missing |
+| Browser › Browser Use Cloud | page | browser add-on API | Done (`settings/BrowserCloudPage.kt`, `browser/BrowserCloud.kt`: API Key, Remove API Key, Use for All Bots with its skipped bots, `GET`/`POST <add-on>/cloud`). Partial: with no browser add-on it offers “Ask <main> to Install It” rather than the add-on setup sheet; ported from the iOS wire format, not checked against a live add-on |
 | Advanced › Agent Limits, Tool Access, Output Limits, Updates | number / list / choice | `agent.*`, `toolsets`, `tool_output.*`, `updates.*` | Done, per bot |
 | Advanced › Terminal Backend | choice / number / text | `terminal.backend`, `terminal.timeout`, `terminal.*_image` | Done, per bot |
 | Advanced › Subagents | page | `delegation.*` | Done, per bot |
@@ -130,9 +130,9 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 |---|---|---|---|
 | Bot picker, install/upgrade states, On/Paused, Pace presets | picker / switch / choice | `/api/plugins/hermes-hq-proactive` | Done (`Proactivity.kt`) |
 | Morning, Quiet Hours, What It May Read, Where It Tells You, Watch For & Leave Alone, Advanced | sub-pages | the same route (PATCH, serial queue) | Done |
-| Check In Now (+ poll) | button | the same route | Done. Partial: no "Open Chat" afterwards |
+| Check In Now (+ poll) | button | the same route | Done (Open Chat afterwards) |
 | Open Items & History | link | `<gateway>/proactive` | Done (opens the browser) |
-| "Ask <main> to Restart Hermes", bot-in-chat install | button | sends a chat message | Missing (no send-to-chat helper outside the chat) |
+| "Ask <main> to Restart Hermes", bot-in-chat install | button | sends a chat message | Done (`settings/MainBotRequest.kt`: queued in the main bot’s chat, sent once, then the chat opens; Proactivity’s restart, Watch Browser’s and Browser Use Cloud’s “Ask <main> to Install It”; not on Hermes Cloud). Partial: the chat shows the request’s full text where iOS shows a short title |
 
 ## Add-on install (AddOnReminder)
 
@@ -151,7 +151,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | About › Version, Hermes on Your Gateway, Support, Privacy Policy | info / link | `/api/status` | Done |
 | About › What’s New, Rate HQ, Open-Source Licenses | nav | bundled | Done (What’s New renders CHANGELOG.md, copied into the assets at build time; Rate HQ opens the GitHub page, as there is no Play listing; `AboutExtras.kt`) |
 | Troubleshooting › Diagnostics | nav | local only | Partial (`Diagnostics.kt`: App, Gateway and Recent errors sections, Copy Diagnostics with the address hashed and the text redacted. Android records no startup, stability, smoothness or field metrics, and there is no Share Logs) |
-| Troubleshooting › Send Performance Logs, Detailed Logging, Mark a Slow Moment | toggle / button | `/api/plugins/hermes-hq-push/logs` | Missing (Android has no log uploader) |
+| Troubleshooting › Send Performance Logs, Detailed Logging, Mark a Slow Moment | toggle / button | `/api/plugins/hermes-hq-push/logs` | Done (`diagnostics/`: redacted log, per-gateway outbox, batched sends with back-off, crash records; redaction stricter than iOS: emails, IP addresses and phone numbers go too). Partial: Android logs far fewer events than iOS (launch, crashes, these switches, Browser Use Cloud, Tasks and the update’s end), with no request or connection timings yet |
 
 ## Bot Info (App/BotInfo/BotInfoSheet.swift) → `settings/bots/BotInfoFlow.kt`
 
@@ -167,7 +167,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Brain › Context Window, Fallback Models, Auxiliary Models, Subagents | nav | per-bot config | Done |
 | Brain › Skills, Instructions (SOUL) | nav | capabilities, SOUL | Done |
 | Chats › Bot Chat, 3 recent, New Chat, Mark Bot Chat as Read | rows | `session.*`, unread store | Done, with "All Chats with <bot>" (the row menu's View Sessions) and Mark as Read / Mark as Unread |
-| Settings › Notifications › Mute Notifications | menu | `AlertPrefs` per-bot mutes (the row menu's store) | Done (Off, 1 Hour, 8 Hours, 1 Week, Always; a timed mute shows "Until …"). On this phone only, as on iOS |
+| Settings › Notifications › Mute Notifications | menu | `AlertPrefs` per-bot mutes (the row menu's store) | Done (Off, 1 Hour, 8 Hours, 1 Week, Always; a timed mute shows "Until …"). On this phone only, kept per gateway as on iOS (a bot muted on one gateway is not muted on another; it also quiets that gateway's All Gateways Together alerts) |
 | Settings › Talk › Voice | nav | per-bot `tts.*`, `voice.auto_tts` | Done (`BotVoice`: the bot's own config page with only the chosen provider's keys) |
 | Settings › Bot colour | picker | `hqn.botMessageColour.*` | Done |
 | Settings › Organize › Pinned, Show in Bots, Section (+ New Section…) | toggle / menu | `profiles.configure` ui_meta | Done |
@@ -176,8 +176,8 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Settings › Delete Bot | destructive | `ProfilesController.delete` | Done (`DeleteProfileDialog`; not for the default bot) |
 | Footer "Bot ID <id> · <gateway>" | text | — | Done |
 | Edit Bot (title, description), Edit Head | sheet | `profiles.configure` | Done. Edit Head's themes: Shapes, Robot, Dots, Orb, Pixel and Emoji are Done (`ui/heads/ThemeHeadSvg.kt` + `SvgMini.kt`, drawn plain with blink and look-about motion; theme grid, per-theme parts, colours, Antenna/Ears/Tile/Eyes/Remix; saved to the profile config). Matrix is Missing (its LED renderer is not ported; a Matrix head shows the default Shapes head and opens as Shapes) |
-| Bot Screen (row menu View / Watch Screen / Latest Screenshots, header tile) | page | `display.status`/`start`/`observe`, `/api/display/ws` (RFB 3.8), session messages | Done (`screen/`): live picture with pinch zoom, install / start / reconnect states, Latest Screenshots fallback; control via `display.lease.acquire`/`release` (Take Control, Give Back, End Their Control, trackpad pointer, two-finger wheel, keys and modifiers, paste). Missing: Tight/JPEG encodings, Mac helper input check, keeping a hold across relaunch |
-| Watch Browser (row menu More › Watch Browser) | page | `/api/plugins/hermes-hq-browser` (`/health`, `/activity`, `/bots`, `/sessions/<id>/watch`; legacy `dispatch-browser`) | Done (`browser/`): live page, why-no-browser states, Take Control / Give Back, trackpad, typing, back / forward / reload, copy / paste / select all, tabs and Follow, the bot's ask. Missing: address editing, page dialogs and choices, installing or updating the add-on, Browser Use Cloud |
+| Bot Screen (row menu View / Watch Screen / Latest Screenshots, header tile) | page | `display.status`/`start`/`observe`, `/api/display/ws` (RFB 3.8), session messages | Done (`screen/`): live picture with pinch zoom, install / start / reconnect states, Latest Screenshots fallback; control via `display.lease.acquire`/`release` (Take Control, Give Back, End Their Control, trackpad pointer, two-finger wheel, keys and modifiers, paste); Tight (Fill, JPEG, Basic copy / palette / gradient, four zlib streams) and JPEG encodings; the Mac helper's input check (`/api/plugins/hermes-hq-screen/health`, legacy `dispatch-screen`: Take Control waits for `control` + `tcc.events`, locked and secure-input notes); a hold kept across relaunch (saved per gateway and bot for 24 h: "You were in control", Resume Control, Give Back by the saved id, reclaimed after a reconnect). Missing: Enable Screen Control (the screen setup sheet with Hermes) |
+| Watch Browser (row menu More › Watch Browser) | page | `/api/plugins/hermes-hq-browser` (`/health`, `/activity`, `/bots`, `/sessions/<id>/watch`; legacy `dispatch-browser`) | Done (`browser/`): live page, why-no-browser states, Take Control / Give Back, trackpad, typing, back / forward / reload, copy / paste / select all, tabs and Follow, the bot's ask. address editing (Go: URL, bare host as https, else a web search), page dialogs and choices (alert / confirm / prompt / leave / account chooser / sign-in, answered with `answer`; watchers told), installing or updating the add-on (`plugins.manage install` on the main profile, then the owner restarts Hermes while `/health` is watched; the main bot's request to copy when Hermes won't take it; the popups update offered once per version). the main bot asked from its chat when Hermes won’t take the add-on or needs a restart (“Ask <main> to Install It / Restart Hermes”, `settings/MainBotRequest.kt`), or the request copied. Browser Use Cloud is in Settings › Browser |
 
 ## Capabilities (App/Capabilities, HermesKit/Store/CapabilitiesStore+More) → `settings/bots/Capabilities*.kt`
 
@@ -189,7 +189,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Skills › Skills Hub search | field | `/api/skills/hub/search` | Done (hidden on a Hermes without it) |
 | Tools › toolsets with use counts, Configuration Issues | switch / nav | `/api/tools/toolsets`, `/api/analytics/usage?days=365`, `/api/config/issues` | Done. iOS decodes `/api/config/issues` but shows it nowhere; Android shows it above the tools |
 | Tools › tool page (provider, keys, one-time install, model, terminal backend) | page | `/api/tools/toolsets/<n>/config\|provider\|models\|model`, `/api/env`, post-setup action, `/api/tools/terminal/backend(s)` | Done. Key values are typed once and never shown |
-| Tools › permission level (Auto-review / Needs approval) | menu | HQ add-on tool permissions | Missing (needs the add-on's permissions route; Android keeps on/off) |
+| Tools › permission level (Auto-review / Needs approval) | menu | HQ add-on tool permissions | Done (`settings/bots/ConnectorToolLevels.kt`: Always allow / Auto-review / Needs approval / Blocked per tool and Set All, written as the connector’s `tools.permissions`; levels shown only where the add-on enforces them, `toolPermissions` on its status) |
 | Connectors › Add a Connector (web address with OAuth or bearer token, or a command) | sheet | `mcp.servers.add` (`bearer_token` apart from the config), `reload.mcp` | Done |
 | Connectors › connector page (state, On, Sign In, tools as rules, Remove) | page | `mcp.servers.list/status/test/remove`, `PUT /api/mcp/servers/<n>/tools` (remove-then-add fallback) | Done |
 | Connectors › Sign In (OAuth) | flow | `mcp.servers.oauth.start/callback/poll/cancel`, loopback redirect | Done (Custom Tab + `LoopbackRelay`; a preferred port is not supported) |
@@ -208,7 +208,16 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Jobs › Inbox (All / Unread, mark read) | page | `inbox.list`, `inbox.read` | Done (hidden on a gateway without it) |
 | Jobs › job run history | list | REST `/api/cron/jobs/<id>/runs` | Done (`cron.runs` is OpenClaw-only) |
 | Status & Maintenance › Update Channel | menu | `POST /api/hermes/update/channel` | Done |
-| Status & Maintenance › Update (active work, force, cancel, escalate, receipt) | flow | `/api/hermes/update/active-work`, `/api/hermes/update`, `/cancel`, `/receipt` | Done. Missing: the iOS step-by-step sheet (Android shows the action's log) |
+| Status & Maintenance › Update (active work, force, cancel, escalate, receipt) | flow | `/api/hermes/update/active-work`, `/api/hermes/update`, `/cancel`, `/receipt` | Done (`ui/more/HermesUpdateSheet.kt`, `more/HermesUpdateFlow.kt`: Check, Wait for Bots, Install, Restart, Confirm, the version read back, Show Update Output, Copy Details) |
+
+## Voice › Live Words (App/Settings/Voice/VoiceSettingsPages.swift) → `ui/voice/VoiceSettingsScreen.kt`, `ui/voice/WordFixesScreen.kt`
+
+| Page › Row | Control | Wire / storage | Android |
+|---|---|---|---|
+| Live Words › Language (this phone's words, shown only for Words From › This Phone) | menu | local `hq.voice.liveWordsLanguage` (tag, "" = Automatic); not synced on iOS either | Done (`LiveWordsLanguage`; Automatic names the language it means; the phone's languages first, then what the on-device recognizer offers; the tag goes to `SpeechRecognizer` as `EXTRA_LANGUAGE`; Hermes keeps its own Speech to Text language) |
+| Live Words › Word Fixes (count) › list, swipe to delete, Add Word Fix…, Remove All Word Fixes… | nav / page | local `hq.voice.wordFixes` (iOS's JSON `[{heard, meant}]`, newest first, at most 200) | Done. iOS also syncs it in the gateway "library" document; Android has no settings sync yet, so it stays on this phone |
+| Tidy (no "uh"/"um", the person's fixes, bot and app names) | behaviour | none | Done (`voice/LiveWordsTidy.kt`, iOS's rules and test vectors) |
+| Fixing a memo's words in review (teaches Word Fixes) | tap the words | none | Done (`MemoController.reviseWords`, learned on send) |
 
 ## Look and feel
 

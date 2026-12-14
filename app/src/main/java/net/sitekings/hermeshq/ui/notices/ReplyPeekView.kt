@@ -134,8 +134,13 @@ internal fun PeekCard(alert: PeekAlert, others: Int, model: AppModel?, onOpen: (
     ) {
         Row(Modifier.padding(start = 12.dp, end = 18.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val bot = model?.botFor(alert.target.profile)
-            HeadView(bot?.let { Head.forBot(it) } ?: Head.default(alert.target.profile), 38.dp, profile = alert.target.profile)
+            // [all-gateways] Another gateway's reply wears that gateway's own bot head, never a face found by profile here.
+            val scoped = model?.scopedBotFor(alert.target)
+            if (scoped != null) HeadView(scoped, 38.dp)
+            else {
+                val bot = model?.botFor(alert.target.profile)
+                HeadView(bot?.let { Head.forBot(it) } ?: Head.default(alert.target.profile), 38.dp, profile = alert.target.profile)
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
                     Text(alert.name, style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label,

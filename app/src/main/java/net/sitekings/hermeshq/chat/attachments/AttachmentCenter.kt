@@ -11,7 +11,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,11 +54,12 @@ class AttachmentCenter(
     val items: StateFlow<Map<String, DraftAttachment>> = _items
     private val trays = ConcurrentHashMap<String, MutableStateFlow<List<String>>>()
     private val profiles = ConcurrentHashMap<String, String>()
-    private val _pickError = MutableStateFlow<String?>(null)
-    /** The "Couldn't Attach" alert's reason. */
-    val pickError: StateFlow<String?> = _pickError
+    private val pickErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val pendingPickErrors: StateFlow<Map<String, String>> = pickErrors
 
     private val queue = Channel<String>(Channel.UNLIMITED)
+    // A single full-size decode can require multiple bitmaps. Keep multi-pick memory bounded.
+    private val preparation = Semaphore(1)
     private var current: Pair<String, Job>? = null
     private val worker: Job = scope.launch { for (id in queue) runUpload(id) }
 
@@ -74,7 +76,11 @@ class AttachmentCenter(
 
     fun tray(chatKey: String): StateFlow<List<String>> = trays.getOrPut(chatKey) { MutableStateFlow(emptyList()) }
 
-    fun consumePickError() { _pickError.value = null }
+    fun consumePickError(chatKey: String) { pickErrors.update { it - chatKey } }
+
+    private fun reportPickError(chatKey: String, reason: String) {
+        pickErrors.update { it + (chatKey to reason) }
+    }
 
     private fun update(id: String, change: (DraftAttachment) -> DraftAttachment) {
         _items.update { m -> m[id]?.let { m + (id to change(it)) } ?: m }
@@ -95,7 +101,11 @@ class AttachmentCenter(
         val tray = trays.getOrPut(chatKey) { MutableStateFlow(emptyList()) }
         val room = AttachmentLimits.MAX_PER_MESSAGE - tray.value.size
         val taken = sources.take(minOf(room.coerceAtLeast(0), AttachmentLimits.MAX_PER_PICK))
-        if (sources.size > taken.size && room < sources.size) _pickError.value = AttachmentPrepareError.limitReached.message
+        if (sources.size > taken.size) {
+            val reason = if (room < AttachmentLimits.MAX_PER_PICK) AttachmentPrepareError.limitReached.message
+                else "Select up to ${AttachmentLimits.MAX_PER_PICK} items at a time."
+            reportPickError(chatKey, reason)
+        }
         for (source in taken) {
             val id = UUID.randomUUID().toString().uppercase()
             _items.update { it + (id to DraftAttachment(id, kindGuess, "", null)) }
@@ -103,15 +113,23 @@ class AttachmentCenter(
             tray.update { it + id }
             scope.launch {
                 val folder = File(stagingRoot, id)
-                runCatching { withContext(Dispatchers.IO) { prepare(source, folder) } }
+                runCatching {
+                    preparation.withPermit {
+                        if (_items.value[id] == null) return@launch
+                        withContext(Dispatchers.IO) { prepare(source, folder) }
+                    }
+                }
                     .onSuccess { p ->
                         if (_items.value[id] == null) { withContext(Dispatchers.IO) { folder.deleteRecursively() }; return@onSuccess }
                         update(id) { it.copy(kind = p.kind, name = p.name, localFile = p.file, byteSize = p.byteSize, pixelWidth = p.width, pixelHeight = p.height, upload = UploadState.Waiting) }
                         queue.trySend(id)
                     }
                     .onFailure { e ->
+                        if (_items.value[id] != null && e !is CancellationException) {
+                            reportPickError(chatKey, (e as? AttachmentPrepareError)?.message ?: AttachmentPrepareError.unreadableFile.message)
+                        }
                         drop(id)
-                        if (e !is CancellationException) _pickError.value = (e as? AttachmentPrepareError)?.message ?: AttachmentPrepareError.unreadableFile.message
+                        profiles.remove(id)
                     }
             }
         }
@@ -134,9 +152,12 @@ class AttachmentCenter(
 
     /** Try Again on a failed tile. */
     fun retry(id: String) {
-        val item = _items.value[id] ?: return
-        if (item.upload !is UploadState.Failed) return
-        update(id) { it.copy(upload = UploadState.Waiting) }
+        while (true) {
+            val items = _items.value
+            val item = items[id] ?: return
+            if ((item.upload as? UploadState.Failed)?.retryable != true) return
+            if (_items.compareAndSet(items, items + (id to item.copy(upload = UploadState.Waiting)))) break
+        }
         queue.trySend(id)
     }
 
@@ -146,7 +167,11 @@ class AttachmentCenter(
     /** Takes a chat's tray for a send (the composer clears it in the same frame). */
     fun takeForSend(chatKey: String): List<DraftAttachment> {
         val tray = trays[chatKey] ?: return emptyList()
-        return tray.getAndUpdate { emptyList() }.mapNotNull { _items.value[it] }
+        val ids = tray.value
+        val all = _items.value
+        val items = ids.map { all[it] ?: return emptyList() }
+        if (items.any { it.upload is UploadState.Preparing }) return emptyList()
+        return if (tray.compareAndSet(ids, emptyList())) items else emptyList()
     }
 
     /** A refused or withdrawn send's attachments go back in front of the tray (dedupe by id), upload state kept. */
@@ -166,6 +191,7 @@ class AttachmentCenter(
         val profile = profiles[id] ?: return
         // Starts when the connection is ready; until then the tile shows Waiting.
         while (!conn.awaitReady(20_000)) { if (_items.value[id] == null) return }
+        if (_items.value[id]?.upload != UploadState.Waiting) return
         val job = scope.launch {
             var retried = false
             while (true) {

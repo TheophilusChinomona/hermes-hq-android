@@ -147,6 +147,7 @@ object HistoryFold {
                     id = rowId?.let { "stored-row-$it-system" } ?: "history-page-$pageSeq-$index-system",
                     role = Role.SYSTEM, parts = listOf(Part.Text(noticeText(kind, row, meta))),
                     timestamp = ts, rowId = rowId, systemNotice = true,
+                    pluginCard = if (kind == "plugin_card") net.sitekings.hermeshq.model.PluginCard.parse(meta?.get("plugin_card") ?: meta) else null,
                 )
                 return@forEachIndexed
             }

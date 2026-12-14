@@ -28,6 +28,8 @@ data class ChatMessage(
     val reactions: List<net.sitekings.hermeshq.chat.MessageReaction> = emptyList(),
     /** A reply folded from several stored rows: the row its words are on, which a reaction targets. */
     val reactionRow: Long? = null,
+    /** [alerts] The plugin card a `plugin_card` notice carries (its directive can draw an alert card). */
+    val pluginCard: PluginCard? = null,
 ) {
     @Serializable
     enum class Role { USER, ASSISTANT, SYSTEM }

@@ -68,6 +68,10 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
     val config = store?.state?.collectAsState()?.value?.config
     var pick by remember { mutableStateOf<String?>(null) }
     val behaviour = rememberChatBehaviourUi()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var waitForModels by remember { mutableStateOf(net.sitekings.hermeshq.models.ModelPrefs.waitForModels(context)) }
+    val modelAccount = model.connection?.http?.account?.key
+    var modelsCleared by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(store) { store?.load() }
     // Reopen Last Chat on Launch reads this phone's copy at launch, before the gateway answers.
     LaunchedEffect(config) { val key = model.connection?.http?.account?.key; if (config != null && key != null) prefs.setResumeLastChat(key, LaunchChat.resumeFrom(config)) }
@@ -109,11 +113,24 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
                 }
             }
             SwitchRow("In-App Tips", tips) { prefs.setInAppTips(it) }
+            // [ghost-stars] Favorites Wait for Models and Clear Favorite & Recent Models… (upstream ChatSettingsPage).
+            SwitchRow("Favorites Wait for Models", waitForModels) { on -> waitForModels = on; net.sitekings.hermeshq.models.ModelPrefs.setWaitForModels(context, on) }
+            if (modelAccount != null) ActionRow("Clear Favorite & Recent Models…") { pick = "clear-models" }
         }
+        modelsCleared?.let { item(key = "models-cleared") { SectionFooter(it) } }
     }
 
     behaviour.dialogs()
     when (pick) {
+        "clear-models" -> modelAccount?.let { key ->
+            val modelPrefs = net.sitekings.hermeshq.models.ModelPrefs.get(context, key)
+            ConfirmDialog(
+                "Clear Favorite & Recent Models?", net.sitekings.hermeshq.models.ModelPrefs.clearMessage(modelPrefs.favorites.size, modelPrefs.recents.size), "Clear",
+                destructive = true,
+                onConfirm = { modelPrefs.clearFavoritesAndRecents(); modelsCleared = "Favorite and recent models cleared."; pick = null },
+                onDismiss = { pick = null },
+            )
+        }
         "files" -> ChoiceDialog("File Changes", FileChangesLook.entries.map { it.raw to it.label }, files.raw,
             onPick = { v -> prefs.setFileChanges(FileChangesLook.from(v)); pick = null }, onDismiss = { pick = null })
         "direction" -> ChoiceDialog("Text Direction", TextDirection.entries.map { it.raw to it.label }, direction.raw,
@@ -286,6 +303,10 @@ fun AboutPage(api: SettingsApi?, onDiagnostics: () -> Unit = {}, onBack: () -> U
     }
     val (updates, updateDialogs) = rememberUpdatesUi()
     var page by remember { mutableStateOf<String?>(null) }
+    var perfLog by remember { mutableStateOf(net.sitekings.hermeshq.diagnostics.LogUploader.shared.enabled) }
+    var detailed by remember { mutableStateOf(net.sitekings.hermeshq.diagnostics.AppLog.detailed) }
+    var marked by remember { mutableStateOf(false) }
+    val markScope = rememberCoroutineScope()
     when (page) {
         "whatsNew" -> { BackHandler { page = null }; WhatsNewPage(BuildConfig.VERSION_NAME) { page = null }; return }
         "licenses" -> { BackHandler { page = null }; LicensesPage { page = null }; return }
@@ -303,10 +324,27 @@ fun AboutPage(api: SettingsApi?, onDiagnostics: () -> Unit = {}, onBack: () -> U
             NavRow("Privacy Policy") { openUrl(context, "https://gethermeshq.com/privacy") }
             NavRow("Open-Source Licenses") { page = "licenses" }
         }
-        group("troubleshooting", header = "Troubleshooting") { NavRow("Diagnostics") { onDiagnostics() } }
+        val logs = net.sitekings.hermeshq.diagnostics.LogUploader.shared
+        val hostPhrase = net.sitekings.hermeshq.more.MoreWire.hostPhrase
+        val base = "Timings and connection events go only to $hostPhrase, never anyone else, with no message content. Detailed Logging records requests and replies in this phone’s own log."
+        group("troubleshooting", header = "Troubleshooting", footer = if (perfLog) "$base Mark a Slow Moment flags this moment in the log." else base) {
+            NavRow("Diagnostics") { onDiagnostics() }
+            SwitchRow("Send Performance Logs to Hermes", perfLog) { perfLog = it; logs.setEnabled(it) }
+            // Detailed Logging writes this phone's own log, whether or not anything is sent, so it is always here.
+            SwitchRow("Detailed Logging", detailed) { detailed = it; net.sitekings.hermeshq.diagnostics.AppLog.setDetailed(it) }
+            if (perfLog) ActionRow(if (marked) "Marked" else MARK_SLOW_MOMENT, enabled = !marked) {
+                logs.markMoment()
+                net.sitekings.hermeshq.diagnostics.AppLog.note("mark", "slow moment marked")
+                marked = true
+                markScope.launch { kotlinx.coroutines.delay(2_000); marked = false }
+            }
+        }
     }
     updateDialogs()
 }
+
+/** Settings › About › Mark a Slow Moment (upstream `SettingsSearch.markLabel`). */
+const val MARK_SLOW_MOMENT = "Mark a Slow Moment"
 
 internal fun openUrl(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

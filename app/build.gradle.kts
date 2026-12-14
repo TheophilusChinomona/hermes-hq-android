@@ -158,6 +158,9 @@ dependencies {
 // Screenshot tests (ScreenTourTest) write their pictures rather than compare them.
 tasks.withType<Test>().configureEach {
     systemProperty("roborazzi.test.record", "true")
+    // Long runs share one Robolectric JVM; work left behind by earlier classes piles up until a Compose test can no longer
+    // go idle. A fresh JVM every 60 classes keeps each test from inheriting that.
+    forkEvery = 60
     System.getenv("HERMES_SHOTS_CREDENTIALS")?.let { environment("HERMES_SHOTS_CREDENTIALS", it) }
     System.getenv("HERMES_SHOTS_DIR")?.let { environment("HERMES_SHOTS_DIR", it) }
     System.getenv("HERMES_MENUS_CREDENTIALS")?.let { environment("HERMES_MENUS_CREDENTIALS", it) }

@@ -27,7 +27,9 @@ object ImageDecode {
 
     fun bounds(open: () -> InputStream?): Bounds? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        open()?.use { BitmapFactory.decodeStream(it, null, o) } ?: return null
+        val stream = open() ?: return null
+        // A bounds-only decode returns null even on success; dimensions are written to the options.
+        stream.use { BitmapFactory.decodeStream(it, null, o) }
         if (o.outWidth <= 0 || o.outHeight <= 0) return null
         return Bounds(o.outWidth, o.outHeight, o.outMimeType)
     }

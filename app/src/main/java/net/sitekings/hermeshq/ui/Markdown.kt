@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -309,6 +310,8 @@ object Markdown {
 fun MarkdownText(
     text: String, color: Color, streaming: Boolean = false, modifier: Modifier = Modifier,
     linkColor: Color = Color.Unspecified, secondaryColor: Color = Color.Unspecified,
+    /** [linked-notes] Each top-level heading as it is placed: its ordinal among the headings, its words, where it is. */
+    onHeading: ((index: Int, text: String, at: androidx.compose.ui.layout.LayoutCoordinates) -> Unit)? = null,
 ) {
     val colors = LocalChatColors.current
     val link = if (linkColor == Color.Unspecified) MaterialTheme.colorScheme.primary else linkColor
@@ -329,6 +332,7 @@ fun MarkdownText(
     val media = mediaHandler != null
     CompositionLocalProvider(LocalUriHandler provides (mediaHandler ?: LocalUriHandler.current)) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var headingIndex = 0
         blocks.forEach { b ->
             when (b) {
                 is Markdown.Block.Paragraph -> {
@@ -344,11 +348,16 @@ fun MarkdownText(
                         else -> InlineMathText(Markdown.inline(b.text, link, colors.codeBackground, media, formulas), body, formulas)
                     }
                 }
-                is Markdown.Block.Heading -> InlineMathText(
-                    Markdown.inline(b.text, link, colors.codeBackground, media, formulas), formulas = formulas,
-                    style = body.copy(fontWeight = FontWeight.SemiBold, fontSize = when (b.level) { 1 -> 20.sp; 2 -> 18.sp; else -> 17.sp }),
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                is Markdown.Block.Heading -> {
+                    val ordinal = headingIndex++
+                    InlineMathText(
+                        Markdown.inline(b.text, link, colors.codeBackground, media, formulas), formulas = formulas,
+                        style = body.copy(fontWeight = FontWeight.SemiBold, fontSize = when (b.level) { 1 -> 20.sp; 2 -> 18.sp; else -> 17.sp }),
+                        modifier = Modifier.padding(top = 4.dp).then(
+                            if (onHeading != null) Modifier.onGloballyPositioned { onHeading(ordinal, b.text, it) } else Modifier,
+                        ),
+                    )
+                }
                 is Markdown.Block.Code -> {
                     val diagram = if (!streaming && MermaidParser.isMermaidLanguage(b.lang)) remember(b.code) { MermaidParser.parse(b.code) } else null
                     if (diagram != null) MermaidCard(diagram) else CodeBlock(b.lang, b.code)

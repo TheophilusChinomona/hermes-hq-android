@@ -223,7 +223,42 @@ suspend fun CapabilitiesApi.saveToolRules(name: String, disabled: List<String>, 
     }
     old ?: return ToolRulesOutcome.Gone
     if (McpToolFilter.looksRedacted(old)) throw GatewayError("gateway-error", "This connector’s tool list can be changed on ${net.sitekings.hermeshq.more.MoreWire.hostPhrase}.")
-    val next = McpToolFilter.setDisabled(old, disabled, discovered)
+    return replaceEntry(name, old, McpToolFilter.setDisabled(old, disabled, discovered))
+}
+
+/**
+ * Whether the add-on on this computer puts an approval in front of a tool set to ask (`toolPermissions` in its status,
+ * hermes-hq-push 0.9.86), and whether its Hermes can ask at all. Without it the levels would be saved and do nothing, so
+ * the page offers only on and off. [ToolLevelSupport.NONE] when the status can't be read.
+ */
+suspend fun CapabilitiesApi.addOnToolLevels(): ToolLevelSupport = try {
+    val a = conn.http.request("GET", "/api/plugins/hermes-hq-push/status", timeoutS = 15)
+    if (a.ok) ToolLevelSupport.read(a.json()) else ToolLevelSupport.NONE
+} catch (e: Exception) {
+    if (e is kotlinx.coroutines.CancellationException) throw e
+    ToolLevelSupport.NONE
+}
+
+/**
+ * Saves each tool's level (Always allow / Auto-review / Needs approval / Blocked; upstream `saveToolPolicies`). The
+ * asking levels live in the connector's own entry (`tools.permissions`), which the atomic tools route can't write, so a
+ * change to them goes through the remove-then-add with one rollback; on/off alone keeps the atomic route. A plugin
+ * connector (no entry) has on and off only.
+ */
+suspend fun CapabilitiesApi.saveToolPolicies(name: String, permissions: Map<String, McpToolPermission>, discovered: List<String>): ToolRulesOutcome {
+    val blocked = discovered.filter { permissions[it] == McpToolPermission.BLOCKED }
+    val old = mcpEntry(name) ?: return saveToolRules(name, blocked, discovered)
+    val next = McpToolFilter.setPermissions(old, permissions, discovered)
+    if (next == old) return ToolRulesOutcome.Unchanged
+    val oldLevels = (old["tools"] as? JsonObject)?.get("permissions")
+    val newLevels = (next["tools"] as? JsonObject)?.get("permissions")
+    if (oldLevels == newLevels) return saveToolRules(name, blocked, discovered)
+    if (McpToolFilter.looksRedacted(old)) throw GatewayError("gateway-error", "This connector’s tool list can be changed on ${net.sitekings.hermeshq.more.MoreWire.hostPhrase}.")
+    return replaceEntry(name, old, next)
+}
+
+/** The older remove-then-add with one rollback: [Lost] only when the gateway refused to put the old entry back. */
+private suspend fun CapabilitiesApi.replaceEntry(name: String, old: JsonObject, next: JsonObject): ToolRulesOutcome {
     conn.call("mcp.servers.remove", profileParams(profile) { put("name", name) }, 30_000)
     try {
         conn.call("mcp.servers.add", profileParams(profile) { put("name", name); put("config", next) }, 30_000)

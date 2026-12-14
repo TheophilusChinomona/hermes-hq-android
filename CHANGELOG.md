@@ -12,6 +12,58 @@ version section, then run `tools/publish-update.sh`.
 - Chat steps stay live across steers and interim replies, and reconnecting checks the reply and background tasks before showing them as active. Activity dots and result expansion respect Android’s animation setting.
 - Opening a chat no longer lets an older idle snapshot end a live reply. The activity shelf recovers from a stale runtime, and the Homepage hero demo finishes in the open chat.
 
+## [0.4.23] - 2026-12-14
+
+### Fixed
+- HQ opens again. Since 0.4.21 it closed right at launch on phones, because the new log privacy filter used a
+  text-matching option Android does not support. Logging can no longer stop the app.
+
+## [0.4.22] - 2026-12-14
+
+### Fixed
+- Photos and image files no longer disappear after selection. Import errors now appear in the chat where the attachment was picked.
+- The Add sheet now previews photos you choose for this chat, with numbered multi-selection and updated model controls. Sending waits for attachment preparation.
+
+## [0.4.21] - 2026-12-14
+
+### Added
+- All Gateways Together now tells you when a reply finishes on one of your other gateways: a banner in the app, or an
+  alert when HQ is in the background, naming that gateway. Tapping it switches to that gateway and opens the chat there.
+  Other gateways' group chats also show in the merged Bots list, and opening one switches to its gateway first. Muting
+  a bot now applies to that gateway only, and each gateway's saved lists on this phone are kept fully apart.
+- Bot Screen and Watch Browser catch up with the iPhone. The Bot Screen asks for the compact Tight and JPEG pictures,
+  so a live screen loads faster on a slow link; on a Mac it waits for the Mac helper's word that the pointer and keyboard
+  work before Take Control (and says when the Mac is locked or a password field blocks typing); and if HQ closed while
+  you were in control, the screen says "You were in control" with Resume Control and Give Back. In Watch Browser, tap
+  the address while in control to go to a page or search, answer a page's alerts, questions, "Leave this page?" boxes
+  and "Sign in with…" account choices, and install or update the browser add-on right from Watch Browser. Tile widgets
+  on the Home Screen now refresh in the background about every 30 minutes, on Wi-Fi or mobile data and never on low
+  battery.
+- Favorite and recent models, as on the iPhone. Star any model in All Models (Favorites lead the list, and a tap on a
+  provider's heading folds it); the chat's title menu offers your favorites in one tap, and Thinking & Controls lists
+  every favorite, a star for the chat's model and your recent models. Favorites, folded providers, model presets and
+  Hermes Desktop's model lists sync with Hermes Desktop and the Webapp (and your other devices) on gateways that offer
+  them, per gateway. Settings › Chat adds Favorites Wait for Models and Clear Favorite & Recent Models…, and Settings ›
+  Models adds Tile Model: a default and a fallback model for every tile's updates, plus a Model choice in each tile's
+  Updates menu.
+- Chat polish, as on the iPhone. A page's own buttons now message the bot without adding a bubble to the chat, and a
+  comment on a page shows just your words. Links to a heading in a note scroll to that heading. Say Hello on first run
+  has your Hermes write the first message itself. Alert cards now also appear for notifications the bot passes on in
+  plain words and for plugin cards, with Show Original in the message's menu. Live Words leaves out “uh” and “um”,
+  spells your bots’ names right, learns Word Fixes, and lets you choose the language this phone listens for.
+- More of Settings, as on the iPhone. A connector's tools each get a level (Always allow, Auto-review, Needs approval
+  or Blocked) where the Hermes HQ add-on enforces them. "Ask <main bot> to Restart Hermes" (Proactivity) and "Ask
+  <main bot> to Install It" (Watch Browser, Browser Use Cloud) send the request to the main bot's chat and open it, and
+  Check In Now offers Open Chat. Settings › Browser › Browser Use Cloud adds your Browser Use API key and Use for All
+  Bots. Settings › Workspace & Tasks › Tasks turns Tasks on or off. About › Troubleshooting adds Send Performance Logs
+  to Hermes, Detailed Logging and Mark a Slow Moment: timings and crash records go only to the computer running
+  Hermes, with tokens, passwords, message text, addresses and other personal details taken out first. Updating
+  Hermes shows each step (Check, Wait for Bots, Install, Restart, Confirm) and says "Updated" only once the new version
+  answers.
+
+### Changed
+- Bots and Sessions now show the app backdrop behind inset cards, with roomier controls, a brighter working ring and a clearer selected tab.
+
 ## [0.4.20] - 2026-12-13
 
 ### Added

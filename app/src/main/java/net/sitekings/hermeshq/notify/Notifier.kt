@@ -11,26 +11,41 @@ import android.os.Build
 import net.sitekings.hermeshq.MainActivity
 import net.sitekings.hermeshq.R
 
-/** Where a tapped alert leads: a chat by its stored id. */
-data class ChatTarget(val storedId: String, val profile: String, val title: String) {
+/**
+ * Where a tapped alert leads: a chat by its stored id, on the gateway [accountKey] names ([all-gateways]: a tap on another
+ * gateway's alert switches to that gateway first; null: the gateway in use, as older alerts and links say).
+ */
+data class ChatTarget(val storedId: String, val profile: String, val title: String, val accountKey: String? = null) {
+    /** The chat within its gateway (what the open chat is compared with). */
     val key get() = "$profile/$storedId"
+
+    /** One alert per chat per gateway: the same chat id on two gateways is two alerts. */
+    val notificationId: Int get() = "${accountKey.orEmpty()}\u0000$key".hashCode()
 
     fun toIntent(context: Context) = Intent(context, MainActivity::class.java)
         .setAction(ACTION_OPEN)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         .putExtra(EXTRA_STORED, storedId).putExtra(EXTRA_PROFILE, profile).putExtra(EXTRA_TITLE, title)
+        .apply { accountKey?.let { putExtra(EXTRA_ACCOUNT, it) } }
 
     companion object {
         const val ACTION_OPEN = "net.sitekings.hermeshq.OPEN_CHAT"
         private const val EXTRA_STORED = "stored"
         private const val EXTRA_PROFILE = "profile"
         private const val EXTRA_TITLE = "title"
+        private const val EXTRA_ACCOUNT = "account"
+
+        /** An account key as alerts carry it (bounded; anything else is dropped, and the alert then opens nothing foreign). */
+        fun account(raw: String?): String? = raw?.takeIf { it.isNotBlank() && it.length <= 2048 }
 
         fun from(intent: Intent?): ChatTarget? {
             if (intent?.action != ACTION_OPEN) return null
             val stored = intent.getStringExtra(EXTRA_STORED)?.takeIf { it.isNotBlank() && it.length <= 256 } ?: return null
             val profile = intent.getStringExtra(EXTRA_PROFILE)?.takeIf { it.isNotBlank() && it.length <= 128 } ?: return null
-            return ChatTarget(stored, profile, intent.getStringExtra(EXTRA_TITLE)?.take(120) ?: "")
+            val rawAccount = intent.getStringExtra(EXTRA_ACCOUNT)
+            val account = account(rawAccount)
+            if (rawAccount != null && account == null) return null
+            return ChatTarget(stored, profile, intent.getStringExtra(EXTRA_TITLE)?.take(120) ?: "", account)
         }
     }
 }
@@ -55,7 +70,7 @@ class Notifier(internal val context: Context) {
 
     fun post(copy: NotificationCopy, target: ChatTarget?, needsYou: Boolean, approve: ApprovalAction? = null, reply: Boolean = false) {
         if (!allowed) return
-        val id = (target?.key ?: copy.title).hashCode()
+        val id = target?.notificationId ?: copy.title.hashCode()
         val b = android.app.Notification.Builder(context, if (needsYou) CH_NEEDS_YOU else CH_REPLIES)
             .setSmallIcon(R.drawable.ic_stat_hq)
             .setContentTitle(copy.title.ifEmpty { "HQ" })
@@ -88,7 +103,7 @@ class Notifier(internal val context: Context) {
      */
     private fun replyAction(target: ChatTarget): android.app.Notification.Action {
         val pi = PendingIntent.getBroadcast(
-            context, target.key.hashCode(), ReplyReceiver.intent(context, target),
+            context, target.notificationId, ReplyReceiver.intent(context, target),
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0),
         )
         val input = android.app.RemoteInput.Builder(ReplyReceiver.KEY_TEXT).setLabel(REPLY).build()
@@ -103,7 +118,7 @@ class Notifier(internal val context: Context) {
     /** A reply from an alert that couldn't go: the words wait in the chat's draft, and this says so. */
     fun replyFailed(target: ChatTarget) {
         if (!allowed) return
-        val id = target.key.hashCode()
+        val id = target.notificationId
         val b = android.app.Notification.Builder(context, CH_REPLIES)
             .setSmallIcon(R.drawable.ic_stat_hq)
             .setContentTitle(target.title.ifEmpty { "HQ" })
@@ -114,7 +129,7 @@ class Notifier(internal val context: Context) {
         nm.notify(id, b.build())
     }
 
-    fun cancel(target: ChatTarget) = nm.cancel(target.key.hashCode())
+    fun cancel(target: ChatTarget) = nm.cancel(target.notificationId)
     fun cancel(id: Int) = nm.cancel(id)
 
     fun connectionNotice(host: String): android.app.Notification =

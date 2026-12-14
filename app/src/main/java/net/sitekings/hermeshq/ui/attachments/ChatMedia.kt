@@ -26,6 +26,9 @@ class ChatMediaContext(
     val storedId: String,
     val chatKey: String,
 ) {
+    // Owned by the current chat screen, discarded when it leaves composition.
+    internal var recentPhotos: List<Uri> = emptyList()
+
     /** The original on disk for a message attachment (downloaded through the gateway when needed). */
     suspend fun originalFile(a: MessageAttachment, ceiling: Long): File? = when (val s = a.source) {
         is MessageAttachment.Source.Local -> s.file?.takeIf { it.exists() }

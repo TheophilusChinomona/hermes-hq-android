@@ -43,7 +43,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PushPin
@@ -67,7 +67,8 @@ import net.sitekings.hermeshq.ui.kit.HQMenu
 import net.sitekings.hermeshq.ui.kit.HQMenuDivider
 import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQSubmenu
-import net.sitekings.hermeshq.ui.kit.glass
+import net.sitekings.hermeshq.ui.kit.ListActions
+import net.sitekings.hermeshq.ui.kit.listPanel
 import net.sitekings.hermeshq.ui.kit.tap
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
@@ -217,13 +218,23 @@ fun BotsScreen(
     val news by model.switcher.state.collectAsState()
     val gatewayOrder by model.gatewayPrefs.order.collectAsState()
     val folded by model.gatewayPrefs.collapsed.collectAsState()
-    val unified = if (!unifiedOn) null else remember(roster, unread, pooled, news, gatewayOrder, savedAccounts, q, activity, showHidden, working) {
+    fun roomActivity(r: net.sitekings.hermeshq.groups.HostedRoom) = when (activity) {
+        BotActivity.ALL -> true
+        BotActivity.ACTIVE -> r.running
+        BotActivity.RECENT, BotActivity.OLDER -> {
+            val recent = r.lastAt > 0 && now - r.lastAt / 1000.0 <= RECENT_WINDOW_S
+            if (activity == BotActivity.RECENT) recent else !recent
+        }
+    }
+    val unified = if (!unifiedOn) null else remember(roster, unread, pooled, news, gatewayOrder, savedAccounts, q, activity, showHidden, working, hostedRooms) {
         model.unifiedRoster(
             query, matches = if (activity == BotActivity.ALL) null else { item -> if (item.accountKey == model.connection?.http?.account?.key) matches(item.bot) else activity != BotActivity.ACTIVE && matches(item.bot) },
             showHiddenInSearch = showHidden,
+            roomMatches = if (activity == BotActivity.ALL) null else { item -> roomActivity(item.room) },
         )
     }
     var openAsk by remember { mutableStateOf<net.sitekings.hermeshq.gateways.ScopedBot?>(null) }
+    var roomAsk by remember { mutableStateOf<net.sitekings.hermeshq.gateways.ScopedRoom?>(null) }
     val primaryKey = model.connection?.http?.account?.key
 
     @Composable
@@ -235,12 +246,29 @@ fun BotsScreen(
         )
     }
 
+    // [all-gateways] A group chat in the merged list: the gateway in use's opens at once; another gateway's switches there first
+    // and draws its members from that gateway's own roster.
+    @Composable
+    fun scopedRoom(item: net.sitekings.hermeshq.gateways.ScopedRoom) {
+        val compact = density == net.sitekings.hermeshq.settings.ListDensity.COMPACT
+        if (item.accountKey == primaryKey) net.sitekings.hermeshq.ui.groups.GroupRow(
+            model, item.room, roomLabels, compact, onOpen = { onOpenRoom(item.room.key) }, onInfo = { roomInfo = item.room.key }, onDelete = { roomDelete = item.room },
+            name = item.displayName,
+        ) else {
+            val bots = remember(item.accountKey, pooled) { model.gatewayPool.context(item.accountKey)?.bots.orEmpty().associateBy { it.profile } }
+            net.sitekings.hermeshq.ui.groups.GroupRow(
+                model, item.room, item.labels, compact, onOpen = { roomAsk = item }, onInfo = {}, onDelete = {},
+                heads = { p -> bots[p]?.let { net.sitekings.hermeshq.gateways.GatewayIsolation.head(it) } ?: Head.default(p) }, name = item.displayName,
+            )
+        }
+    }
+
     val botsList = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
         LargeTitleHeader("Bots", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(botsList), subtitle = { GatewaySubtitle(model) }) {
-            Row(Modifier.height(44.dp).glass(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ListActions {
                 Box {
-                    CapsuleButton(Icons.AutoMirrored.Rounded.Sort, "Filter", active = activity != BotActivity.ALL) { filterOpen = true }
+                    CapsuleButton(Icons.Rounded.FilterList, "Filter", active = activity != BotActivity.ALL) { filterOpen = true }
                     HQMenu(filterOpen, { filterOpen = false }) {
                         HQSubmenu("Activity", Icons.Rounded.History, value = activity.title) {
                             BotActivity.entries.forEach { a -> HQMenuItem(a.title, checked = a == activity) { filterOpen = false; activity = a; store.edit().putString("activity", a.wire).apply() } }
@@ -289,10 +317,11 @@ fun BotsScreen(
         }
         if (searching) SearchField(query, { query = it }, "Search bots", autoFocus = true)
         when {
-            unified != null -> LazyColumn(Modifier.fillMaxSize(), state = botsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
+            unified != null -> LazyColumn(Modifier.listPanel(), state = botsList, contentPadding = PaddingValues(vertical = 8.dp)) {
                 if (unified.isFiltered) {
                     unified.search.forEach { b -> item("u-s-" + b.wireKey) { Column { scopedBlock(b) } } }
-                    if (unified.search.isEmpty()) item("u-none") {
+                    unified.searchRooms.forEach { r -> item("u-sr-" + r.wireKey) { scopedRoom(r) } }
+                    if (unified.search.isEmpty() && unified.searchRooms.isEmpty()) item("u-none") {
                         Text(if (q.isNotEmpty()) "No Results for “${query.trim()}”" else "No bots match this filter.", style = HQType.subheadline, color = HQColors.label2,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
                     }
@@ -309,8 +338,13 @@ fun BotsScreen(
                         }
                         if (!isFolded) {
                             if (g.meta.isHydrating) item("u-h-$key") { Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() } }
-                            g.bots.forEach { b -> item("u-b-" + b.wireKey) { Column { scopedBlock(b) } } }
-                            if (g.bots.isEmpty() && !g.meta.isHydrating) item("u-e-$key") {
+                            g.mergedRows().forEach { row ->
+                                when (row) {
+                                    is net.sitekings.hermeshq.gateways.ScopedRow.BotRow -> item("u-b-" + row.wireKey) { Column { scopedBlock(row.item) } }
+                                    is net.sitekings.hermeshq.gateways.ScopedRow.RoomRow -> item("u-r-" + row.wireKey) { scopedRoom(row.item) }
+                                }
+                            }
+                            if (g.bots.isEmpty() && g.rooms.isEmpty() && !g.meta.isHydrating) item("u-e-$key") {
                                 Text("No bots here yet.", style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                             }
                         }
@@ -324,7 +358,7 @@ fun BotsScreen(
             roster.loading && roster.bots.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             roster.bots.isEmpty() && roster.error != null -> ErrorState(roster.error!!) { model.refreshRoster() }
             roster.bots.isEmpty() -> EmptyState("No Bots Yet", "Create a Hermes profile on your computer and it shows up here.")
-            else -> LazyColumn(Modifier.fillMaxSize(), state = botsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
+            else -> LazyColumn(Modifier.listPanel(), state = botsList, contentPadding = PaddingValues(vertical = 8.dp)) {
                 if (roster.error != null) item { StaleCard(roster.error!!) { model.refreshRoster() } }
                 if (pinned.isNotEmpty() && pinnedLook == PinnedLook.FACES) item("pinned") {
                     LazyRow(
@@ -377,6 +411,14 @@ fun BotsScreen(
             onConfirm = { openAsk = null; work.end(); model.openOnGateway(item.accountKey, item.bot.profile) }, onDismiss = { openAsk = null },
         )
     }
+    roomAsk?.let { item ->
+        val work = remember(item) { GatewaySwitchGuard.liveWork() }
+        if (work == null) LaunchedEffect(item) { roomAsk = null; model.openRoomOnGateway(item.accountKey, item.room.key) }
+        else net.sitekings.hermeshq.settings.ConfirmDialog(
+            "Switch to ${item.gatewayTitle}?", work.message, work.action, destructive = true,
+            onConfirm = { roomAsk = null; work.end(); model.openRoomOnGateway(item.accountKey, item.room.key) }, onDismiss = { roomAsk = null },
+        )
+    }
     if (newBot) NewBotSheet(model) { newBot = false }
     if (newGroup) net.sitekings.hermeshq.ui.groups.GroupBotsSheet(model) { key -> newGroup = false; key?.let(onOpenRoom) }
     roomInfo?.let { key -> net.sitekings.hermeshq.ui.groups.GroupInfoSheet(model, key, onDismiss = { roomInfo = null }, onDeleted = { roomInfo = null }) }
@@ -390,7 +432,7 @@ fun BotsScreen(
 @Composable
 private fun CapsuleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, active: Boolean = false, onClick: () -> Unit) {
     Box(Modifier.size(44.dp).clip(CircleShape).tap(onClick = onClick), Alignment.Center) {
-        Icon(icon, description, tint = if (active) HQColors.tint else HQColors.label, modifier = Modifier.size(23.dp))
+        Icon(icon, description, tint = if (active) HQColors.tint else HQColors.label, modifier = Modifier.size(25.dp))
     }
 }
 
@@ -520,7 +562,7 @@ private fun BotRow(
     val preview = RosterRules.rowPreview(c?.preview).ifEmpty { bot.role?.takeIf { it.isNotBlank() } ?: "No messages yet" }
     val time = if (c != null) RosterRules.listTime(((c.lastActive ?: 0.0) * 1000).toLong()) else ""
     Row(
-        Modifier.fillMaxWidth().workingArc(working, RoundedCornerShape(WorkingArc.ROW_CORNER), WorkingArc.ROW_INSET_H, WorkingArc.ROW_INSET_V)
+        Modifier.fillMaxWidth().workingArc(working, RoundedCornerShape(WorkingArc.ROW_CORNER), WorkingArc.ROW_INSET_H, WorkingArc.ROW_INSET_V, halo = true)
             .clip(RoundedCornerShape(22.dp)).combinedTap(onClick, onLongClick).heightIn(min = m.minHeight).padding(horizontal = m.leading, vertical = m.padV),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -533,7 +575,7 @@ private fun BotRow(
             )
         }
         Spacer(Modifier.width(m.gap))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, style = if (compact) HQType.callout.copy(fontWeight = FontWeight.SemiBold) else HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (time.isNotEmpty()) Text(time, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 6.dp))

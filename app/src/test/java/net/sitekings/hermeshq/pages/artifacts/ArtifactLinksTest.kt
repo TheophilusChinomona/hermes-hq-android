@@ -61,4 +61,32 @@ class ArtifactLinksTest {
         val linked = ArtifactLinks.linkedRecord(r, "/home/b.md")
         assertEquals("b.md", linked.label); assertEquals(r.sessionId, linked.sessionId); assertEquals("/home/b.md", linked.value)
     }
+
+    // [linked-notes] `#heading` links (upstream `aHeadingsSlug`, `headingsAreNumberedAndCodeIsSkipped`).
+    @Test fun aHeadingsSlug() {
+        assertEquals("getting-started", ArtifactLinks.headingSlug("  Getting Started!  "))
+        assertEquals("whats-new-in-24", ArtifactLinks.headingSlug("What's new in 2.4?"))
+        assertEquals("snake_case-and-kebab-case", ArtifactLinks.headingSlug("snake_case and kebab-case"))
+        assertEquals("a-b", ArtifactLinks.headingSlug("a  --  b"))
+        assertEquals(ArtifactLinks.headingSlug("Caf\u00E9"), ArtifactLinks.headingSlug("Cafe\u0301"))
+        assertEquals("日本語-の-見出し", ArtifactLinks.headingSlug("日本語 の 見出し"))
+        assertEquals("", ArtifactLinks.headingSlug("!!!"))
+    }
+
+    @Test fun headingsAreNumberedAndCodeIsSkipped() {
+        val note = "# Usage\n\ntext\n\n```\n# not a heading\n```\n\n## Usage\n### `Code` and **bold** [link](x.md) ##\n#nospace\n"
+        val found = ArtifactLinks.headings(note)
+        assertEquals(listOf("usage", "usage-1", "code-and-bold-link"), found.map { it.first })
+        assertEquals(listOf("Usage", "Usage", "Code and bold link"), found.map { it.second })
+    }
+
+    @Test fun aFragmentNamesTheNthHeadingWithItsWords() {
+        val note = "---\ntitle: Plan\n---\n# Usage\n\n## Setup Steps\n\n## Usage\n"
+        assertEquals("Usage" to 0, ArtifactLinks.headingTarget(note, "usage"))
+        assertEquals("Usage" to 1, ArtifactLinks.headingTarget(note, "usage-1"))
+        // Written as the words, not the slug: slugged first, as upstream.
+        assertEquals("Setup Steps" to 0, ArtifactLinks.headingTarget(note, "Setup Steps"))
+        assertNull(ArtifactLinks.headingTarget(note, "missing"))
+        assertEquals("# Usage\n", ArtifactLinks.frontMatterBody("---\na: b\n---\n# Usage\n"))
+    }
 }

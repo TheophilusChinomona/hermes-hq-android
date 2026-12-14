@@ -237,7 +237,7 @@ private fun BotInfoPage(
     val sessions by model.sessions.collectAsState()
     val unreadBots by model.unreadBots.collectAsState()
     val mutes by model.alertPrefs.muted.collectAsState()
-    val muteUntil = mutes[bot.profile]?.takeIf { it > System.currentTimeMillis() }
+    val muteUntil = net.sitekings.hermeshq.notify.AlertPrefs.lookup(mutes, model.connection?.http?.account?.key, bot.profile)?.takeIf { it > System.currentTimeMillis() }
     val unread = bot.profile in unreadBots
     var failure by remember { mutableStateOf<Failure?>(null) }
     var pickMute by remember { mutableStateOf(false) }
@@ -311,7 +311,7 @@ private fun BotInfoPage(
                         BotInfoTileRules.Id.SCREEN -> open(BotRoute.Screen)
                         BotInfoTileRules.Id.MUTE -> {
                             Haptics.selection(context)
-                            model.alertPrefs.setMuted(bot.profile, if (muteUntil == null) AlertPrefs.FOREVER else null)
+                            model.alertPrefs.setMuted(model.connection?.http?.account?.key, bot.profile, if (muteUntil == null) AlertPrefs.FOREVER else null)
                         }
                     }
                 }
@@ -425,8 +425,8 @@ private fun BotInfoPage(
                 Haptics.selection(context)
                 when (id) {
                     "timed" -> Unit
-                    "off" -> model.alertPrefs.setMuted(bot.profile, null)
-                    else -> model.alertPrefs.setMuted(bot.profile, AlertPrefs.MuteChoice.valueOf(id).until())
+                    "off" -> model.alertPrefs.setMuted(model.connection?.http?.account?.key, bot.profile, null)
+                    else -> model.alertPrefs.setMuted(model.connection?.http?.account?.key, bot.profile, AlertPrefs.MuteChoice.valueOf(id).until())
                 }
             },
             onDismiss = { pickMute = false },

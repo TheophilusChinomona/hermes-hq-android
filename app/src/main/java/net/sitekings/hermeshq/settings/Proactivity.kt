@@ -823,7 +823,7 @@ class ProactivityApi(private val conn: GatewayConnection, val profile: String) {
 // ---- the page model ------------------------------------------------------------------------------------------
 
 internal enum class ProPlace { Setup, Main, RightNow, Schedule, Limits, Sources, Delivery, Guidance, Advanced }
-internal enum class ProAction(val title: String) { CheckInNow("Check In Now"), RetrySchedule("Try Again") }
+internal enum class ProAction(val title: String) { CheckInNow("Check In Now"), RetrySchedule("Try Again"), OpenChat("Open Chat") }
 internal data class ProFeedback(val words: String, val isError: Boolean, val place: ProPlace, val action: ProAction? = null, val problem: ProSchedule? = null)
 
 internal sealed interface ProPhase {
@@ -926,7 +926,31 @@ internal class ProactivityModel(
         when (action) {
             ProAction.CheckInNow -> scope.launch { checkIn() }
             ProAction.RetrySchedule -> problem?.let { retrySchedule(it) }
+            ProAction.OpenChat -> openChat()
         }
+    }
+
+    /** Open Chat: the bot's own chat opens over Settings (upstream `openChat`). */
+    fun openChat() {
+        val key = conn.http.account.key
+        app.pendingBot.value = AppModel.PendingBot(key, profile)
+    }
+
+    val canAskRestart: Boolean get() = MainBotRequest.canAsk(app)
+    val mainBotName: String get() = MainBotRequest.mainBotName(app)
+
+    /** "Ask <main> to Restart Hermes": the request goes to the main bot's chat, which opens (upstream `askToRestart`). */
+    suspend fun askToRestart() {
+        if (isPending("restart")) return
+        bump("restart", 1)
+        clearFeedback()
+        try {
+            MainBotRequest.queue(app, MainBotRequest.restartPrompt(ProactivityApi.TITLE, ProLogic.PLUGIN, botName))
+            say("Asked $mainBotName to restart Hermes. Tap Check Again once it’s back.", ProPlace.Setup)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            say((e as? MainBotRequest.Failure)?.message ?: MainBotRequest.COULD_NOT_SEND, ProPlace.Setup, error = true)
+        } finally { bump("restart", -1) }
     }
 
     // -- loading
@@ -1145,7 +1169,7 @@ internal class ProactivityModel(
         try {
             api.checkIn()
             if (asked != profile) return
-            say("Check-in started.", ProPlace.RightNow)
+            say("Check-in started.", ProPlace.RightNow, action = ProAction.OpenChat)
             try { api.fetchStatus().let { if (asked == profile) { confirmed = it; recompute() } } } catch (e: Exception) { if (e is CancellationException) throw e }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -1407,16 +1431,17 @@ private fun LazyListScope.installRow(pm: ProactivityModel, scope: CoroutineScope
     }
 }
 
-/**
- * Installed but not loaded yet. Upstream also offers "Ask <main bot> to Restart Hermes", which queues a request in the
- * main bot's chat; this app has no helper that sends a message into a chat from Settings, so only Check Again is here.
- */
+/** Installed but not loaded yet: "Ask <main bot> to Restart Hermes" (its chat, with the request) and Check Again. */
 private fun LazyListScope.restartRows(pm: ProactivityModel, scope: CoroutineScope) {
     section("restart", footer = { ProFooter(pm, ProPlace.Setup) }) {
         Text(
             "Hermes needs a restart to finish installing.", style = HQType.subheadline, color = HQColors.label2,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         )
+        if (pm.canAskRestart) {
+            val asking = pm.isPending("restart")
+            ActionRow(if (asking) "Asking…" else "Ask ${pm.mainBotName} to Restart Hermes", enabled = !asking) { scope.launch { pm.askToRestart() } }
+        }
         ActionRow("Check Again") { scope.launch { pm.refresh() } }
     }
 }

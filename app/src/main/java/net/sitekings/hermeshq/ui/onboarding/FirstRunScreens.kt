@@ -350,7 +350,7 @@ internal fun GetHermesPage(go: (FirstRun.Step) -> Unit, back: () -> Unit) {
 
 /**
  * After a sign-in (or Try the Demo) from the first run: the arriving bot's face, "Hermes is here.", the others that
- * came with it (only once the roster is in, with the real count), and Say Hello, which opens its chat. Once.
+ * came with it (only once the roster is in, with the real count), and Say Hello, which opens its chat, where its Hermes writes the first message (a hidden turn). Once.
  */
 @Composable
 fun FirstRunArrival(model: AppModel) {
@@ -364,6 +364,8 @@ fun FirstRunArrival(model: AppModel) {
         FirstRun.arrived()
         if (bot != null) scope.launch {
             runCatching { model.botChatId(bot) }.getOrNull()?.let { id ->
+                // Its own Hermes writes the first message there, asked with a hidden turn (ChatScreen sends it).
+                model.connection?.http?.account?.key?.let { FirstRun.expectGreeting(it, id) }
                 model.pendingOpen.value = net.sitekings.hermeshq.notify.ChatTarget(id, bot.profile, bot.name)
             }
         }
