@@ -34,7 +34,7 @@ class AlertWatcher(private val model: AppModel, private val notifier: Notifier, 
                     if (prev == null || r.sortTime <= prev || !r.unread) continue
                     // [project-mute] A project on Only When It Needs Me or Mute keeps finished replies quiet.
                     if (projectQuiet(r.cwd, r.profile)) continue
-                    reply(ChatTarget(r.id, r.profile, r.displayTitle), model.ownerName(r.profile), r.displayTitle, r.preview, bot = false)
+                    reply(ChatTarget(r.id, r.profile, r.displayTitle, account()), model.ownerName(r.profile), r.displayTitle, r.preview, bot = false)
                 }
             }
         }
@@ -47,7 +47,7 @@ class AlertWatcher(private val model: AppModel, private val notifier: Notifier, 
                     val key = "${b.profile}/${c.openId}"
                     val prev = seenReplies.put(key, stamp)
                     if (prev == null || stamp <= prev || b.meta.hidden || !c.holdsMessages) continue
-                    reply(ChatTarget(c.openId, b.profile, b.name), b.name, BOT_CHAT_TITLE, c.preview, bot = true)
+                    reply(ChatTarget(c.openId, b.profile, b.name, account()), b.name, BOT_CHAT_TITLE, c.preview, bot = true)
                 }
             }
         }
@@ -69,8 +69,11 @@ class AlertWatcher(private val model: AppModel, private val notifier: Notifier, 
 
     private fun viewing(key: String) = model.foreground && model.openChatKey == key
 
+    /** [all-gateways] The gateway these alerts come from (the one in use): a tap after a switch goes back to it. */
+    private fun account(): String? = model.connection?.http?.account?.key
+
     private fun reply(target: ChatTarget, sender: String, chat: String, text: String?, bot: Boolean) {
-        if (viewing(target.key) || prefs.isMuted(target.profile)) return
+        if (viewing(target.key) || prefs.isMuted(target.accountKey, target.profile)) return
         val who = NotificationWho(sender, chat, bot = bot)
         if (model.foreground) {
             // On screen, another chat's finished reply is the app's own notice: the peek, with the words a banner
@@ -85,7 +88,7 @@ class AlertWatcher(private val model: AppModel, private val notifier: Notifier, 
 
     private fun ask(a: Ask) {
         val chat = model.chatForRuntime(a.sessionId)
-        val target = chat?.let { ChatTarget(it.storedId, it.profile, it.title) }
+        val target = chat?.let { ChatTarget(it.storedId, it.profile, it.title, account()) }
         if (target != null && viewing(target.key)) return
         val sender = chat?.let { model.ownerName(it.profile) } ?: ""
         val who = NotificationWho(sender, chat?.title ?: "", bot = true)

@@ -218,13 +218,23 @@ fun BotsScreen(
     val news by model.switcher.state.collectAsState()
     val gatewayOrder by model.gatewayPrefs.order.collectAsState()
     val folded by model.gatewayPrefs.collapsed.collectAsState()
-    val unified = if (!unifiedOn) null else remember(roster, unread, pooled, news, gatewayOrder, savedAccounts, q, activity, showHidden, working) {
+    fun roomActivity(r: net.sitekings.hermeshq.groups.HostedRoom) = when (activity) {
+        BotActivity.ALL -> true
+        BotActivity.ACTIVE -> r.running
+        BotActivity.RECENT, BotActivity.OLDER -> {
+            val recent = r.lastAt > 0 && now - r.lastAt / 1000.0 <= RECENT_WINDOW_S
+            if (activity == BotActivity.RECENT) recent else !recent
+        }
+    }
+    val unified = if (!unifiedOn) null else remember(roster, unread, pooled, news, gatewayOrder, savedAccounts, q, activity, showHidden, working, hostedRooms) {
         model.unifiedRoster(
             query, matches = if (activity == BotActivity.ALL) null else { item -> if (item.accountKey == model.connection?.http?.account?.key) matches(item.bot) else activity != BotActivity.ACTIVE && matches(item.bot) },
             showHiddenInSearch = showHidden,
+            roomMatches = if (activity == BotActivity.ALL) null else { item -> roomActivity(item.room) },
         )
     }
     var openAsk by remember { mutableStateOf<net.sitekings.hermeshq.gateways.ScopedBot?>(null) }
+    var roomAsk by remember { mutableStateOf<net.sitekings.hermeshq.gateways.ScopedRoom?>(null) }
     val primaryKey = model.connection?.http?.account?.key
 
     @Composable
@@ -234,6 +244,23 @@ fun BotsScreen(
             item.bot, unread = item.unread, working = false, density = density, onClick = { openAsk = item }, onLongClick = { openAsk = item },
             name = item.displayName, otherGateway = true,
         )
+    }
+
+    // [all-gateways] A group chat in the merged list: the gateway in use's opens at once; another gateway's switches there first
+    // and draws its members from that gateway's own roster.
+    @Composable
+    fun scopedRoom(item: net.sitekings.hermeshq.gateways.ScopedRoom) {
+        val compact = density == net.sitekings.hermeshq.settings.ListDensity.COMPACT
+        if (item.accountKey == primaryKey) net.sitekings.hermeshq.ui.groups.GroupRow(
+            model, item.room, roomLabels, compact, onOpen = { onOpenRoom(item.room.key) }, onInfo = { roomInfo = item.room.key }, onDelete = { roomDelete = item.room },
+            name = item.displayName,
+        ) else {
+            val bots = remember(item.accountKey, pooled) { model.gatewayPool.context(item.accountKey)?.bots.orEmpty().associateBy { it.profile } }
+            net.sitekings.hermeshq.ui.groups.GroupRow(
+                model, item.room, item.labels, compact, onOpen = { roomAsk = item }, onInfo = {}, onDelete = {},
+                heads = { p -> bots[p]?.let { net.sitekings.hermeshq.gateways.GatewayIsolation.head(it) } ?: Head.default(p) }, name = item.displayName,
+            )
+        }
     }
 
     val botsList = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -293,7 +320,8 @@ fun BotsScreen(
             unified != null -> LazyColumn(Modifier.listPanel(), state = botsList, contentPadding = PaddingValues(vertical = 8.dp)) {
                 if (unified.isFiltered) {
                     unified.search.forEach { b -> item("u-s-" + b.wireKey) { Column { scopedBlock(b) } } }
-                    if (unified.search.isEmpty()) item("u-none") {
+                    unified.searchRooms.forEach { r -> item("u-sr-" + r.wireKey) { scopedRoom(r) } }
+                    if (unified.search.isEmpty() && unified.searchRooms.isEmpty()) item("u-none") {
                         Text(if (q.isNotEmpty()) "No Results for “${query.trim()}”" else "No bots match this filter.", style = HQType.subheadline, color = HQColors.label2,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
                     }
@@ -310,8 +338,13 @@ fun BotsScreen(
                         }
                         if (!isFolded) {
                             if (g.meta.isHydrating) item("u-h-$key") { Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() } }
-                            g.bots.forEach { b -> item("u-b-" + b.wireKey) { Column { scopedBlock(b) } } }
-                            if (g.bots.isEmpty() && !g.meta.isHydrating) item("u-e-$key") {
+                            g.mergedRows().forEach { row ->
+                                when (row) {
+                                    is net.sitekings.hermeshq.gateways.ScopedRow.BotRow -> item("u-b-" + row.wireKey) { Column { scopedBlock(row.item) } }
+                                    is net.sitekings.hermeshq.gateways.ScopedRow.RoomRow -> item("u-r-" + row.wireKey) { scopedRoom(row.item) }
+                                }
+                            }
+                            if (g.bots.isEmpty() && g.rooms.isEmpty() && !g.meta.isHydrating) item("u-e-$key") {
                                 Text("No bots here yet.", style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                             }
                         }
@@ -376,6 +409,14 @@ fun BotsScreen(
         else net.sitekings.hermeshq.settings.ConfirmDialog(
             "Switch to ${item.gatewayTitle}?", work.message, work.action, destructive = true,
             onConfirm = { openAsk = null; work.end(); model.openOnGateway(item.accountKey, item.bot.profile) }, onDismiss = { openAsk = null },
+        )
+    }
+    roomAsk?.let { item ->
+        val work = remember(item) { GatewaySwitchGuard.liveWork() }
+        if (work == null) LaunchedEffect(item) { roomAsk = null; model.openRoomOnGateway(item.accountKey, item.room.key) }
+        else net.sitekings.hermeshq.settings.ConfirmDialog(
+            "Switch to ${item.gatewayTitle}?", work.message, work.action, destructive = true,
+            onConfirm = { roomAsk = null; work.end(); model.openRoomOnGateway(item.accountKey, item.room.key) }, onDismiss = { roomAsk = null },
         )
     }
     if (newBot) NewBotSheet(model) { newBot = false }
