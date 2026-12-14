@@ -372,6 +372,22 @@ class AppPrefs private constructor(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_SEND_ON_ENTER, on).apply()
     }
 
+    /** [sync] Settings from another device were written underneath: the synced ones are read again. */
+    internal fun reloadSynced() {
+        _themeMode.value = ThemeMode.from(prefs.getString(KEY_THEME, null))
+        _completionSound.value = prefs.getBoolean(KEY_COMPLETION_SOUND, true)
+        _completionSoundVariant.value = CompletionSoundVariant.from(prefs.getInt(KEY_COMPLETION_VARIANT, 1))
+        _attachmentLimitMb.value = clampAttachment(prefs.getInt(KEY_ATTACHMENT_MB, ATTACHMENT_DEFAULT_MB))
+        _reactions.value = prefs.getBoolean(KEY_REACTIONS, false)
+        _introSplash.value = prefs.getBoolean(KEY_INTRO_SPLASH, true)
+        _fileBrowser.value = prefs.getBoolean(KEY_FILE_BROWSER, false)
+        _toolCallStyle.value = ToolCallStyle.from(prefs.getString(KEY_TOOL_STYLE, null))
+        _toolCallsAfterReply.value = ToolCallsAfterReply.from(prefs.getString(KEY_TOOL_AFTER, null))
+        _fileChanges.value = FileChangesLook.from(prefs.getString(KEY_FILE_CHANGES, null))
+        _inAppTips.value = prefs.getBoolean(KEY_TIPS, true)
+        _newChatAsksProject.value = prefs.getBoolean(KEY_NEW_CHAT_PROJECT, true)
+    }
+
     companion object {
         private const val FILE = "hq_app_prefs"
         const val KEY_THEME = "hq.appearance"

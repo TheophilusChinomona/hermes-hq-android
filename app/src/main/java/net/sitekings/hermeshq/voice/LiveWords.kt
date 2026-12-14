@@ -69,6 +69,9 @@ object LiveWords {
     /** The language this phone listens for, or null for Automatic (the phone's own language). */
     val language: StateFlow<String?> = _language
 
+    /** [sync] Another device's Live Words switch was written underneath: read it again. */
+    fun reload() { prefs?.let { _on.value = it.getBoolean(KEY_ON, true) } }
+
     fun init(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences("hq_voice_prefs", Context.MODE_PRIVATE)
