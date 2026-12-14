@@ -1,5 +1,6 @@
 package net.sitekings.hermeshq.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -32,6 +33,17 @@ val LocalHQDark = staticCompositionLocalOf { false }
 
 /** True while a skin other than Nous paints the app: tinted words follow its accent instead of Nous blue. */
 val LocalHQSkinned = staticCompositionLocalOf { false }
+
+/**
+ * Theme › App Background is showing behind the app's pages (Sessions, Bots, Jobs, Artifacts, More, Settings and what they
+ * open): a page then leaves its own colour out so the picture shows, as iOS's `PageBackdrop` clears the page's views.
+ */
+val LocalPageBackdrop = staticCompositionLocalOf { false }
+
+/** The page's colour, or nothing while App Background shows through. */
+@androidx.compose.runtime.Composable
+fun androidx.compose.ui.Modifier.pageColour(color: androidx.compose.ui.graphics.Color): androidx.compose.ui.Modifier =
+    if (LocalPageBackdrop.current) this else this.then(androidx.compose.ui.Modifier.background(color))
 
 val LocalChatColors = staticCompositionLocalOf {
     ChatColors(Color.Blue, Color.White, Color.LightGray, Color.Black, Color.LightGray, Color(0xFFE8860C), Color.Red, Color(0xFF2E7D32), Color.Gray)

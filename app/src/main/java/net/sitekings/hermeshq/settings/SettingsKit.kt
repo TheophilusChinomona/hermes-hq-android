@@ -1,5 +1,6 @@
 package net.sitekings.hermeshq.settings
 
+import net.sitekings.hermeshq.ui.pageColour
 import android.content.Context
 import android.os.Build
 import android.os.VibrationEffect
@@ -197,7 +198,7 @@ fun SheetPage(
     below: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(SettingsColors.page)) {
+    Column(Modifier.fillMaxSize().pageColour(SettingsColors.page)) {
         androidx.compose.foundation.layout.Box(
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp).heightIn(min = 48.dp),
         ) {

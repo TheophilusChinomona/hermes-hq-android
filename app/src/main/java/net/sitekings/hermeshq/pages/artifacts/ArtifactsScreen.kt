@@ -1,5 +1,6 @@
 package net.sitekings.hermeshq.pages.artifacts
 
+import net.sitekings.hermeshq.ui.pageColour
 import net.sitekings.hermeshq.ui.kit.HQMenu
 import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQMenuDivider
@@ -254,7 +255,7 @@ fun ArtifactsScreen(model: AppModel, openChat: (storedId: String, profile: Strin
     }
 
     val artifactsList = rememberLazyListState()
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().pageColour(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             val pill: @Composable () -> Unit = { if (profiles.size >= 2) ScopePill(model, profiles, if (scopeValid) scopeName else "all") { scopeName = it } }
             val searchButton: @Composable () -> Unit = {

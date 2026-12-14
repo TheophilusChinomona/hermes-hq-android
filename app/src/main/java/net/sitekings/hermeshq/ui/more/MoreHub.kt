@@ -1,5 +1,6 @@
 package net.sitekings.hermeshq.ui.more
 
+import net.sitekings.hermeshq.ui.pageColour
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -175,7 +176,7 @@ fun MoreHub(model: AppModel, toolRows: List<String>, open: (String) -> Unit) {
 
     val hubList = androidx.compose.foundation.lazy.rememberLazyListState()
     net.sitekings.hermeshq.ui.kit.GroupedColors {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(Modifier.fillMaxSize().pageColour(MaterialTheme.colorScheme.background)) {
     if (searching) SearchBar(query, { query = it }) { searching = false; query = "" }
     else LargeTitleHeader("More", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(hubList)) {
         GlassCircleButton(Icons.Filled.Search, "Search More") { searching = true }

@@ -1,5 +1,6 @@
 package net.sitekings.hermeshq.ui.more
 
+import net.sitekings.hermeshq.ui.pageColour
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -173,7 +174,7 @@ object MoreGlyphs {
 @Composable
 fun MorePage(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
     net.sitekings.hermeshq.ui.kit.GroupedColors {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize().pageColour(MaterialTheme.colorScheme.background)) {
             net.sitekings.hermeshq.ui.kit.GlassNavBar(title, onBack) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
             }

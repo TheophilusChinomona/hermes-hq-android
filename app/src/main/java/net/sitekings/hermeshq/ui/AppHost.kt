@@ -364,8 +364,9 @@ private fun SignedIn(model: AppModel) {
     BackHandler(enabled = tab == 4 && morePage != null) { morePage = null }
     var awayHeight by remember { mutableStateOf(0) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (tab == 0 || tab == 1) ListBackdrop(Modifier.matchParentSize())
-        TabContent(awayHeight) {
+        val appPicture = net.sitekings.hermeshq.settings.ChatLookPrefs.get(context).appBackdrop.collectAsState().value.source != null
+        if (tab == 0 || tab == 1 || appPicture) ListBackdrop(Modifier.matchParentSize())
+        androidx.compose.runtime.CompositionLocalProvider(LocalPageBackdrop provides appPicture) { TabContent(awayHeight) {
             when (tab) {
                 0 -> BotsScreen(
                     model, emptySet(), onOpen = { openBot(it) }, onNewChat = { id, profile -> stack.add(ChatRoute(id, profile, "New Chat")) },
@@ -408,7 +409,7 @@ private fun SignedIn(model: AppModel) {
                     else -> net.sitekings.hermeshq.ui.more.MoreTab(model, hiddenRows.map { if (it == "workspace") tools.tab else it } + tools.moreRows, morePage, { morePage = it }, openChat)
                 }
             }
-        }
+        } }
         Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) { // [voice] the away pill above the tab bar
             Box(Modifier.onSizeChanged { awayHeight = it.height }) {
                 net.sitekings.hermeshq.ui.voice.TalkAwayPill(null) { id, p, t -> stack.add(ChatRoute(id, p, t)) }
