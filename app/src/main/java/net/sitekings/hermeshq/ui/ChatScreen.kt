@@ -394,6 +394,8 @@ fun ChatScreen(
         )
     }
 
+    // [page-talk] A page opened from this chat talks back to it (after the person's Send).
+    val pageTalk = remember(chat, botName) { net.sitekings.hermeshq.ui.render.PageTalkTarget(botName) { words -> chat.send(words) } }
     val threadTint = Color(Head.FILL[head.color] ?: 0xFF078267)
     // Each thread under the message it hangs under (open or folded); threads with nothing to hang under at the foot.
     val threadRows = remember(threads, list) {
@@ -402,7 +404,7 @@ fun ChatScreen(
             net.sitekings.hermeshq.chat.ThreadRules.unanchored(threads, list)
     }
 
-    CompositionLocalProvider(LocalChatMedia provides media, LocalChatSheets provides sheets, LocalChatTextScale provides textSize.scale,
+    CompositionLocalProvider(LocalChatMedia provides media, LocalChatSheets provides sheets, net.sitekings.hermeshq.ui.render.LocalPageTalk provides pageTalk, LocalChatTextScale provides textSize.scale,
         LocalChatColors provides chatColors, net.sitekings.hermeshq.ui.chat.LocalChatLook provides chatLook,
         androidx.compose.ui.platform.LocalUriHandler provides linkHandler,
         net.sitekings.hermeshq.ui.menus.LocalOpenChat provides { id -> onOpenChat(id, "New Chat") },
