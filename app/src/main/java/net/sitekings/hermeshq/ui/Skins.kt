@@ -23,13 +23,24 @@ data class SkinPalette(
  * Settings › Appearance › Theme (upstream `SkinCatalog`, Skin.swift): the bundled skins in the picker's order, each a
  * light palette and an optional dark one. A skin with one palette draws the same in Light and Dark.
  */
-data class Skin(val id: String, val label: String, val description: String, val light: SkinPalette, val dark: SkinPalette?) {
+data class Skin(
+    val id: String, val label: String, val description: String, val light: SkinPalette, val dark: SkinPalette?,
+    /** The skin's own typeface: [MONOSPACED] for Cyberpunk, or null for the app's font (upstream `Skin.sansFamily`). */
+    val sansFamily: String? = null,
+) {
+    /** Whether this skin draws the app's text in the system monospace face, in both looks (upstream `usesMonospacedUI`). */
+    val usesMonospacedUI: Boolean get() = sansFamily == MONOSPACED
     val hasOneLook: Boolean get() = dark == null
     /** The card's tag for a one-palette skin ("Dark Only" / "Light Only"), null otherwise. */
     val onlyModeTag: String? get() = if (hasOneLook) (if (light.rendersDark) "Dark Only" else "Light Only") else null
     fun palette(dark: Boolean): SkinPalette = if (dark) this.dark ?: light else light
     /** Whether the page draws dark for a requested mode (a one-palette skin keeps its own). */
     fun drawsDark(wantsDark: Boolean): Boolean = if (hasOneLook) light.rendersDark else wantsDark
+
+    companion object {
+        /** Upstream's sentinel family name for the system monospace face. */
+        const val MONOSPACED = "SF Mono"
+    }
 }
 
 object SkinCatalog {

@@ -77,16 +77,16 @@ import kotlinx.coroutines.launch
  * circles, large titles with an action capsule, the floating tab bar and iMessage-style bubbles.
  */
 object HQType {
-    val largeTitle = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
-    val title2 = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
-    val title3 = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
-    val headline = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
-    val body = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp)
-    val callout = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = (-0.15).sp)
-    val subheadline = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = (-0.1).sp)
-    val footnote = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 13.sp, lineHeight = 18.sp)
-    val caption1 = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 12.sp, lineHeight = 16.sp)
-    val caption2 = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFont, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium)
+    val largeTitle get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
+    val title2 get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+    val title3 get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+    val headline get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+    val body get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp)
+    val callout get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = (-0.15).sp)
+    val subheadline get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = (-0.1).sp)
+    val footnote get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 13.sp, lineHeight = 18.sp)
+    val caption1 get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 12.sp, lineHeight = 16.sp)
+    val caption2 get() = TextStyle(fontFamily = net.sitekings.hermeshq.ui.HQFace.current, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium)
 }
 
 /** Tokens from spec 06 §2 that Material has no slot for: iOS's system colours (label, fill, separator, glass). */

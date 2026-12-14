@@ -33,6 +33,8 @@ val LocalHQDark = staticCompositionLocalOf { false }
 
 /** True while a skin other than Nous paints the app: tinted words follow its accent instead of Nous blue. */
 val LocalHQSkinned = staticCompositionLocalOf { false }
+/** The skin draws its text in the monospace face: a change re-reads every [net.sitekings.hermeshq.ui.kit.HQType] style. */
+val LocalHQMonospaced = staticCompositionLocalOf { false }
 
 /**
  * Theme › App Background is showing behind the app's pages (Sessions, Bots, Jobs, Artifacts, More, Settings and what they
@@ -93,10 +95,19 @@ private fun inter(w: Int) = androidx.compose.ui.text.font.Font(
 )
 val HQFont = androidx.compose.ui.text.font.FontFamily(inter(400), inter(500), inter(600), inter(700))
 
+/**
+ * The face the app's text is drawn in: Inter, or the system monospace face while the skin asks for it (Cyberpunk; upstream
+ * `Skin.usesMonospacedUI`, in both looks). Set by [HermesTheme] before its content composes; [HQType] reads it.
+ */
+object HQFace {
+    @Volatile var monospaced = false
+    val current: androidx.compose.ui.text.font.FontFamily get() = if (monospaced) androidx.compose.ui.text.font.FontFamily.Monospace else HQFont
+}
+
 /** Material's type roles at iOS Dynamic Type's Large sizes, so stock controls read like the iOS app. */
-private fun hqTypography(): androidx.compose.material3.Typography {
+private fun hqTypography(family: androidx.compose.ui.text.font.FontFamily): androidx.compose.material3.Typography {
     fun t(size: Int, line: Int, w: Int = 400, track: Double = -0.2) = androidx.compose.ui.text.TextStyle(
-        fontFamily = HQFont, fontSize = size.sp, lineHeight = line.sp,
+        fontFamily = family, fontSize = size.sp, lineHeight = line.sp,
         fontWeight = androidx.compose.ui.text.font.FontWeight(w), letterSpacing = track.sp,
     )
     return androidx.compose.material3.Typography(
@@ -137,6 +148,7 @@ fun HermesTheme(content: @Composable () -> Unit) {
     val uiScale by looks.uiScale.collectAsState()
     val skin = SkinCatalog.resolved(skinId)
     val dark = skin.drawsDark(wantsDark)
+    HQFace.monospaced = skin.usesMonospacedUI
     val scheme = SkinCatalog.scheme(skin, dark, if (dark) DarkHQ else LightHQ)
     val chat = ChatColors(
         userBubble = scheme.primary,
@@ -149,13 +161,13 @@ fun HermesTheme(content: @Composable () -> Unit) {
         success = if (dark) Color(0xFF30D158) else Color(0xFF248A3D),
         secondaryText = scheme.onSurfaceVariant,
     )
-    MaterialTheme(colorScheme = scheme, typography = hqTypography(), shapes = hqShapes) {
+    MaterialTheme(colorScheme = scheme, typography = hqTypography(HQFace.current), shapes = hqShapes) {
         val base = androidx.compose.ui.platform.LocalDensity.current
         val density = if (uiScale == 100) base else androidx.compose.ui.unit.Density(base.density * uiScale / 100f, base.fontScale)
         // iOS press feedback: plain clickables grey while held (IosPress); Material's own buttons keep a faint ripple.
         val press = if (dark) Color(0x2BFFFFFF) else Color(0x1F000000)
         androidx.compose.runtime.CompositionLocalProvider(
-            LocalChatColors provides chat, LocalHQDark provides dark, LocalHQSkinned provides (skin.id != SkinCatalog.DEFAULT_ID),
+            LocalChatColors provides chat, LocalHQDark provides dark, LocalHQSkinned provides (skin.id != SkinCatalog.DEFAULT_ID), LocalHQMonospaced provides skin.usesMonospacedUI,
             androidx.compose.ui.platform.LocalDensity provides density,
             androidx.compose.foundation.LocalIndication provides net.sitekings.hermeshq.ui.kit.IosPress(press),
             // Words drawn outside a Surface read in the page's ink, not Compose's default black.
