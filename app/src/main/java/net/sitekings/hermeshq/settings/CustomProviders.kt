@@ -296,24 +296,50 @@ class ProviderPrefs(context: Context, private val account: String) {
     private val _state = MutableStateFlow(read())
     val state: StateFlow<State> = _state
 
-    data class State(val off: Set<String> = emptySet(), val names: Map<String, String> = emptyMap()) {
+    /**
+     * [hidden] `provider::model` keys (provider lowercased) left out of the model menus: Hermes Desktop's model lists,
+     * brought in by the cross-app sync (`UiPreferencesSync`). The model in use still shows.
+     */
+    data class State(val off: Set<String> = emptySet(), val names: Map<String, String> = emptyMap(), val hidden: Set<String> = emptySet()) {
         fun isOff(id: String) = ProviderLogic.key(id) in off
         fun name(id: String, original: String) = names[ProviderLogic.key(id)] ?: original
+        fun isHidden(id: String, model: String) = "${ProviderLogic.key(id)}::${model.trim()}" in hidden
     }
 
     private fun read(): State {
-        val off = runCatching { JSONArray(prefs.getString("$account|off", "[]")) }.getOrNull()
+        fun set(key: String) = runCatching { JSONArray(prefs.getString("$account|$key", "[]")) }.getOrNull()
             ?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
         val names = runCatching { JSONObject(prefs.getString("$account|names", "{}") ?: "{}") }.getOrNull()
             ?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
-        return State(off, names)
+        return State(set("off"), names, set("hidden"))
     }
+
+    private val listeners = mutableListOf<() -> Unit>()
+
+    /** Called at once on every change of the off providers or hidden models (the cross-app sync); returns a stop. */
+    fun listen(onChange: () -> Unit): () -> Unit {
+        synchronized(listeners) { listeners += onChange }
+        return { synchronized(listeners) { listeners -= onChange } }
+    }
+
+    private fun changed() = synchronized(listeners) { listeners.toList() }.forEach { it() }
 
     fun setOff(id: String, off: Boolean) {
         val k = ProviderLogic.key(id)
         val next = if (off) _state.value.off + k else _state.value.off - k
+        if (next == _state.value.off) return
         prefs.edit().putString("$account|off", JSONArray(next.sorted()).toString()).apply()
         _state.value = _state.value.copy(off = next)
+        changed()
+    }
+
+    /** Off providers and hidden models at once (the cross-app sync). */
+    fun setVisibility(off: Set<String>, hidden: Set<String>) {
+        if (off == _state.value.off && hidden == _state.value.hidden) return
+        prefs.edit().putString("$account|off", JSONArray(off.sorted()).toString())
+            .putString("$account|hidden", JSONArray(hidden.sorted()).toString()).apply()
+        _state.value = _state.value.copy(off = off, hidden = hidden)
+        changed()
     }
 
     /** A name of HQ's own; null or the original resets it. */
@@ -327,9 +353,13 @@ class ProviderPrefs(context: Context, private val account: String) {
 
     companion object {
         /** The model menus' providers: off ones gone (but [keep], the one in use), HQ's names shown. */
-        fun apply(options: List<ProviderOption>, state: State, keep: String? = null): List<ProviderOption> =
+        fun apply(options: List<ProviderOption>, state: State, keep: String? = null, keepModel: String? = null): List<ProviderOption> =
             options.filter { !state.isOff(it.slug) || (keep != null && it.slug.equals(keep, ignoreCase = true)) }
-                .map { it.copy(name = state.name(it.slug, it.name)) }
+                .map { p ->
+                    val inUse = keep != null && p.slug.equals(keep, ignoreCase = true)
+                    val models = if (state.hidden.isEmpty()) p.models else p.models.filter { m -> !state.isHidden(p.slug, m) || (inUse && m == keepModel) }
+                    p.copy(name = state.name(p.slug, p.name), models = models)
+                }
 
         private val cache = HashMap<String, ProviderPrefs>()
 
