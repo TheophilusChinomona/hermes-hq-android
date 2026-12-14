@@ -519,6 +519,7 @@ class AppModel(private val context: Context) {
         scope.launch {
             gatewayPool.release(key)
             cache.purge(key)
+            withContext(Dispatchers.IO) { roomCache.remove(key) }
             forgetModelPrefs(key)
             net.sitekings.hermeshq.diagnostics.LogUploader.shared.forget(key)
             val next = withContext(Dispatchers.IO) { vault.remove(key) }
@@ -535,6 +536,10 @@ class AppModel(private val context: Context) {
         val was = foreground
         foreground = true
         backgroundJob?.cancel()
+        // [perf-returns] The dial after a return says how long the app was away.
+        if (!was) backgroundAt?.let { at -> connection?.noteReturn(System.currentTimeMillis() - at) }
+        backgroundAt = null
+        if (!was) net.sitekings.hermeshq.settings.AppPrefs.get(context).launchCameToFront(connection?.http?.account?.key) // [restore]
         connection?.resume()
         switcher.appDidBecomeActive()   // [all-gateways]
         gatewayPool.setAppActive(true)
@@ -546,8 +551,11 @@ class AppModel(private val context: Context) {
     }
 
     private var backgroundJob: Job? = null
+    @Volatile private var backgroundAt: Long? = null
     fun onBackground() {
         foreground = false
+        backgroundAt = System.currentTimeMillis()
+        net.sitekings.hermeshq.settings.AppPrefs.get(context).launchWentToBackground() // [restore]
         // [all-gateways] Other gateways' sockets close as HQ leaves the screen (no service keeps them), and their news waits.
         switcher.appDidEnterBackground()
         gatewayPool.setAppActive(false)
@@ -633,7 +641,11 @@ class AppModel(private val context: Context) {
         makeRooms = { link, s, profiles ->
             net.sitekings.hermeshq.groups.HostedRooms({ m, p, t -> link.call(m, p, t) }, link.events, profiles, owner = { null }, s)
         },
+        // [all-gateways] Its room list from the last run, so a gateway not connected yet still shows its group chats.
+        cachedRooms = { roomCache.read(it.key) },
+        saveRooms = { a, rooms -> scope.launch(Dispatchers.IO) { roomCache.write(a.key, rooms) } },
     )
+    private val roomCache by lazy { net.sitekings.hermeshq.gateways.RoomListCache(context.filesDir) }
 
     init {
         switcher.currentKey = { currentKey }

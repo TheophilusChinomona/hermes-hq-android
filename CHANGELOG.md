@@ -21,6 +21,8 @@ version section, then run `tools/publish-update.sh`.
   Model menu has Other Model… to pick any model your bot can use.
 ### Added
 - Chats and models now match the iPhone more closely. A model you pick again gets back the Thinking and Fast settings you last used with it, and a bot's own default applies when it has none. Each provider's page lists its models with a Show switch, plus Show All and Hide All, so you choose which ones appear in model menus; this syncs with Hermes Desktop. Cards that a plugin posts while a reply is still coming in now show right away. Requests HQ sends to your main bot show a short title in the chat instead of the whole request. After Say Hello, three starter questions sit above the message bar, and once Hermes has said hello a "Get a Ping When It’s Done" card offers to turn on notifications.
+### Added
+- Update Hermes from each gateway's row in Settings › Gateways and from a Nous agent's page, Enable Screen Control on a bot's screen, Share Logs in Diagnostics, connection timings in performance logs, other gateways' group chats listed before they connect, and Reopen Last Chat skips a chat that was on screen when HQ last closed unexpectedly.
 
 ## [0.4.22] - 2026-12-14
 

@@ -93,6 +93,7 @@ import net.sitekings.hermeshq.net.GatewayConnection
 import net.sitekings.hermeshq.net.GatewayError
 import net.sitekings.hermeshq.settings.ActionRow
 import net.sitekings.hermeshq.settings.InfoRow
+import net.sitekings.hermeshq.settings.NavRow
 import net.sitekings.hermeshq.settings.SectionFooter
 import net.sitekings.hermeshq.settings.SettingsColors
 import net.sitekings.hermeshq.settings.SettingsPage
@@ -225,6 +226,18 @@ class ScreenController(
                 else -> stopPolling()
             }
         }
+    }
+
+    /**
+     * "Check Setup" (upstream `ScreenService.checkSetup`): the Mac screen plugin's health and this bot's status, read
+     * together, as one line. Throws when the gateway can't be reached (a missing plugin route is not a failure).
+     */
+    suspend fun checkSetup(): String {
+        val plugin = health.read()
+        val read = try { ScreenStatus.parse(conn.call("display.status", ScreenWire.profileParams(profile), ScreenWire.STATUS_TIMEOUT_MS)) }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { if (ScreenWire.isUnavailable(e)) null else throw e }
+        MacScreen.parse(plugin)?.let { mac = it }
+        return ScreenWire.plain(MacScreenReadiness.message(plugin, read))
     }
 
     /** Start Screen (`display.start`), then attach. */
@@ -586,7 +599,7 @@ class ScreenController(
 
 /** "<bot>’s Screen" (upstream `ScreenViewerController`, view only). Back closes it. */
 @Composable
-fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClose: () -> Unit) {
+fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, model: net.sitekings.hermeshq.AppModel? = null, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val title = "${name.ifBlank { "This bot" }}’s Screen"
     if (conn == null) {
@@ -599,6 +612,9 @@ fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClo
         ScreenController(conn, profile, name, scope, context.cacheDir, ScreenHolds(context.getSharedPreferences(ScreenHolds.PREFS, Context.MODE_PRIVATE)))
     }
     var typing by remember { mutableStateOf(false) }
+    // [screen] Enable Screen Control: the control-only setup card, as a sheet over the live Mac Screen (§5.9).
+    var controlSetup by remember { mutableStateOf(false) }
+    val setup = model?.let { m -> remember(m, profile) { ScreenSetupState(m, profile, context, screen) } }
     if (!screen.mine || screen.phase != ScreenPhase.Live) typing = false
     LaunchedEffect(screen) { screen.open() }
     DisposableEffect(screen) { onDispose { screen.close() } }
@@ -640,6 +656,10 @@ fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClo
                 ) + MacScreen.notes(screen.mac)
                 group("about", footer = notes.joinToString(" ").ifEmpty { null }) {
                     ScreenWire.screenLabel(screen.status).takeIf { it.isNotEmpty() }?.let { InfoRow("Screen", it) }
+                    // The Mac's input is not ready: a row that opens the control-only setup card.
+                    if (setup != null && ScreenSetupState.offersControl(screen.status, screen.mac)) {
+                        NavRow(ScreenSetupCopy.ENABLE_ROW) { controlSetup = true }
+                    }
                 }
             }
             is ScreenPhase.Fallback -> {
@@ -651,9 +671,15 @@ fun BotScreenPage(conn: GatewayConnection?, profile: String, name: String, onClo
                     }
                 }
                 item(key = "shot") { ShotPicture(screen) }
+                // The Mac setup card, under the latest screenshot (not on Hermes Cloud, where Nous runs the computer).
+                if (setup != null && !net.sitekings.hermeshq.cloud.CloudCopy.isCloud(conn.http.account.url)) item(key = "setup") {
+                    ScreenSetupCard(setup, controlOnly = false, needsUpdate = p.reason == ScreenFallback.UNAVAILABLE,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                }
             }
         }
     }
+    if (controlSetup && setup != null) ScreenControlSetupSheet(setup) { controlSetup = false }
 }
 
 @Composable

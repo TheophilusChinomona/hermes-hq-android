@@ -114,13 +114,23 @@ object HermesUpdateLog {
 }
 
 enum class HermesUpdateStep(val title: String) {
-    CHECK("Check"), DRAIN("Wait for Bots"), INSTALL("Install"), RESTART("Restart"), CONFIRM("Confirm");
+    CHECK("Check"), DRAIN("Wait for Bots"), INSTALL("Install"), RESTART("Restart"), CONFIRM("Confirm"),
+    // A Nous agent's update (upstream `HermesUpdateStepID.cloud`): Nous reinstalls it, then its own Hermes is read.
+    ASK("Ask Nous"), REINSTALL("Nous Reinstalls"), ANSWER("Hermes Answers"), VERSION("Confirm Version");
 
     /** What the step is, under it while it waits (upstream `HermesUpdate.plan`). */
     val plan: String? get() = when (this) {
         DRAIN -> "Bots finish the replies they’re working on first. This can take a while."
         RESTART -> "Replies pause for a minute or two."
         else -> null
+    }
+
+    /** [plan] with the gateway's or agent's name where the words need it. */
+    fun plan(name: String): String? = if (this == REINSTALL) "Nous moves $name to its newest Hermes and restarts it." else plan
+
+    companion object {
+        val GATEWAY = listOf(CHECK, DRAIN, INSTALL, RESTART, CONFIRM)
+        val CLOUD = listOf(ASK, REINSTALL, ANSWER, VERSION)
     }
 
     /** A skipped step's line. */
@@ -185,6 +195,8 @@ class HermesUpdateProgress {
             HermesUpdateStep.INSTALL -> HermesUpdateLog.Stage.INSTALL
             HermesUpdateStep.RESTART -> HermesUpdateLog.Stage.RESTART
             HermesUpdateStep.CONFIRM -> HermesUpdateLog.Stage.DONE
+            // A Nous agent's steps come from Nous, not from a gateway's log.
+            else -> return HermesUpdateStepState.WAITING
         }
         if (step == HermesUpdateStep.DRAIN && drainSkipped) return HermesUpdateStepState.SKIPPED
         if (step == HermesUpdateStep.CONFIRM) return if (finished) HermesUpdateStepState.ACTIVE else HermesUpdateStepState.WAITING
@@ -230,6 +242,14 @@ sealed class HermesUpdateEnd {
             }
             val reason = receipt?.owed ?: HermesUpdateLog.failure(lines) ?: exitCode?.let { "Hermes stopped with an error (exit $it)." }
             return Failed(reason ?: "The update didn’t finish.")
+        }
+
+        /** A Nous agent's end, from its own Hermes's version before and after Nous reinstalled it. */
+        fun cloud(before: String?, after: String?): HermesUpdateEnd {
+            after ?: return Unconfirmed
+            if (before != null && versionsMatch(before, after)) return Unchanged(after)
+            if (before == null) return Unconfirmed
+            return Updated(after)
         }
 
         /** Still the old version after the run: give up early (after 4 reads) only when Hermes said it failed. */

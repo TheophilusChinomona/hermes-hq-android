@@ -51,6 +51,8 @@ data class ScreenStatus(
     val lease: ScreenLease? = null,
     /** How Hermes names this screen in its `display.*` events. */
     val profileKey: String? = null,
+    /** Dependencies the desktop still lacks (`missing`). */
+    val missing: List<String> = emptyList(),
 ) {
     /** The Mac's own console, shared by every bot on it. */
     val isMac: Boolean get() = display == "This Mac"
@@ -65,6 +67,7 @@ data class ScreenStatus(
                 display = o.str("display"), geometry = o.str("geometry"), installCommand = o.str("install_command")?.takeIf { it.isNotBlank() },
                 blocker = text("blocker"), placement = o.str("placement"), lease = ScreenLease.parse(o["lease"]),
                 profileKey = o.str("profile_key")?.takeIf { it.isNotEmpty() },
+                missing = (o["missing"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty(),
             )
         }
     }
