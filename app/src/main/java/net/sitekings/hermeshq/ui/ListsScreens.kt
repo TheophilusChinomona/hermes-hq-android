@@ -51,6 +51,18 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.ui.semantics.semantics
 import net.sitekings.hermeshq.ui.kit.HQMenu
 import net.sitekings.hermeshq.ui.kit.HQMenuDivider
 import net.sitekings.hermeshq.ui.kit.HQMenuItem
@@ -182,9 +194,9 @@ fun BotsScreen(
     }
 
     @Composable
-    fun botBlock(bot: Bot, isHidden: Boolean = false) {
+    fun botBlock(bot: Bot, isHidden: Boolean = false, name: String = bot.name) {
         net.sitekings.hermeshq.ui.menus.BotRowMenu(model, bot, bot.profile in unread, actions) { menu ->
-            BotRow(bot, unread = !isHidden && bot.profile in unread, working = !isHidden && bot.profile in working, density = density, onClick = { onOpen(bot) }, onLongClick = menu)
+            BotRow(bot, unread = !isHidden && bot.profile in unread, working = !isHidden && bot.profile in working, density = density, onClick = { onOpen(bot) }, onLongClick = menu, name = name)
         }
         if (!isHidden) {
             val (under, more) = net.sitekings.hermeshq.actions.BotChatsUnder.pick(sessions.rows, bot.profile, chatsOwn[bot.profile] ?: chatsAll)
@@ -195,6 +207,32 @@ fun BotsScreen(
             }
             if (under.isNotEmpty() && more > 0) BotChatsMoreRow(more, density, lineStyle, tint) { onViewSessions(bot) }
         }
+    }
+
+    // [all-gateways] All Gateways Together: every saved gateway's bots under its own header (iOS unified Bots list).
+    val allOn by model.gatewayPrefs.allGateways.collectAsState()
+    val savedAccounts by model.accounts.collectAsState()
+    val unifiedOn = model.allGatewaysActive(allOn, savedAccounts)
+    val pooled by model.gatewayPool.changes.collectAsState()
+    val news by model.switcher.state.collectAsState()
+    val gatewayOrder by model.gatewayPrefs.order.collectAsState()
+    val folded by model.gatewayPrefs.collapsed.collectAsState()
+    val unified = if (!unifiedOn) null else remember(roster, unread, pooled, news, gatewayOrder, savedAccounts, q, activity, showHidden, working) {
+        model.unifiedRoster(
+            query, matches = if (activity == BotActivity.ALL) null else { item -> if (item.accountKey == model.connection?.http?.account?.key) matches(item.bot) else activity != BotActivity.ACTIVE && matches(item.bot) },
+            showHiddenInSearch = showHidden,
+        )
+    }
+    var openAsk by remember { mutableStateOf<net.sitekings.hermeshq.gateways.ScopedBot?>(null) }
+    val primaryKey = model.connection?.http?.account?.key
+
+    @Composable
+    fun scopedBlock(item: net.sitekings.hermeshq.gateways.ScopedBot) {
+        if (item.accountKey == primaryKey) botBlock(item.bot, isHidden = item.bot.meta.hidden, name = item.displayName)
+        else BotRow(
+            item.bot, unread = item.unread, working = false, density = density, onClick = { openAsk = item }, onLongClick = { openAsk = item },
+            name = item.displayName, otherGateway = true,
+        )
     }
 
     val botsList = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -251,6 +289,38 @@ fun BotsScreen(
         }
         if (searching) SearchField(query, { query = it }, "Search bots", autoFocus = true)
         when {
+            unified != null -> LazyColumn(Modifier.fillMaxSize(), state = botsList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
+                if (unified.isFiltered) {
+                    unified.search.forEach { b -> item("u-s-" + b.wireKey) { Column { scopedBlock(b) } } }
+                    if (unified.search.isEmpty()) item("u-none") {
+                        Text(if (q.isNotEmpty()) "No Results for “${query.trim()}”" else "No bots match this filter.", style = HQType.subheadline, color = HQColors.label2,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
+                    }
+                } else {
+                    if (unified.pinned.isNotEmpty()) {
+                        item("u-pinned") { SectionHeader("Pinned") }
+                        unified.pinned.forEach { b -> item("u-p-" + b.wireKey) { Column { scopedBlock(b) } } }
+                    }
+                    unified.gateways.forEach { g ->
+                        val key = g.meta.accountKey
+                        val isFolded = key in folded
+                        item("u-g-$key") {
+                            GatewayGroupHeader(model, g.meta, unified.orderedAccountKeys, isFolded) { model.gatewayPrefs.toggleCollapsed(key) }
+                        }
+                        if (!isFolded) {
+                            if (g.meta.isHydrating) item("u-h-$key") { Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() } }
+                            g.bots.forEach { b -> item("u-b-" + b.wireKey) { Column { scopedBlock(b) } } }
+                            if (g.bots.isEmpty() && !g.meta.isHydrating) item("u-e-$key") {
+                                Text("No bots here yet.", style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                            }
+                        }
+                    }
+                    if (unified.hidden.isNotEmpty()) {
+                        item("u-hidden") { SectionHeader("Hidden", folded = !showHidden, trailing = "${unified.hidden.size}") { showHidden = !showHidden } }
+                        if (showHidden) unified.hidden.forEach { b -> item("u-hb-" + b.wireKey) { Column { scopedBlock(b) } } }
+                    }
+                }
+            }
             roster.loading && roster.bots.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             roster.bots.isEmpty() && roster.error != null -> ErrorState(roster.error!!) { model.refreshRoster() }
             roster.bots.isEmpty() -> EmptyState("No Bots Yet", "Create a Hermes profile on your computer and it shows up here.")
@@ -297,6 +367,15 @@ fun BotsScreen(
                 }
             }
         }
+    }
+    openAsk?.let { item ->
+        // A bot on another gateway opens there: HQ switches to it first (iOS), asking only if that ends live work.
+        val work = remember(item) { GatewaySwitchGuard.liveWork() }
+        if (work == null) LaunchedEffect(item) { openAsk = null; model.openOnGateway(item.accountKey, item.bot.profile) }
+        else net.sitekings.hermeshq.settings.ConfirmDialog(
+            "Switch to ${item.gatewayTitle}?", work.message, work.action, destructive = true,
+            onConfirm = { openAsk = null; work.end(); model.openOnGateway(item.accountKey, item.bot.profile) }, onDismiss = { openAsk = null },
+        )
     }
     if (newBot) NewBotSheet(model) { newBot = false }
     if (newGroup) net.sitekings.hermeshq.ui.groups.GroupBotsSheet(model) { key -> newGroup = false; key?.let(onOpenRoom) }
@@ -429,7 +508,12 @@ private fun PinnedHead(bot: Bot, unread: Boolean, working: Boolean, density: net
 
 /** A bot's row (iOS `BotRowViews`): 46 pt face, the name and time, two lines of the Bot Chat's newest message. */
 @Composable
-private fun BotRow(bot: Bot, unread: Boolean, working: Boolean, density: net.sitekings.hermeshq.settings.ListDensity, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun BotRow(
+    bot: Bot, unread: Boolean, working: Boolean, density: net.sitekings.hermeshq.settings.ListDensity, onClick: () -> Unit, onLongClick: () -> Unit,
+    name: String = bot.name,
+    /** [all-gateways] A bot on another gateway: its own head, never a photo or face state of the gateway in use. */
+    otherGateway: Boolean = false,
+) {
     val m = BotRowMetrics(density)
     val compact = density == net.sitekings.hermeshq.settings.ListDensity.COMPACT
     val c = bot.canonical?.takeIf { it.holdsMessages }
@@ -441,7 +525,8 @@ private fun BotRow(bot: Bot, unread: Boolean, working: Boolean, density: net.sit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            HeadView(Head.forBot(bot), m.face, working = working, profile = bot.profile)
+            if (otherGateway) HeadView(net.sitekings.hermeshq.gateways.GatewayIsolation.head(bot), m.face)
+            else HeadView(Head.forBot(bot), m.face, working = working, profile = bot.profile)
             if (unread) Box(
                 Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).size(13.dp).clip(CircleShape)
                     .background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape).background(HQColors.tint),
@@ -450,7 +535,7 @@ private fun BotRow(bot: Bot, unread: Boolean, working: Boolean, density: net.sit
         Spacer(Modifier.width(m.gap))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(bot.name, style = if (compact) HQType.callout.copy(fontWeight = FontWeight.SemiBold) else HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(name, style = if (compact) HQType.callout.copy(fontWeight = FontWeight.SemiBold) else HQType.headline, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (time.isNotEmpty()) Text(time, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 6.dp))
             }
             Text(
@@ -491,5 +576,67 @@ private fun StaleCard(message: String, onRetry: () -> Unit) {
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onRetry).padding(12.dp),
     ) {
         Text("Can’t refresh bots. $message Tap to try again.", fontSize = 14.sp)
+    }
+}
+
+/**
+ * [all-gateways] A gateway's header in the merged Bots list (iOS gateway section header): its name, a status dot and
+ * word, its bot count, folding on tap; ⋯ holds Sign In Again / Wake / Reconnect, Focus Only, Move Up / Down and Manage.
+ */
+@Composable
+private fun GatewayGroupHeader(
+    model: AppModel, meta: net.sitekings.hermeshq.gateways.GatewaySectionMeta, ordered: List<String>, folded: Boolean, onToggle: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val tone = when (meta.tone) {
+        net.sitekings.hermeshq.gateways.GatewayTone.ONLINE -> androidx.compose.ui.graphics.Color(0xFF34C759)
+        net.sitekings.hermeshq.gateways.GatewayTone.PENDING -> HQColors.orange
+        net.sitekings.hermeshq.gateways.GatewayTone.OFFLINE -> HQColors.label3
+    }
+    Row(
+        Modifier.fillMaxWidth().tap(onClick = onToggle).padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 4.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
+        Spacer(Modifier.width(8.dp))
+        if (meta.isCloud) { Icon(Icons.Rounded.Cloud, null, tint = HQColors.label2, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)) }
+        Text(meta.title, style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label2, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        meta.statusLabel?.let { Text(" · $it", style = HQType.subheadline, color = HQColors.label3, maxLines = 1) }
+        Spacer(Modifier.width(6.dp))
+        Icon(if (folded) Icons.Rounded.ChevronRight else Icons.Rounded.ExpandMore, if (folded) "Show" else "Fold", tint = HQColors.label3, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.weight(1f))
+        Text("${meta.itemCount}", style = HQType.subheadline, color = HQColors.label3)
+        Box {
+            Box(Modifier.size(36.dp).clip(CircleShape).tap { menu = true }, Alignment.Center) {
+                Icon(Icons.Rounded.MoreHoriz, "${meta.title} options", tint = HQColors.label2, modifier = Modifier.size(20.dp))
+            }
+            HQMenu(menu, { menu = false }, title = "${meta.title} · ${meta.hostAndPort}") {
+                when (meta.statusLabel) {
+                    net.sitekings.hermeshq.gateways.GatewayNews.SIGNED_OUT -> HQMenuItem("Sign In Again…", Icons.Rounded.Key) {
+                        menu = false; model.signInAgain(meta.accountKey)
+                    }
+                    "Sleeping" -> HQMenuItem("Wake Gateway", Icons.Rounded.Bolt) { menu = false; model.gatewayPool.wakeAndConnect(meta.accountKey) }
+                    "Offline" -> HQMenuItem("Reconnect", Icons.Rounded.Refresh) {
+                        menu = false
+                        if (meta.isPrimary) { model.connection?.resume(); model.refreshRoster() } else model.gatewayPool.wakeAndConnect(meta.accountKey)
+                    }
+                }
+                HQMenuItem("Focus Only ${meta.title}", Icons.Rounded.CenterFocusStrong) {
+                    menu = false
+                    model.gatewayPrefs.setAllGateways(false)
+                    if (!meta.isPrimary) model.accounts.value.firstOrNull { it.key == meta.accountKey }?.let { model.switchTo(it) }
+                }
+                val index = ordered.indexOf(meta.accountKey)
+                if (ordered.size > 1 && index >= 0) {
+                    HQMenuDivider()
+                    HQMenuItem("Move Up", Icons.Rounded.ArrowUpward, enabled = index > 0) { menu = false; model.gatewayPrefs.move(meta.accountKey, -1, ordered) }
+                    HQMenuItem("Move Down", Icons.Rounded.ArrowDownward, enabled = index < ordered.size - 1) { menu = false; model.gatewayPrefs.move(meta.accountKey, 1, ordered) }
+                }
+                HQMenuDivider()
+                HQMenuItem("Manage Gateways…", Icons.Rounded.Settings) { menu = false; net.sitekings.hermeshq.cloud.GatewaySheets.openGateways() }
+            }
+        }
     }
 }

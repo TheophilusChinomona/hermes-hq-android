@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.AppModel
 import androidx.compose.runtime.CompositionLocalProvider
@@ -172,6 +173,19 @@ private fun SignedIn(model: AppModel) {
         if (stack.lastOrNull()?.let { it.storedId == t.storedId && it.profile == t.profile } != true) {
             stack.add(ChatRoute(t.storedId, t.profile, t.title.ifEmpty { model.ownerName(t.profile) }))
         }
+    }
+
+    // [all-gateways] A bot picked on another gateway in the merged list opens once the switch to that gateway has landed
+    // (its Bot Chat is looked up on that gateway's own connection, never on the one before).
+    val pendingBot by model.pendingBot.collectAsState()
+    LaunchedEffect(pendingBot, accountKey) {
+        val p = pendingBot ?: return@LaunchedEffect
+        if (p.accountKey != accountKey || model.connection?.http?.account?.key != p.accountKey) return@LaunchedEffect
+        model.pendingBot.value = null
+        val bot = model.botFor(p.profile) ?: kotlinx.coroutines.withTimeoutOrNull(20_000) {
+            model.roster.first { r -> r.bots.any { it.profile == p.profile } }
+        }?.let { model.botFor(p.profile) }
+        if (bot != null && model.connection?.http?.account?.key == p.accountKey) openBot(bot)
     }
 
     // [groups] A gateway-hosted group chat open over the tabs (its own screen, not a ChatRoute).

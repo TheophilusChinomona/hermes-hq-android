@@ -47,6 +47,7 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
     var remove by remember { mutableStateOf<GatewayAccount?>(null) }
     var switchTo by remember { mutableStateOf<GatewayAccount?>(null) }
     var signOut by remember { mutableStateOf(false) }
+    val allGateways by model.gatewayPrefs.allGateways.collectAsState()
     val title = if (accounts.size > 1) "Gateways" else "Gateway"
     val currentTitle = current?.let { a -> GatewayNaming.title(accounts.firstOrNull { it.key == a.key } ?: a) } ?: GatewayNaming.UNNAMED
 
@@ -71,6 +72,12 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
             }
             ActionRow("Add Gateway…") { model.addGateway() }
             ActionRow(net.sitekings.hermeshq.cloud.CloudCopy.MENU_TITLE) { net.sitekings.hermeshq.cloud.GatewaySheets.openCloud() }
+        }
+        // [all-gateways] iOS GatewayPageView: the merged Bots list, offered once two or more gateways are saved.
+        if (net.sitekings.hermeshq.gateways.AllGatewaysMode.canEnable(accounts)) {
+            group("all-gateways", footer = net.sitekings.hermeshq.gateways.AllGatewaysMode.FOOTER) {
+                SwitchRow(net.sitekings.hermeshq.gateways.AllGatewaysMode.TOGGLE, allGateways) { model.gatewayPrefs.setAllGateways(it) }
+            }
         }
         if (current != null) {
             val row = accounts.firstOrNull { it.key == current.key } ?: current
