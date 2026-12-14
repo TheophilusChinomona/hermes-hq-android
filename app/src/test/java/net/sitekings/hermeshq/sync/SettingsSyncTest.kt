@@ -191,6 +191,22 @@ class SettingsSyncTest {
         assertTrue(gw.meta["hermes-hq-sync.settings"]?.let { (it as JsonObject)["data"] as JsonObject }?.keys.orEmpty().none { it.startsWith("hq.tileModels.") })
     }
 
+    @Test fun defaultProjectFolderAndBotColourTravelUnderTheIphonesKeys() {
+        val gw = FakeGateway()
+        val a = Device(gw)
+        val b = Device(gw)
+        val folderKey = "hqn.defaultProjectFolder.${a.account}.default"
+        val colourKey = "hqn.botMessageColour.${a.account}.wren"
+        a.set(SyncedSettings.APP) { putString(folderKey, "/home/sam/projects/demo") }
+        a.set(SyncedSettings.CHAT_LOOK) { putString(colourKey, "face") }
+        a.push()
+        val doc = gw.document("settings")
+        assertEquals(SyncedValue.string("/home/sam/projects/demo"), (doc["hqn.defaultProjectFolder.{account}.default"] as JsonObject)["v"])
+        assertEquals(SyncedValue.string("face"), (doc["hqn.botMessageColour.{account}.wren"] as JsonObject)["v"])
+        b.pull()
+        assertEquals("/home/sam/projects/demo", b.prefs(SyncedSettings.APP).getString("hqn.defaultProjectFolder.${b.account}.default", null).let { it })
+    }
+
     // ---- Merge rules ----------------------------------------------------------------------------------------------------
 
     @Test fun twoDevicesKeepEachOthersChangesAndTheNewerOfEachSettingWins() {

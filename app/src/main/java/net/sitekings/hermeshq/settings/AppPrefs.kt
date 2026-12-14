@@ -256,17 +256,21 @@ class AppPrefs private constructor(private val prefs: SharedPreferences) {
      * `cwd` + `cwd_explicit: true` when one is set.
      */
     fun defaultProjectFolder(account: String, profile: String): String? =
-        prefs.getString(folderKey(account, profile), null)?.takeIf { it.isNotBlank() }
+        (prefs.getString(folderKey(account, profile), null) ?: prefs.getString(legacyFolderKey(account, profile), null))?.takeIf { it.isNotBlank() }
 
     fun setDefaultProjectFolder(account: String, profile: String, path: String?) {
         val e = prefs.edit()
+        e.remove(legacyFolderKey(account, profile))
         if (path.isNullOrBlank()) e.remove(folderKey(account, profile)) else e.putString(folderKey(account, profile), path.trim())
         e.apply()
         _foldersChanged.value = _foldersChanged.value + 1
     }
     private val _foldersChanged = MutableStateFlow(0)
     val foldersChanged: StateFlow<Int> = _foldersChanged
-    private fun folderKey(account: String, profile: String) = "hq.defaultFolder." + (account + "|" + profile).hashCode().toUInt().toString(16)
+    /** The iPhone's own key, so the folder travels with the other synced settings (`SyncedSettings.account`). */
+    private fun folderKey(account: String, profile: String) = "hqn.defaultProjectFolder.$account.${profile.ifEmpty { "default" }}"
+    /** Where 0.4.25 and earlier kept it (read once more, then replaced on the next save). */
+    private fun legacyFolderKey(account: String, profile: String) = "hq.defaultFolder." + (account + "|" + profile).hashCode().toUInt().toString(16)
 
     /**
      * Chat Font (spec 3x-settings §8): the family each bot's config names (`desktop.font_family`), as Settings last
@@ -412,6 +416,7 @@ class AppPrefs private constructor(private val prefs: SharedPreferences) {
         _fileChanges.value = FileChangesLook.from(prefs.getString(KEY_FILE_CHANGES, null))
         _inAppTips.value = prefs.getBoolean(KEY_TIPS, true)
         _newChatAsksProject.value = prefs.getBoolean(KEY_NEW_CHAT_PROJECT, true)
+        _foldersChanged.value = _foldersChanged.value + 1
     }
 
     companion object {

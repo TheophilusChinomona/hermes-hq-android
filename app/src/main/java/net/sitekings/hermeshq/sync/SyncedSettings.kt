@@ -210,6 +210,9 @@ object SyncedSettings {
         SyncedAccountSetting("dispatch.chat.recentModels|", MODELS, SyncedCodec.JsonData),
         SyncedAccountSetting("hq.models.folded-providers|", MODELS, SyncedCodec.JsonTree),
         SyncedAccountSetting("pages.filesRoot.", MORE, SyncedCodec.Text()),
+        // Settings › Default Project Folder (kept per account and profile), and Bot Info › Settings › Colour.
+        SyncedAccountSetting("hqn.defaultProjectFolder.", APP, SyncedCodec.Text()),
+        SyncedAccountSetting("hqn.botMessageColour.", CHAT_LOOK, SyncedCodec.Text()),
         // [tile-models] Settings › Tile Model, each tile's own model, and the pins the app applied.
         SyncedAccountSetting("hq.tileModels.", TILE_MODELS, SyncedCodec.JsonTree),
     )

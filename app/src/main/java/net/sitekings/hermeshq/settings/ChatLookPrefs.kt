@@ -129,7 +129,11 @@ object BotMessageColour {
         }
     }
 
-    fun key(account: String, profile: String): String =
+    /** The iPhone's own key, so a bot's colour travels with the other synced settings (`SyncedSettings.account`). */
+    fun key(account: String, profile: String): String = "hqn.botMessageColour.$account." + profile.ifEmpty { "default" }
+
+    /** Where 0.4.25 and earlier kept it. */
+    fun legacyKey(account: String, profile: String): String =
         "hqn.botMessageColour." + account.hashCode().toUInt().toString(16) + "." + profile.ifEmpty { "default" }
 
     /** The colour a bot's chat paints your messages with over the app's own; null for none. */
@@ -267,8 +271,9 @@ class ChatLookPrefs internal constructor(private val prefs: SharedPreferences, p
     private val _botColours = MutableStateFlow(0)
     /** Bumps when any bot's colour changes, so its open chat repaints. */
     val botColoursChanged: StateFlow<Int> = _botColours
-    fun botColour(account: String, profile: String): BotMessageColour.Choice = BotMessageColour.Choice.from(str(BotMessageColour.key(account, profile)))
+    fun botColour(account: String, profile: String): BotMessageColour.Choice = BotMessageColour.Choice.from(str(BotMessageColour.key(account, profile)) ?: str(BotMessageColour.legacyKey(account, profile)))
     fun setBotColour(account: String, profile: String, choice: BotMessageColour.Choice) {
+        prefs.edit().remove(BotMessageColour.legacyKey(account, profile)).apply()
         put(BotMessageColour.key(account, profile), choice.stored)
         _botColours.value++
     }
@@ -375,6 +380,7 @@ class ChatLookPrefs internal constructor(private val prefs: SharedPreferences, p
         _thinkingDrive.value = ThinkingDrive.from(str(KEY_THINKING_DRIVE))
         _composerStyle.value = ComposerStyle.from(str(KEY_COMPOSER_STYLE))
         _sendWhileBusy.value = SendWhileBusy.from(str(KEY_SEND_WHILE_BUSY))
+        _botColours.value = _botColours.value + 1
     }
 
     companion object {
