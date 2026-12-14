@@ -25,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 /**
  * Managing a Hermes Cloud agent that exists (iOS CloudAgentControls, HermesCloudTests): resize, update Hermes,
@@ -83,7 +84,11 @@ class CloudAgentControlsTest {
     }
 
     private val scopes = mutableListOf<CoroutineScope>()
-    @After fun done() { scopes.forEach { it.cancel() } }
+    @After fun done() {
+        scopes.forEach { it.cancel() }
+        // CloudModel writes Compose state; deliver its queued snapshot notifications before Robolectric resets the looper.
+        ShadowLooper.idleMainLooper()
+    }
 
     private fun TestScope.model(portal: Portal, env: CloudEnvNames.Store = CloudEnvNames.Memory()): CloudModel {
         val login = object : CloudLogin {

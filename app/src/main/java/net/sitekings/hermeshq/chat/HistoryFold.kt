@@ -10,6 +10,7 @@ import net.sitekings.hermeshq.model.ChatMessage
 import net.sitekings.hermeshq.model.ChatMessage.Role
 import net.sitekings.hermeshq.model.Part
 import net.sitekings.hermeshq.model.RosterRules
+import net.sitekings.hermeshq.model.settleTools
 import net.sitekings.hermeshq.net.HermesJson
 import net.sitekings.hermeshq.net.arr
 import net.sitekings.hermeshq.net.asObj
@@ -220,7 +221,8 @@ object HistoryFold {
             }
         }
         flushPending()
-        return uniqueToolIds(out.filter { it.parts.isNotEmpty() || it.attachmentRefs.isNotEmpty() })
+        // Pair results across rows first. A stored call left without a result is not proof of live work.
+        return uniqueToolIds(out.filter { it.parts.isNotEmpty() || it.attachmentRefs.isNotEmpty() }.map { it.settleTools() })
     }
 
     private fun uniqueToolIds(messages: List<ChatMessage>): List<ChatMessage> = messages.map { m ->

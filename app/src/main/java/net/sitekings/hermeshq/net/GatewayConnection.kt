@@ -243,8 +243,18 @@ class GatewayConnection(
     suspend fun awaitReady(timeoutMs: Long = 20_000): Boolean =
         withTimeoutOrNull(timeoutMs) { link.first { it is Link.Ready } } != null
 
-    suspend fun call(method: String, params: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = 30_000): JsonElement {
+    suspend fun call(
+        method: String, params: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = 30_000,
+        expectedSocketEpoch: Int? = null,
+    ): JsonElement {
         val s = socket
+        // A recovery tied to a refusal on one socket must not wait for, or send on, its replacement.
+        if (expectedSocketEpoch != null) {
+            if (expectedSocketEpoch != socketEpoch || link.value != Link.Ready || s == null || s.state.value != RpcSocket.State.OPEN) {
+                throw RpcTransportException("socket changed")
+            }
+            return s.call(method, params, timeoutMs)
+        }
         if (s == null || s.state.value != RpcSocket.State.OPEN) {
             if (!awaitReady(minOf(timeoutMs, 20_000))) throw RpcTransportException("gateway unavailable")
         }

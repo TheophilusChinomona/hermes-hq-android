@@ -306,9 +306,13 @@ object Markdown {
 }
 
 @Composable
-fun MarkdownText(text: String, color: Color, streaming: Boolean = false, modifier: Modifier = Modifier) {
+fun MarkdownText(
+    text: String, color: Color, streaming: Boolean = false, modifier: Modifier = Modifier,
+    linkColor: Color = Color.Unspecified, secondaryColor: Color = Color.Unspecified,
+) {
     val colors = LocalChatColors.current
-    val link = MaterialTheme.colorScheme.primary
+    val link = if (linkColor == Color.Unspecified) MaterialTheme.colorScheme.primary else linkColor
+    val secondary = if (secondaryColor == Color.Unspecified) colors.secondaryText else secondaryColor
     // Formulas come out first so Markdown never reads their `_` and `*` (upstream MathText.extract).
     val (blocks, formulas) = remember(text, streaming) {
         val pre = Markdown.preprocess(text, streaming)
@@ -355,10 +359,11 @@ fun MarkdownText(text: String, color: Color, streaming: Boolean = false, modifie
                         "warning" -> Color(0xFFC77700); "caution" -> Color(0xFFD32F2F); else -> null
                     }
                     Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).then(if (alertColor != null) Modifier.clip(RoundedCornerShape(8.dp)).background(alertColor.copy(alpha = 0.12f)) else Modifier)) {
-                        Box(Modifier.width(3.dp).fillMaxHeight().background(alertColor ?: colors.secondaryText.copy(alpha = 0.5f)))
+                        Box(Modifier.width(3.dp).fillMaxHeight().background(alertColor ?: secondary.copy(alpha = 0.5f)))
                         Column(Modifier.padding(start = 10.dp, top = if (alertColor != null) 6.dp else 0.dp, bottom = if (alertColor != null) 6.dp else 0.dp)) {
                             if (b.alert != null) Text(b.alert.replaceFirstChar { it.uppercase() }, color = alertColor ?: color, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            MarkdownText(MathText.restore(b.text, formulas), if (alertColor != null) color else colors.secondaryText)
+                            MarkdownText(MathText.restore(b.text, formulas), if (alertColor != null) color else secondary,
+                                linkColor = link, secondaryColor = secondary)
                         }
                     }
                 }
