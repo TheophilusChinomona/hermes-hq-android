@@ -322,6 +322,8 @@ class DemoGateway {
             }
 
             // The Hermes HQ add-on
+            path == net.sitekings.hermeshq.sessions.PullRequests.PATH && method == "POST" -> DemoPullRequests.status(s, body)
+            path == net.sitekings.hermeshq.sessions.PrMark.PATH && method == "PUT" -> DemoPullRequests.mark(s, body)
             path == "$PUSH/status" -> 200 to buildJsonObject { put("ok", true); put("pluginVersion", net.sitekings.hermeshq.settings.PluginWatch.WANTED_VERSION) }
             path == "$PUSH/sessions/working" -> 200 to buildJsonObject {
                 put("sessions", JsonArray(s.chats.values.filter { it.running }.map { c ->

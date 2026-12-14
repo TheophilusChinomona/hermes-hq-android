@@ -4,6 +4,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import net.sitekings.hermeshq.ui.kit.HQAlertButton
@@ -191,6 +192,9 @@ fun SessionsTab(
     var pageChip by remember { mutableStateOf<SessionStatusChip?>(null) }
     // A project page's own page (⋯ › Project Settings…, Repository…, Files), over the tab.
     var sheet by remember { mutableStateOf<ProjectSheet?>(null) }
+    // [coding-pr-review] The PR card of a coding chat (its row's mark, or Chat Info's pull request rows).
+    var prCard by remember { mutableStateOf<Pair<SessionRow, net.sitekings.hermeshq.sessions.PullRequestCard.Focus>?>(null) }
+    val prFilter by center.prFilter.collectAsState()
 
     val bots = remember(roster.bots) { RosterRules.sorted(roster.bots).filter { !it.meta.hidden } }
     val profiles = remember(bots) { bots.map { it.profile }.ifEmpty { listOf("default") } }
@@ -211,7 +215,7 @@ fun SessionsTab(
     fun endSearch() { searching = false; query = ""; center.clearSearch() }
     LaunchedEffect(Unit) { if (searching && query.isNotEmpty()) center.search(query, botFilter?.let { listOf(it) } ?: profiles) }
     LaunchedEffect(initialInfo, state.rows) { if (initialInfo != null && infoFor == null) infoFor = state.rows.firstOrNull { it.id == initialInfo } }
-    fun leavePage() { keepNew = emptySet(); pageChip = null; place = SessionsPlace.List }
+    fun leavePage() { keepNew = emptySet(); pageChip = null; center.setPrFilter("", null); place = SessionsPlace.List }
     BackHandler(enabled = place != SessionsPlace.List) { leavePage() }
     // Registered last, so a search on a project's page ends before the page closes.
     BackHandler(enabled = searching && place != SessionsPlace.OtherApps) { endSearch() }
@@ -242,6 +246,10 @@ fun SessionsTab(
         favoriteProjects = order.favorites.toSet(), projectOrder = order.order, favoriteOrder = order.favorites,
         projectSorts = settings.projectSorts.mapValues { ProjectSort.of(it.value) },
         projectAutoDone = settings.projectAutoDone.mapValues { ProjectAutoDone.of(it.value) },
+        // [pr-buckets] A coding project page filtered by a pull request state: the chats counted under it.
+        projectPrFilter = prFilter?.takeIf { (k, _) -> (place as? SessionsPlace.Project)?.key == k && settings.coding(k) }?.let { (_, st) ->
+            { item: SessionItem -> pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(item.profile, item.id)]?.countedStates?.contains(st) == true }
+        },
     )
     val filterState = SessionFilterState(
         prefs = prefs, botFilter = botFilter, projects = entries, botCount = bots.size,
@@ -420,7 +428,7 @@ fun SessionsTab(
                             page = PageControls(
                                 switchTo = entries.filter { e -> (place as? SessionsPlace.Project)?.key != e.key }.map { it.key to it.displayName },
                                 favorites = order.favorites.toSet(), chip = pageChip,
-                                onSwitch = { key -> keepNew = emptySet(); pageChip = null; place = SessionsPlace.Project(key) },
+                                onSwitch = { key -> keepNew = emptySet(); pageChip = null; center.setPrFilter(key, null); place = SessionsPlace.Project(key) },
                                 onFavorite = { key, on -> center.setFavorite(key, on) },
                                 onChip = { pageChip = it }, onEdit = { reorderOpen = true },
                                 coding = settings.codingProjects.filterValues { it }.keys, sorts = settings.projectSorts.mapValues { ProjectSort.of(it.value) },
@@ -430,6 +438,15 @@ fun SessionsTab(
                                 onSort = { key, sort -> center.setProjectSort(key, sort) },
                                 onRepository = { key -> sheet = ProjectSheet.Repository(key) },
                                 onFiles = { key -> sheet = ProjectSheet.Files(key, botFilter ?: projectOwner(projects, key) ?: homeBot) },
+                                prCounts = (place as? SessionsPlace.Project)?.key?.takeIf { settings.coding(it) }?.let { k ->
+                                    net.sitekings.hermeshq.sessions.PullRequestCard.counts(
+                                        (liveItems + archivedItems).filter { SessionProjects.key(it.cwd, it.profile, projects) == k }
+                                            .distinctBy { SessionListPipeline.key(it) }
+                                            .map { pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(it.profile, it.id)] })
+                                },
+                                prPicked = prFilter?.takeIf { (k, _) -> (place as? SessionsPlace.Project)?.key == k }?.second,
+                                prUnsupported = center.prRouteUnsupported,
+                                onPrPick = { key, st -> center.setPrFilter(key, if (prFilter == key to st) null else st) },
                             ),
                         ) { it ->
                             val row = it.row
@@ -450,8 +467,9 @@ fun SessionsTab(
                                         if (row.archived) ui.run("Couldn’t Unarchive Chat") { center.unarchive(row) } else archive(model, ui, row)
                                     },
                                 ) {
+                                    val rowPr = pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(it.profile, it.id)]?.takeIf { _ -> center.isCoding(it.cwd, it.profile) }
                                     SessionRowLine(it, head, botName, projectName, detail, prefs.botFaces || !prefs.recentRows, onClick = { open(it) }, onLongClick = openMenu,
-                                        pr = pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(it.profile, it.id)]?.takeIf { _ -> center.isCoding(it.cwd, it.profile) })
+                                        pr = rowPr, onPr = rowPr?.takeIf { p -> p.drawsMark }?.let { { prCard = row to net.sitekings.hermeshq.sessions.PullRequestCard.Focus.Lead } })
                                 }
                             }
                         }
@@ -474,7 +492,30 @@ fun SessionsTab(
             ),
             botName = { botNames[it] ?: it },
         )
-        ChatInfoSheet(row.displayTitle, rows, loadingUsage, onCopy = { ui.copy(it) }) { infoFor = null }
+        val infoPr = if (center.isCoding(row.cwd, row.profile)) pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(row.profile, row.id)]
+            ?: net.sitekings.hermeshq.sessions.PrStatus(net.sitekings.hermeshq.sessions.PrStatus.State.UNKNOWN) else null
+        ChatInfoSheet(row.displayTitle, rows, loadingUsage, onCopy = { ui.copy(it) }, onDismiss = { infoFor = null },
+            pullRequests = net.sitekings.hermeshq.sessions.PullRequestCard.infoRows(infoPr),
+            onPullRequest = { focus -> infoFor = null; prCard = row to focus })
+    }
+
+    prCard?.let { (row, focus) ->
+        val k = net.sitekings.hermeshq.sessions.PullRequests.key(row.profile, row.id)
+        val status = pullRequests[k] ?: net.sitekings.hermeshq.sessions.PrStatus(net.sitekings.hermeshq.sessions.PrStatus.State.UNKNOWN)
+        val owner = botNames[row.profile] ?: RosterRules.readableProfile(row.profile)
+        val projectKey = SessionProjects.key(row.cwd, row.profile, projects)
+        val chat = PrCardChat(row.profile, row.id, row.displayTitle, owner, working = row.liveId { it in running } != null)
+        androidx.compose.runtime.key(k, focus) {
+            PullRequestCardSheet(
+                status, chat, onDismiss = { prCard = null }, focus = focus,
+                // Opens the chat, then the confirmed words go through its own send (queued while a reply runs).
+                send = { words -> onOpen(row); runCatching { model.chat(row.id, row.profile, row.displayTitle).send(words) } },
+                fetch = { manual -> center.pullRequestDetail(row.profile, row.id, manual) },
+                onMarkClosed = if (repos.list != null) ({ closed -> center.setPrClosed(row.profile, row.id, closed) }) else null,
+                onOpenChat = { onOpen(row) },
+                onRepository = if (repos.available && projectKey != SessionProjects.homeKey) ({ sheet = ProjectSheet.Repository(projectKey) }) else null,
+            )
+        }
     }
 
     moveFor?.let { row ->
@@ -819,6 +860,12 @@ internal data class PageControls(
     val onSort: (String, ProjectSort) -> Unit = { _, _ -> },
     val onRepository: (String) -> Unit = {},
     val onFiles: (String) -> Unit = {},
+    /** [pr-buckets] A coding project's chats by pull request state (null: not a coding project page). */
+    val prCounts: Map<net.sitekings.hermeshq.sessions.PrStatus.State, Int>? = null,
+    val prPicked: net.sitekings.hermeshq.sessions.PrStatus.State? = null,
+    /** The gateway has no `pr-status` route: the header says the add-on is needed. */
+    val prUnsupported: Boolean = false,
+    val onPrPick: (String, net.sitekings.hermeshq.sessions.PrStatus.State) -> Unit = { _, _ -> },
 )
 
 /**
@@ -917,6 +964,11 @@ private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, color
                 }
             } else if (g.total > 0) Text(words, style = HQType.footnote, color = HQColors.label2, maxLines = 1, modifier = Modifier.testTag("sessions.page.place"))
         }
+        controls.prCounts?.let { counts ->
+            if (controls.prUnsupported) Text("Pull request tracking needs the HQ add-on.", style = HQType.footnote, color = HQColors.label2,
+                modifier = Modifier.padding(vertical = 4.dp).testTag("sessions.page.prHealth"))
+            else PrCountsLine(counts, controls.prPicked) { st -> controls.onPrPick(key, st) }
+        }
         if (g.total == 0) Column(Modifier.padding(vertical = 8.dp)) {
             Text(if (g.verifiedEmpty) "No chats yet" else "No recent chats", style = HQType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label)
             Text(if (g.verifiedEmpty) "Tap New Chat at the top right to start a chat." else "Search this project for older chats.",
@@ -932,6 +984,37 @@ private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, color
             confirmButton = { HQAlertButton(onClick = { details = false; ui.copy(folder) }) { Text("Copy Path") } },
             dismissButton = { HQAlertButton(onClick = { details = false }) { Text("Done") } },
         )
+    }
+}
+
+/**
+ * [pr-buckets] A coding project's count line (upstream `ProjectPageHeader.pullRequestCounts`): each state's mark and
+ * how many chats are under it; a tap shows only those chats, and the picked state says its name in a ring ("58 Merged").
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun PrCountsLine(counts: Map<net.sitekings.hermeshq.sessions.PrStatus.State, Int>, picked: net.sitekings.hermeshq.sessions.PrStatus.State?, onPick: (net.sitekings.hermeshq.sessions.PrStatus.State) -> Unit) {
+    val states = net.sitekings.hermeshq.sessions.PullRequestCard.shownStates(counts, picked)
+    if (states.isEmpty()) return
+    val tint = HQColors.tint
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().testTag("sessions.page.prCounts"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        states.forEach { st ->
+            val n = counts[st] ?: 0
+            val on = st == picked
+            Row(
+                Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(50))
+                    .let { if (on) it.border(1.5.dp, tint, RoundedCornerShape(50)) else it }
+                    .tap { onPick(st) }.padding(horizontal = if (on) 8.dp else 4.dp)
+                    .semantics { contentDescription = net.sitekings.hermeshq.sessions.PullRequestCard.spokenCount(st, n) + if (on) ", selected" else "" }
+                    .testTag("sessions.page.pr.${st.raw}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrGlyph(st, 14.dp)
+                Spacer(Modifier.width(4.dp))
+                Text(if (on) "$n ${net.sitekings.hermeshq.sessions.PullRequestCard.stateWord(st)}" else "$n",
+                    style = HQType.caption1.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"), color = HQColors.label, maxLines = 1)
+            }
+        }
     }
 }
 

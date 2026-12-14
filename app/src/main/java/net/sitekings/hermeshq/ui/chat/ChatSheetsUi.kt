@@ -57,6 +57,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -417,8 +419,9 @@ fun LinkDialog(onAttach: (String) -> Unit, onDismiss: () -> Unit) {
 /** Info (⋯ › More › Info): the chat's title, bot, model, folder and size. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatInfoSheet(chat: ChatSession, botName: String, onDismiss: () -> Unit) {
+fun ChatInfoSheet(chat: ChatSession, botName: String, onPullRequest: (net.sitekings.hermeshq.sessions.PullRequestCard.Focus) -> Unit = {}, onDismiss: () -> Unit) {
     val state by chat.state.collectAsState()
+    val pr = LocalChatPullRequest.current
     HQSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             SheetHeader("Info", onDismiss)
@@ -436,6 +439,21 @@ fun ChatInfoSheet(chat: ChatSession, botName: String, onDismiss: () -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
                         Text(k, style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
                         Text(v, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.4f), textAlign = TextAlign.End)
+                    }
+                }
+                // [coding-pr-review] A coding chat's pull requests: each opens the PR card.
+                net.sitekings.hermeshq.sessions.PullRequestCard.infoRows(pr?.status).forEachIndexed { i, row ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPullRequest(row.focus) }.padding(horizontal = 16.dp, vertical = 11.dp)
+                            .semantics(mergeDescendants = true) { contentDescription = "${row.title}, ${row.label}" }
+                            .testTag(if (i == 0) "info.pull-request" else "info.pull-request.$i"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        net.sitekings.hermeshq.ui.sessions.PrGlyph(row.state, 18.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(row.title, style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
+                        Text(row.label, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                        Icon(androidx.compose.material.icons.Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(20.dp))
                     }
                 }
             }

@@ -12,6 +12,7 @@
   .bar { flex: 1; background: #0a84ff; border-radius: 6px 6px 0 0; position: relative; }
   .bar span { position: absolute; bottom: -20px; left: 0; right: 0; text-align: center; font-size: 11px; color: #6e6e73; }
   .total { margin-top: 30px; font-size: 15px; }
+  .ask { margin-top: 16px; padding: 10px 16px; border: 0; border-radius: 999px; background: #0a84ff; color: #fff; font-size: 15px; }
 </style>
 </head>
 <body>
@@ -19,6 +20,7 @@
   <p>Example data for the HQ demo.</p>
   <div class="bars" id="bars"></div>
   <div class="total" id="total"></div>
+  <button class="ask" data-hermes-send="Add last week's signups beside each day so I can compare the two weeks.">Compare with Last Week</button>
   <script>
     var days = [["Mon", 42], ["Tue", 55], ["Wed", 61], ["Thu", 48], ["Fri", 73], ["Sat", 30], ["Sun", 26]];
     var max = Math.max.apply(null, days.map(function (d) { return d[1]; }));

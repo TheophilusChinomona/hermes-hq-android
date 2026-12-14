@@ -191,15 +191,15 @@ fun unreadElsewhere(model: AppModel, storedId: String, profile: String): Int {
 
 /** Find in chat (spec 1x §11): a bar over the transcript; ↑ ↓ step through the messages that hold the words. */
 @Composable
-fun FindBar(query: String, onQuery: (String) -> Unit, countText: String, count: Int, onPrev: () -> Unit, onNext: () -> Unit, onClose: () -> Unit) {
+fun FindBar(query: String, onQuery: (String) -> Unit, countText: String, count: Int, onPrev: () -> Unit, onNext: () -> Unit, onClose: () -> Unit, placeholder: String = "Find in Chat") {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).glass(CircleShape, 4.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Search, null, tint = HQColors.label2, modifier = Modifier.size(18.dp))
         Box(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 12.dp)) {
-            if (query.isEmpty()) Text("Find in Chat", style = HQType.body, color = HQColors.label3)
+            if (query.isEmpty()) Text(placeholder, style = HQType.body, color = HQColors.label3)
             BasicTextField(query, onQuery, singleLine = true, textStyle = HQType.body.copy(color = HQColors.label), cursorBrush = SolidColor(HQColors.tint),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Find in Chat" })
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = placeholder })
         }
         if (countText.isNotEmpty()) Text(countText, style = HQType.footnote, color = HQColors.label2)
         Box(Modifier.size(36.dp).clip(CircleShape).clickable(enabled = count > 0, onClick = onPrev).semantics { contentDescription = "Previous Match" }, Alignment.Center) { Icon(Icons.Rounded.KeyboardArrowUp, null, tint = HQColors.label) }

@@ -27,6 +27,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.Drafts
@@ -120,14 +123,22 @@ private fun FilterLine(n: SessionFilterNode, onDismiss: () -> Unit, onPick: (Ses
 /** Chat Info (upstream `SessionInfoSheet`, §10): the rows, then Copy Chat Info. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChatInfoSheet(title: String, rows: List<SessionInfoRow>, loading: Boolean, onCopy: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun ChatInfoSheet(
+    title: String, rows: List<SessionInfoRow>, loading: Boolean, onCopy: (String) -> Unit, onDismiss: () -> Unit,
+    pullRequests: List<net.sitekings.hermeshq.sessions.PullRequestCard.Companion.InfoRow> = emptyList(),
+    onPullRequest: (net.sitekings.hermeshq.sessions.PullRequestCard.Focus) -> Unit = {},
+) {
     HQSheet(onDismissRequest = onDismiss, containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface) {
-        ChatInfoContent(title, rows, loading, onCopy)
+        ChatInfoContent(title, rows, loading, onCopy, pullRequests, onPullRequest)
     }
 }
 
 @Composable
-internal fun ChatInfoContent(title: String, rows: List<SessionInfoRow>, loading: Boolean, onCopy: (String) -> Unit) {
+internal fun ChatInfoContent(
+    title: String, rows: List<SessionInfoRow>, loading: Boolean, onCopy: (String) -> Unit,
+    pullRequests: List<net.sitekings.hermeshq.sessions.PullRequestCard.Companion.InfoRow> = emptyList(),
+    onPullRequest: (net.sitekings.hermeshq.sessions.PullRequestCard.Focus) -> Unit = {},
+) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("sessions.info")) {
         Text("Chat Info", style = HQType.headline, color = HQColors.label, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 2.dp))
         Text(title, style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -152,6 +163,22 @@ internal fun ChatInfoContent(title: String, rows: List<SessionInfoRow>, loading:
                             }
                         }
                     }
+                }
+            }
+            // [coding-pr-review] The chat's pull requests under the info: each opens the PR card.
+            pullRequests.forEachIndexed { i, pr ->
+                HorizontalDivider(Modifier.padding(start = 16.dp), color = HQColors.separator)
+                Row(
+                    Modifier.fillMaxWidth().tap { onPullRequest(pr.focus) }.padding(horizontal = 16.dp, vertical = 11.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = "${pr.title}, ${pr.label}" }
+                        .testTag(if (i == 0) "info.pull-request" else "info.pull-request.$i"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PrGlyph(pr.state, 18.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(pr.title, style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
+                    Text(pr.label, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                    Icon(Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(20.dp))
                 }
             }
             if (loading) Text("Loading usage…", style = HQType.footnote, color = HQColors.label3, modifier = Modifier.padding(16.dp))

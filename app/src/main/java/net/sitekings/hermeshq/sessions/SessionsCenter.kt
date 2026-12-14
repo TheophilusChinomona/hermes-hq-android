@@ -86,6 +86,12 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
     private val prInFlight = HashSet<String>()
     /** The gateway answered 404: no HQ add-on route; not asked again until the next account. */
     @Volatile private var prRouteMissing = false
+    /** [pr-status] The gateway has no `pr-status` route (no HQ add-on): Sessions says so on a coding project. */
+    val prRouteUnsupported: Boolean get() = prRouteMissing
+    /** [pr-buckets] A coding project page's pull request filter: the project's key and the picked state. */
+    private val _prFilter = MutableStateFlow<Pair<String, PrStatus.State>?>(null)
+    val prFilter: StateFlow<Pair<String, PrStatus.State>?> = _prFilter
+    fun setPrFilter(key: String, state: PrStatus.State?) { _prFilter.value = state?.let { key to it } }
     /** Running chats' newest steps, by "profile/stored id" (from the chats open in this app). */
     private val _steps = MutableStateFlow<Map<String, String>>(emptyMap())
     val steps: StateFlow<Map<String, String>> = _steps
@@ -117,7 +123,9 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
             _projectOrder.value = decodeOrder(store.getString("order:$key", null))
             _settings.value = ProjectSettings.decode(store.getString("settings:$key", null)?.let { runCatching { HermesJson.parseToJsonElement(it) }.getOrNull() } as? kotlinx.serialization.json.JsonObject)
             _repos.value = Repos()
-            _pullRequests.value = emptyMap(); synchronized(prInFlight) { prCheckedAt.clear(); prInFlight.clear() }; prRouteMissing = false
+            // [pr-instant] The marks as they stood, at once, until the add-on answers again.
+            _pullRequests.value = loadMarks(key); synchronized(prInFlight) { prCheckedAt.clear(); prInFlight.clear() }; prRouteMissing = false
+            _prFilter.value = null
             if (_settings.value.colors.isNotEmpty()) _projectOrder.value = _projectOrder.value.copy(colors = _projectOrder.value.colors + _settings.value.colors)
         }
         // [live-status] `session.active_list` (upstream LiveStatusWatch): every 10 s while something works or waits, every
@@ -461,7 +469,7 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
                             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
                             if (answer != null) {
                                 synchronized(prInFlight) { keys.forEach { prCheckedAt[it] = System.currentTimeMillis() } }
-                                if (answer.isNotEmpty()) _pullRequests.value = _pullRequests.value + answer
+                                if (answer.isNotEmpty()) { _pullRequests.value = _pullRequests.value + answer; saveMarks() }
                             }
                         }
                     }
@@ -470,6 +478,51 @@ class SessionsCenter internal constructor(private val model: AppModel, private v
         } finally {
             synchronized(prInFlight) { ask.forEach { (p, i) -> prInFlight -= PullRequests.key(p, i) } }
         }
+    }
+
+    /** Thrown by [pullRequestDetail]: the gateway has no `pr-status` route, or it couldn't be reached. */
+    class PrDetailException(val unsupported: Boolean) : Exception(if (unsupported) "unsupported" else "unavailable")
+
+    /**
+     * [pr-card-detail] The PR card's own ask: this one chat, fresh, with its files and check runs (`detail: true`).
+     * The answer without files and runs also updates the chat's mark. A chat the answer leaves out is unmatched.
+     */
+    suspend fun pullRequestDetail(profile: String, id: String, manual: Boolean = false): PrStatus {
+        val http = model.connection?.http ?: throw PrDetailException(false)
+        if (manual) prRouteMissing = false
+        if (prRouteMissing) throw PrDetailException(true)
+        val k = PullRequests.key(profile, id)
+        val a = try {
+            http.request("POST", PullRequests.PATH, body = PullRequests.body(listOf(profile to id), fresh = true, detail = true))
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { throw PrDetailException(false) }
+        if (a.status == 404) { prRouteMissing = true; throw PrDetailException(true) }
+        if (a.status !in 200..299) throw PrDetailException(false)
+        val answers = PullRequests.answers(runCatching { a.json() }.getOrNull(), setOf(k), detail = true) ?: throw PrDetailException(false)
+        val status = answers[k]?.let { if (it.state == PrStatus.State.UNKNOWN) it.copy(unknownReason = PrStatus.UnknownReason.UNMATCHED) else it }
+            ?: PrStatus(PrStatus.State.UNKNOWN, unknownReason = PrStatus.UnknownReason.UNMATCHED)
+        synchronized(prInFlight) { prCheckedAt[k] = System.currentTimeMillis() }
+        val kept = PullRequests.withoutDetail(status)
+        if (_pullRequests.value[k] != kept) { _pullRequests.value = _pullRequests.value + (k to kept); saveMarks() }
+        return status
+    }
+
+    /** [pr-manage] Mark as Closed / Reopen: the owner's own label (`PUT …/pr-mark`), then the chat's status read again. */
+    suspend fun setPrClosed(profile: String, id: String, closed: Boolean): PrStatus? {
+        val http = model.connection?.http ?: throw GatewayError("gateway-error", "Not connected")
+        val a = http.request("PUT", PrMark.PATH, body = PrMark.body(profile, id, closed))
+        if (a.status !in 200..299) throw GatewayError("http-${a.status}", if (a.status == 404) "This gateway’s HQ add-on can’t mark chats yet. Update it and try again." else "Try again.")
+        refreshPullRequests(listOf(profile to id), force = true)
+        return _pullRequests.value[PullRequests.key(profile, id)]
+    }
+
+    private fun marksKey(account: String) = "prMarks:$account"
+
+    private fun loadMarks(account: String): Map<String, PrStatus> =
+        store.getString(marksKey(account), null)?.let { text -> runCatching { PullRequests.decodeMarks(HermesJson.parseToJsonElement(text)) }.getOrNull() } ?: emptyMap()
+
+    private fun saveMarks() {
+        val account = accountKey() ?: return
+        store.edit().putString(marksKey(account), PullRequests.encodeMarks(_pullRequests.value.mapValues { PullRequests.withoutDetail(it.value) }).toString()).apply()
     }
 
     /** `GET …/pr-repos`: a 404, an answer that isn't JSON or one with no `repos` means the gateway has no such route. */

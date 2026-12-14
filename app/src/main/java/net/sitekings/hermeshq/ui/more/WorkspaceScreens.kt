@@ -277,9 +277,16 @@ private fun EntryRow(e: ChatWorkspace.Entry, onClick: () -> Unit) {
 private fun ChangeList(ws: ChatWorkspace, root: String, header: @Composable () -> Unit, openDiff: (ChatWorkspace.Change) -> Unit, onChoose: () -> Unit) {
     var state by remember(ws, root) { mutableStateOf<Load<List<ChatWorkspace.Change>>>(Load.Loading) }
     var tick by remember { mutableStateOf(0) }
+    // [git-root] An empty list from a folder that isn't a repository: say so, with Choose Folder…
+    var notRepository by remember(ws, root) { mutableStateOf(false) }
     LaunchedEffect(ws, root, tick) {
         state = Load.Loading
-        state = try { Load.Ready(MoreWorkspaceRoot.dedupedChanges(ws.changes(root))) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+        notRepository = false
+        state = try {
+            val changes = MoreWorkspaceRoot.dedupedChanges(ws.changes(root))
+            if (changes.isEmpty()) notRepository = ws.isRepository(root) == false
+            Load.Ready(changes)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             val raw = (e as? net.sitekings.hermeshq.net.GatewayError)?.let { listOfNotNull(it.message, it.body).joinToString(" ") }
             Load.Failed(MoreWire.reason(e), raw)
         }
@@ -294,7 +301,10 @@ private fun ChangeList(ws: ChatWorkspace, root: String, header: @Composable () -
                     PageState(w.title, w.body, Icons.Filled.CreateNewFolder, extra = { Spacer(Modifier.size(12.dp)); GlassTextButton("Choose Folder…", tint = HQColors.tint, onClick = onChoose) })
                 } else FailedState("Can’t Load Changes", "Changes", s.reason) { tick++ }
             }
-            is Load.Ready -> if (s.value.isEmpty()) item { PageState(MoreWorkspaceRoot.noChanges.title, MoreWorkspaceRoot.noChanges.body, Icons.Filled.Edit) }
+            is Load.Ready -> if (s.value.isEmpty() && notRepository) item {
+                val w = MoreWorkspaceRoot.notGit
+                PageState(w.title, w.body, Icons.Filled.CreateNewFolder, extra = { Spacer(Modifier.size(12.dp)); GlassTextButton("Choose Folder…", tint = HQColors.tint, onClick = onChoose) })
+            } else if (s.value.isEmpty()) item { PageState(MoreWorkspaceRoot.noChanges.title, MoreWorkspaceRoot.noChanges.body, Icons.Filled.Edit) }
             else item {
                 MoreGroup {
                     s.value.forEachIndexed { i, c ->
