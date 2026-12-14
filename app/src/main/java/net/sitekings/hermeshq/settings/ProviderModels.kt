@@ -1,6 +1,15 @@
 package net.sitekings.hermeshq.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,17 +37,24 @@ object ProviderModelList {
     const val NONE_LISTED = "Hermes lists no models for this provider yet."
     fun noMatch(query: String) = "No model matches “$query”."
 
-    fun name(id: String): String = ModelNames.displayName(id)
+    fun name(id: String): String = ModelNames.builtInName(id)
+
+    /** A model's name on its provider's page: the one given in HQ (Rename Model), else the usual. */
+    fun name(state: ProviderPrefs.State, provider: String, id: String): String =
+        state.modelName(provider, id)?.let { ModelNames.spacesInsteadOfDashes(it) } ?: name(id)
 
     /** The models a search shows: by id or by name, case aside. */
-    fun filter(models: List<String>, query: String): List<String> {
+    fun filter(models: List<String>, query: String, nameOf: (String) -> String = ::name): List<String> {
         val words = query.trim().lowercase()
         if (words.isEmpty()) return models
-        return models.filter { it.lowercase().contains(words) || name(it).lowercase().contains(words) }
+        return models.filter { it.lowercase().contains(words) || nameOf(it).lowercase().contains(words) }
     }
 
-    /** The line under a model's name: its own id when the name differs. */
-    fun note(id: String): String? = id.takeIf { name(it) != it }
+    /** The line under a model's name: its own id when the name differs, and "Added by you" for one typed in. */
+    fun note(id: String, shownName: String = name(id), added: Boolean = false): String? =
+        listOfNotNull(id.takeIf { shownName != it }, "Added by you".takeIf { added }).joinToString(" · ").ifEmpty { null }
+
+    const val NONE_SAVED = "No models saved yet. Use Test Connection below, or Add Model…"
 
     fun footer(shown: List<String>, query: String, off: Boolean): String = when {
         query.isNotBlank() && shown.isEmpty() -> noMatch(query.trim())
@@ -49,10 +65,18 @@ object ProviderModelList {
 
 internal fun LazyListScope.providerModels(
     providerId: String, models: List<String>, state: ProviderPrefs.State, prefs: ProviderPrefs,
-    query: String, onQuery: (String) -> Unit,
+    query: String,
+    /** Tapping a model's name opens Rename Model; null keeps the whole row a switch. */
+    onRename: ((String) -> Unit)? = null,
+    /** The Add Model… row under the list; null leaves it out. */
+    onAdd: (() -> Unit)? = null,
+    /** Your own endpoint with no models yet says so in its own words. */
+    ownEndpoint: Boolean = false,
+    onQuery: (String) -> Unit,
 ) {
     val off = state.isOff(providerId)
-    val shown = ProviderModelList.filter(models, query)
+    val nameOf = { id: String -> ProviderModelList.name(state, providerId, id) }
+    val shown = ProviderModelList.filter(models, query, nameOf)
     val anyHidden = models.any { state.isHidden(providerId, it) }
     val anyShown = models.any { !state.isHidden(providerId, it) }
     groupWithHeader(
@@ -80,15 +104,36 @@ internal fun LazyListScope.providerModels(
             Box(Modifier.padding(vertical = 4.dp)) { net.sitekings.hermeshq.ui.SearchField(query, onQuery, "Search Models") }
         }
         if (models.isEmpty()) {
-            Text(ProviderModelList.NONE_LISTED, style = HQType.body, color = HQColors.label2, modifier = Modifier.padding(16.dp))
+            Text(if (ownEndpoint) ProviderModelList.NONE_SAVED else ProviderModelList.NONE_LISTED, style = HQType.body, color = HQColors.label2, modifier = Modifier.padding(16.dp))
         }
         shown.forEach { id ->
             val hidden = state.isHidden(providerId, id)
+            val shownName = nameOf(id)
+            val note = ProviderModelList.note(id, shownName, added = id in state.extraModels(providerId))
             Box(Modifier.alpha(if (off) 0.5f else 1f).testTag("provider-model.$id")) {
-                SwitchRow(ProviderModelList.name(id), !hidden, help = ProviderModelList.note(id), enabled = !off) { on ->
-                    prefs.setHidden(providerId, listOf(id), hide = !on)
+                if (onRename == null) {
+                    SwitchRow(shownName, !hidden, help = note, enabled = !off) { on ->
+                        prefs.setHidden(providerId, listOf(id), hide = !on)
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            Modifier.weight(1f).clickable(enabled = !off, role = Role.Button) { onRename(id) }
+                                .semantics { contentDescription = shownName; onClick(label = "Renames it") { false } }
+                                .testTag("provider-model.rename.$id"),
+                        ) {
+                            Text(shownName, style = HQType.body, color = if (hidden || off) HQColors.label2 else HQColors.label)
+                            note?.let { Text(it, style = HQType.footnote, color = HQColors.label2) }
+                        }
+                        Spacer(Modifier.width(16.dp))
+                        Box(Modifier.testTag("provider-model.show.$id")) {
+                            net.sitekings.hermeshq.ui.kit.HQSwitch(!hidden, if (off) null else { on -> prefs.setHidden(providerId, listOf(id), hide = !on) })
+                        }
+                    }
+                    RowDivider()
                 }
             }
         }
+        if (onAdd != null && !off) Box(Modifier.testTag("provider-models.add")) { ActionRow("Add Model…", onClick = onAdd) }
     }
 }

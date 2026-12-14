@@ -78,4 +78,71 @@ class ProviderModelsTest {
         assertFalse(models.any { prefs.state.value.isHidden("anthropic", it) })
         rule.onNodeWithText(ProviderModelList.FOOTER).assertExists()
     }
+
+    @Test fun aModelCanBeRenamedAndAddedAndTheNamesStay() {
+        val prefs = prefs("visible-3@example.com")
+        prefs.setModelName("Anthropic", "claude-opus-4.5", "  Big One ", original = "Opus 4.5")
+        assertEquals("Big One", prefs.state.value.modelName("anthropic", "claude-opus-4.5"))
+        assertEquals("Big One", prefs.state.value.modelNameAny("claude-opus-4.5"))
+        // The name shows wherever the model's name is read, and resetting (or typing the original) puts it back.
+        assertEquals("Big One", net.sitekings.hermeshq.chat.ModelNames.displayName("claude-opus-4.5"))
+        assertEquals("Big One", net.sitekings.hermeshq.chat.ModelNames.displayName("claude-opus-4.5", "anthropic"))
+        assertEquals("Opus 4.5", net.sitekings.hermeshq.chat.ModelNames.builtInName("claude-opus-4.5"))
+        assertEquals("Big One", ProviderModelList.name(prefs.state.value, "anthropic", "claude-opus-4.5"))
+        // Two providers that name one model differently: only the provider's own page shows its name.
+        prefs.setModelName("openrouter", "claude-opus-4.5", "Other", "Opus 4.5")
+        assertEquals(null, prefs.state.value.modelNameAny("claude-opus-4.5"))
+        prefs.setModelName("openrouter", "claude-opus-4.5", "Opus 4.5", "Opus 4.5")
+        assertEquals(null, prefs.state.value.modelName("openrouter", "claude-opus-4.5"))
+        // Add Model…: after the provider's own, a hidden one shown again, and it stays across a fresh read.
+        prefs.setHidden("anthropic", listOf("my-model"), hide = true)
+        prefs.addExtra("anthropic", " my-model ")
+        prefs.addExtra("anthropic", "my-model")
+        assertEquals(listOf("my-model"), prefs.state.value.extraModels("Anthropic"))
+        assertFalse(prefs.state.value.isHidden("anthropic", "my-model"))
+        val option = ProviderOption("anthropic", "Anthropic", listOf("claude-opus-4.5"), true, null, null)
+        assertEquals(listOf("claude-opus-4.5", "my-model"), ProviderPrefs.apply(listOf(option), prefs.state.value).single().models)
+        val again = ProviderPrefs(ApplicationProvider.getApplicationContext(), "visible-3@example.com").state.value
+        assertEquals(listOf("my-model"), again.extraModels("anthropic"))
+        assertEquals("Big One", again.modelName("anthropic", "claude-opus-4.5"))
+        prefs.setModelName("anthropic", "my-model", "Mine", "my-model")
+        prefs.removeExtra("anthropic", "my-model")
+        assertEquals(emptyList<String>(), prefs.state.value.extraModels("anthropic"))
+        assertEquals(null, prefs.state.value.modelName("anthropic", "my-model"))
+        prefs.setModelName("anthropic", "claude-opus-4.5", null, "Opus 4.5")
+        assertEquals("Opus 4.5", net.sitekings.hermeshq.chat.ModelNames.displayName("claude-opus-4.5"))
+    }
+
+    @Test fun addModelSendsTheIdWithTheEndpointsSave() {
+        val draft = CustomProviderDraft(id = "home", name = "Home", baseUrl = "https://models.example.com/v1", model = "base", addModels = listOf(" extra-1 ", ""))
+        assertEquals("[\"extra-1\"]", draft.body()["models"].toString())
+        assertEquals(null, draft.copy(addModels = emptyList()).body()["models"])
+        assertFalse(draft.differs(draft.copy(addModels = emptyList())))
+    }
+
+    @Test fun theNoteSaysWhenAModelWasAddedByYou() {
+        assertEquals("my-model · Added by you", ProviderModelList.note("my-model", "Mine", added = true))
+        assertEquals("Added by you", ProviderModelList.note("Same", "Same", added = true))
+        assertEquals(null, ProviderModelList.note("Same", "Same"))
+    }
+
+    @Test fun theNameOpensRenameAndTheSwitchShowsOrHides() {
+        val prefs = prefs("visible-4@example.com")
+        prefs.addExtra("anthropic", "my-model")
+        val models = listOf("claude-opus-4.5", "my-model")
+        var renamed: String? = null
+        var added = 0
+        rule.setContent {
+            val state by prefs.state.collectAsState()
+            LazyColumn { providerModels("anthropic", models, state, prefs, "", onRename = { renamed = it }, onAdd = { added++ }) {} }
+        }
+        rule.onNodeWithText("my-model · Added by you", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("provider-model.rename.my-model", useUnmergedTree = true).performClick()
+        assertEquals("my-model", renamed)
+        rule.onNodeWithTag("provider-model.show.my-model", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        assertTrue(prefs.state.value.isHidden("anthropic", "my-model"))
+        rule.onNodeWithTag("provider-models.add", useUnmergedTree = true).performClick()
+        assertEquals(1, added)
+    }
 }

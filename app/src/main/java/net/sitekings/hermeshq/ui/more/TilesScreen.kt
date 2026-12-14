@@ -308,7 +308,7 @@ fun TilesScreen(model: AppModel, onBack: () -> Unit, openChat: (String, String, 
                                         },
                                         pause = { job, p -> updateJob(job, if (p) "Updates Paused" else "Updates Resumed") { jobsApi.setPaused(job, p) } },
                                         fix = { job -> change = TileChange(pin, ChangeTileMode.CHANGE, TileJobs.fixPrefill(job.lastError)) },
-                                        modelMenu = { job -> TileModelMenu(model.connection?.http?.account?.key, job, botName(pin.profile), botOf(pin.profile)?.model, close,
+                                        modelMenu = { job -> TileModelMenu(model, pin.profile, model.connection?.http?.account?.key, job, botName(pin.profile), botOf(pin.profile)?.model, close,
                                             onOther = { otherModel = pin to job }) { pick -> setTileModel(job, pick) } },
                                     )
                                     if (maker?.isChange == true) HQMenuItem("Changing…", Icons.Filled.AutoFixHigh) { close(); maker.storedId?.let { openChat(it, pin.profile, "New Chat") } }
@@ -458,14 +458,24 @@ private fun UpdatesMenu(
  * starred and recent models; a pick is this tile's own model, put on its job at once.
  */
 @Composable
-private fun TileModelMenu(account: String?, job: CronJob, botName: String, botModel: String?, close: () -> Unit, onOther: () -> Unit,
+private fun TileModelMenu(model: AppModel, profile: String, account: String?, job: CronJob, botName: String, botModel: String?, close: () -> Unit, onOther: () -> Unit,
                           onPick: (net.sitekings.hermeshq.models.TileModelPick?) -> Unit) {
     if (account == null || net.sitekings.hermeshq.models.TileModels.isScriptOnly(job)) return
     val context = LocalContext.current
     val settings = remember(account) { net.sitekings.hermeshq.models.TileModelSettings(context, account) }
     val prefs = remember(account) { net.sitekings.hermeshq.models.ModelPrefs.get(context, account) }
     val own = settings.override(job.key)
-    val list = net.sitekings.hermeshq.models.TileModels.shortList(prefs.favorites, prefs.recents.map { net.sitekings.hermeshq.models.TileModelPick.of(it.provider, it.id) }, emptyList(), own)
+    // With nothing starred or recent, the bot's own catalog fills the list (read once, kept ten minutes).
+    val recents = prefs.recents.map { net.sitekings.hermeshq.models.TileModelPick.of(it.provider, it.id) }
+    var catalog by remember(account, profile) { mutableStateOf<List<net.sitekings.hermeshq.models.TileModelPick>>(emptyList()) }
+    val conn = model.connection
+    if (prefs.favorites.isEmpty() && recents.isEmpty()) LaunchedEffect(account, profile, conn) {
+        conn ?: return@LaunchedEffect
+        catalog = net.sitekings.hermeshq.models.TileModelSync.catalogFallback(account, profile) {
+            net.sitekings.hermeshq.settings.SettingsApi(conn, profile.takeIf { it.isNotEmpty() && it != "default" }).modelOptions()
+        }
+    }
+    val list = net.sitekings.hermeshq.models.TileModels.shortList(prefs.favorites, recents, catalog, own)
     HQSubmenu("Model", Icons.Filled.AutoFixHigh, subtitle = net.sitekings.hermeshq.models.TileModels.modelSubtitle(job, botName, botModel)) {
         HQMenuItem(net.sitekings.hermeshq.models.TileModels.useDefaultTitle(settings.defaultModel, botName, botModel), checked = own == null) { close(); if (own != null) onPick(null) }
         list.forEach { p -> HQMenuItem(net.sitekings.hermeshq.models.TileModels.name(p), subtitle = p.provider.ifEmpty { null }, checked = own == p) { close(); if (own != p) onPick(p) } }

@@ -469,7 +469,8 @@ class DemoGateway {
 
     private fun info(c: DemoChat) = buildJsonObject {
         val b = state.bots[c.profile]
-        put("model", b?.model ?: "claude-sonnet-4.5"); put("provider", b?.provider ?: "anthropic"); put("cwd", c.cwd ?: HOME)
+        put("model", c.model ?: b?.model ?: "claude-sonnet-4.5"); put("provider", c.provider ?: b?.provider ?: "anthropic"); put("cwd", c.cwd ?: HOME)
+        put("reasoning_effort", c.effort ?: "medium"); put("fast", c.fast)
         put("title", c.title?.let { JsonPrimitive(it) } ?: JsonNull); put("running", c.running); put("stored_session_id", c.id)
         put("profile_name", c.profile); put("tools", JsonObject(emptyMap())); put("skills", JsonObject(emptyMap()))
         put("mcp_servers", JsonArray(emptyList())); put("lazy", true)
@@ -544,7 +545,20 @@ class DemoGateway {
             "session.interrupt" -> interrupt(chatOf(p))
             "message.react" -> react(chatOf(p), p)
             "config.get" -> buildJsonObject { put("key", p.str("key") ?: ""); put("value", "medium") }
-            "config.set" -> buildJsonObject { put("ok", true); p["value"]?.let { put("value", it) } }
+            "config.set" -> {
+                // This chat's own model, thinking and Fast (the chat's model card); other keys are just accepted.
+                val chat = p.str("session_id")?.removePrefix("rt-")?.let { state.chats[it] }
+                val value = p.str("value") ?: ""
+                when (p.str("key")) {
+                    "model" -> chat?.let {
+                        it.model = value.substringBefore(" --provider ").trim()
+                        value.substringAfter(" --provider ", "").trim().takeIf { v -> v.isNotEmpty() }?.let { v -> it.provider = v }
+                    }
+                    "fast" -> chat?.fast = value == "fast"
+                    "reasoning" -> chat?.effort = value
+                }
+                buildJsonObject { put("ok", true); p["value"]?.let { put("value", it) } }
+            }
             "commands.catalog" -> buildJsonObject { put("commands", JsonArray(emptyList())) }
             "model.options" -> DemoUsage.modelOptions(HermesJson.parseToJsonElement(DemoState.MODEL_OPTIONS).asObj()!!, System.currentTimeMillis())
             "mcp.servers.list" -> DemoExtras.MCP_SERVERS

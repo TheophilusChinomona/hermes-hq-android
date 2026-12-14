@@ -1355,6 +1355,31 @@ class ChatSession(
         return ok
     }
 
+    /**
+     * Fast (the model panel's switch, upstream `ModelSwitcher.setFast`): the model's own tier through `config.set fast`,
+     * or, where only a `-fast` sibling exists, a switch between the two ids with the choice saved on the base model.
+     */
+    suspend fun setFast(on: Boolean): Boolean {
+        val m = _state.value.model
+        val control = net.sitekings.hermeshq.models.ModelPresets.fastControl(
+            net.sitekings.hermeshq.models.ModelCatalogCache.cached(accountKey, profile), m.provider, m.model, m.fast,
+        )
+        if (!control.supported) {
+            _state.value = _state.value.copy(notice = "Fast is unavailable for this model.")
+            return false
+        }
+        val base = control.base
+        val sibling = control.sibling
+        if (base != null && sibling != null) {
+            val ok = switchModel(if (on) sibling else base, m.provider, confirmed = true, restorePreset = false) == SwitchResult.Done
+            if (ok) modelPrefs?.setPreset(m.provider, base, net.sitekings.hermeshq.models.ModelPreset(fast = on))
+            return ok
+        }
+        val ok = patchOption(m.provider, m.model, null, on)
+        if (!ok) _state.value = _state.value.copy(notice = "Couldn’t change Fast.")
+        return ok
+    }
+
     fun consumeSwitchNotice() { _state.value = _state.value.copy(switchNotice = null) }
     fun consumeScreenAsk() { _state.value = _state.value.copy(screenAsk = null) }
 

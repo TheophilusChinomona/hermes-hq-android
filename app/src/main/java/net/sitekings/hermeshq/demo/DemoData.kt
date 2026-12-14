@@ -50,6 +50,12 @@ internal class DemoChat(
     var partial = ""
     var prompt: String? = null
 
+    /** This chat's own model, thinking and Fast, set by `config.set` (null: the bot's own). */
+    var model: String? = null
+    var provider: String? = null
+    var effort: String? = null
+    var fast = false
+
     val spoken: List<JsonObject> get() = rows.filter { it["display_kind"] == null && (it.text("role") == "user" || it.text("role") == "assistant") }
     val preview: String? get() = spoken.lastOrNull { it.text("content").orEmpty().isNotBlank() }?.text("content")?.take(160)
 }
@@ -593,7 +599,7 @@ internal class DemoState(val startedAt: Double) {
             {"providers":[
              {"slug":"anthropic","name":"Anthropic","models":["claude-sonnet-4.5","claude-opus-4.5","claude-haiku-4.5"],"authenticated":true,"auth_type":"api_key","key_env":"ANTHROPIC_API_KEY",
               "capabilities":{"claude-sonnet-4.5":{"reasoning":true},"claude-opus-4.5":{"reasoning":true,"fast":true},"claude-haiku-4.5":{"reasoning":false}}},
-             {"slug":"openrouter","name":"OpenRouter","models":["deepseek/deepseek-v3.2","qwen/qwen3-coder","x-ai/grok-4"],"authenticated":true,"auth_type":"api_key","key_env":"OPENROUTER_API_KEY"},
+             {"slug":"openrouter","name":"OpenRouter","models":["deepseek/deepseek-v3.2","qwen/qwen3-coder","x-ai/grok-4","x-ai/grok-4-fast"],"authenticated":true,"auth_type":"api_key","key_env":"OPENROUTER_API_KEY"},
              {"slug":"openai","name":"OpenAI","models":[],"authenticated":false,"auth_type":"api_key","key_env":"OPENAI_API_KEY"}]}
         """.trimIndent()
 

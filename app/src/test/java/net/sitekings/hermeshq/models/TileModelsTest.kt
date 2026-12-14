@@ -93,4 +93,37 @@ class TileModelsTest {
         assertEquals("1 tile’s job changed.", TileModels.appliedWords(1, emptyList()))
         assertEquals("Couldn’t change 2 tiles: busy 1 other tile was changed.", TileModels.appliedWords(1, listOf("busy", "busy")))
     }
+
+    @Test fun withNothingStarredTheBotsCatalogFillsTheTileList() {
+        val providers = net.sitekings.hermeshq.settings.ProviderOption.list(net.sitekings.hermeshq.net.HermesJson.parseToJsonElement("""
+            {"providers":[{"slug":"openai","name":"OpenAI","models":[],"authenticated":false},
+              {"slug":"openrouter","name":"OpenRouter","models":["a","b","c","d","e","f","g","h"],"authenticated":true},
+              {"slug":"anthropic","name":"Anthropic","models":["m1","m2"],"authenticated":true,"is_current":true}]}
+        """))
+        // The bot's current provider first, its first models (six at most), skipping a provider that isn't ready.
+        assertEquals(listOf("m1", "m2"), TileModels.catalogPicks(providers).map { it.model })
+        assertEquals("anthropic", TileModels.catalogPicks(providers).first().provider)
+        assertEquals(listOf("a", "b", "c", "d", "e", "f"), TileModels.catalogPicks(providers.filterNot { it.slug == "anthropic" }).map { it.model })
+        assertTrue(TileModels.catalogPicks(emptyList()).isEmpty())
+        // As the list: nothing starred or recent, so the catalog shows; with a pick of its own that stays first.
+        assertEquals(listOf("m1", "m2"), TileModels.shortList(emptyList(), emptyList(), TileModels.catalogPicks(providers), null).map { it.model })
+    }
+
+    @Test fun theCatalogFallbackIsKeptTenMinutesAndFailsToNothing() = kotlinx.coroutines.runBlocking {
+        TileModelSync.reset()
+        var reads = 0
+        val read: suspend () -> List<net.sitekings.hermeshq.settings.ProviderOption> = {
+            reads++
+            listOf(net.sitekings.hermeshq.settings.ProviderOption("anthropic", "Anthropic", listOf("m1"), true, null, null))
+        }
+        assertEquals(listOf("m1"), TileModelSync.catalogFallback("acct", "default", now = 0, read = read).map { it.model })
+        TileModelSync.catalogFallback("acct", "default", now = 599_000, read = read)
+        assertEquals(1, reads)
+        TileModelSync.catalogFallback("acct", "default", now = 601_000, read = read)
+        assertEquals(2, reads)
+        TileModelSync.catalogFallback("acct", "other-bot", now = 601_000, read = read)
+        assertEquals(3, reads)
+        assertTrue(TileModelSync.catalogFallback("acct2", "default", now = 0) { throw java.io.IOException("offline") }.isEmpty())
+        TileModelSync.reset()
+    }
 }

@@ -115,8 +115,19 @@ object ModelNames {
         return (if (pretty.isEmpty()) (if (trimmed.isEmpty()) "No model" else spacesInsteadOfDashes(trimmed)) else pretty) to tags.joinToString(" ")
     }
 
-    /** "Opus 4.5", "GPT 5.5 Fast", "Sonnet 5 1M"; "No model" for "". */
-    fun displayName(model: String): String {
+    /**
+     * "Opus 4.5", "GPT 5.5 Fast", "Sonnet 5 1M"; "No model" for "". A name given in Settings › Providers (Rename Model)
+     * wins when it is the only one given to this model.
+     */
+    fun displayName(model: String): String =
+        net.sitekings.hermeshq.settings.ProviderPrefs.activeNames.modelNameAny(model)?.let { spacesInsteadOfDashes(it) } ?: builtInName(model)
+
+    /** A model's name under one provider: the owner's for it there, else the usual one. */
+    fun displayName(model: String, provider: String): String =
+        net.sitekings.hermeshq.settings.ProviderPrefs.activeNames.modelName(provider, model)?.let { spacesInsteadOfDashes(it) } ?: displayName(model)
+
+    /** The name made from the id alone (no owner's name): the original a rename goes back to. */
+    fun builtInName(model: String): String {
         val (name, tag) = displayParts(model)
         return if (tag.isEmpty()) name else "$name $tag"
     }

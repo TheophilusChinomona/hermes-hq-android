@@ -123,7 +123,7 @@ private fun Modifier.rowFrame(): Modifier =
     if (LocalInGroup.current) this else this.padding(horizontal = 16.dp).background(SettingsColors.card)
 
 @Composable
-private fun RowDivider() {
+internal fun RowDivider() {
     if (!LocalInGroup.current) HorizontalDivider(Modifier.padding(start = 32.dp, end = 16.dp), thickness = 0.5.dp, color = HQColors.separator)
 }
 
