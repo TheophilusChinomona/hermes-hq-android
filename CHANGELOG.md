@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+## [0.4.22] - 2026-12-14
+
 ### Fixed
 - Photos and image files no longer disappear after selection. Import errors now appear in the chat where the attachment was picked.
 - The Add sheet now previews photos you choose for this chat, with numbered multi-selection and updated model controls. Sending waits for attachment preparation.
