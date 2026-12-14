@@ -1,4 +1,5 @@
 package net.sitekings.hermeshq.ui.sessions
+import androidx.compose.ui.semantics.contentDescription
 import net.sitekings.hermeshq.ui.kit.HQAlertButton
 import net.sitekings.hermeshq.ui.kit.HQAlertDialog
 import net.sitekings.hermeshq.ui.kit.HQSheet
@@ -136,6 +137,7 @@ internal fun ProjectDirectoryRow(
     onClick: () -> Unit,
     onNewChat: (() -> Unit)?,
     emoji: String? = null,
+    working: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).testTag("sessions.project.$title"),
@@ -158,6 +160,11 @@ internal fun ProjectDirectoryRow(
                 preview?.let { Text(it, style = HQType.subheadline, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
+        // A chat in this project is running: the same spinner a working chat's row shows, so a closed project says so.
+        if (working) net.sitekings.hermeshq.ui.kit.ActivitySpinner(
+            Modifier.padding(start = 6.dp).size(18.dp).semantics { contentDescription = "Working" }.testTag("sessions.project.working.$title"),
+            color = HQColors.label2, strokeWidth = 2.dp,
+        )
         if (onNewChat != null) Box(Modifier.padding(start = 6.dp).size(44.dp).tap(onClick = onNewChat).testTag("sessions.project.new.$title"), Alignment.Center) {
             Icon(Icons.Rounded.Add, "New Chat in $title", tint = HQColors.label, modifier = Modifier.size(24.dp))
         }

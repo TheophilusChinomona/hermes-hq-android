@@ -645,7 +645,7 @@ private fun LazyListScope.sessionGroups(
                         key = key, title = if (home) SessionProjects.homeLabel else projectLabel(key, names),
                         home = home, color = colors[key], status = ProjectRowWords.status(g), state = g.digestState,
                         preview = ProjectRowWords.preview(g, home),
-                        favorite = g.favorite, onClick = { onProject(key) }, onNewChat = { onNewInProject(key) }, emoji = emojis[key],
+                        favorite = g.favorite, onClick = { onProject(key) }, onNewChat = { onNewInProject(key) }, emoji = emojis[key], working = g.busy > 0,
                     )
                 }
             }

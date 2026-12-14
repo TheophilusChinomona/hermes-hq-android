@@ -8,6 +8,10 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Changed
+- A project on Sessions › Projects shows the working spinner while any of its chats is running, so a closed
+  project tells you work is going on inside it.
+
 ## [0.4.16] - 2026-12-13
 
 ### Added
