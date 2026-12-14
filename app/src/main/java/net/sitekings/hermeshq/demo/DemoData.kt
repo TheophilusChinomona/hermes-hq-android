@@ -72,6 +72,8 @@ internal class DemoState(val startedAt: Double) {
     /** [tiles-v2] Files on the demo bot's computer the Tiles routes read and write (dashboards only). */
     val files = LinkedHashMap<String, String>()
     val folders = HashSet<String>()
+    /** [coding-pr-review] Chats the owner marked Closed ("profile/id"). */
+    val prClosed = HashSet<String>()
     val goals = ArrayList<net.sitekings.hermeshq.more.Goal>()
     /** [goals step 3] Bots' offers (`offers` on GET /tasks). */
     val offers = ArrayList<JsonObject>()
@@ -397,6 +399,7 @@ internal class DemoState(val startedAt: Double) {
         job("weekly-digest", "Weekly reading digest", "nova", "0 18 * * 5", "Fridays at 18:00", 7 * 86400, at(18, 0, DayOfWeek.FRIDAY))
         job("backup-verify", "Backup restore drill", "scout", "30 2 * * 0", "Sundays at 2:30", 7 * 86400, at(2, 30, DayOfWeek.SUNDAY), enabled = false)
         DemoTiles.seed(this)
+        DemoPullRequests.seed(this)
         jobs += DemoTiles.job(this)
 
         val today = ZonedDateTime.now().toLocalDate()

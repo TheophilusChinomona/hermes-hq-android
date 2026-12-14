@@ -993,7 +993,7 @@ private fun ProjectPageHeader(g: SessionGroup, names: Map<String, String>, color
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun PrCountsLine(counts: Map<net.sitekings.hermeshq.sessions.PrStatus.State, Int>, picked: net.sitekings.hermeshq.sessions.PrStatus.State?, onPick: (net.sitekings.hermeshq.sessions.PrStatus.State) -> Unit) {
+internal fun PrCountsLine(counts: Map<net.sitekings.hermeshq.sessions.PrStatus.State, Int>, picked: net.sitekings.hermeshq.sessions.PrStatus.State?, onPick: (net.sitekings.hermeshq.sessions.PrStatus.State) -> Unit) {
     val states = net.sitekings.hermeshq.sessions.PullRequestCard.shownStates(counts, picked)
     if (states.isEmpty()) return
     val tint = HQColors.tint

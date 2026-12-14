@@ -8,6 +8,15 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+### Added
+- Pull request cards, page talk-back and pins, as on the iPhone. In a coding project, tap a chat's PR mark (or its
+  Pull Request row in Chat Info) for the card: checks with each run, the changed files with their diffs (tap a line to
+  comment to the bot), Ask to Merge / Fix Checks with the exact words shown first, Mark as Closed / Reopen, and the
+  chat's other pull requests. A coding project page counts its chats by PR state and filters by a tap; marks are kept
+  for the next launch. Changes says when a folder isn't a Git folder. A page opened from a chat can send a message
+  (after you confirm it), takes comments on any part of it, and has Find in Page. Artifacts leads with your pins
+  (Pin / Unpin from a row's hold menu), and a note's links to other notes open them. Try the Demo shows all of it.
+
 ## [0.4.14] - 2026-12-13
 
 ### Added
