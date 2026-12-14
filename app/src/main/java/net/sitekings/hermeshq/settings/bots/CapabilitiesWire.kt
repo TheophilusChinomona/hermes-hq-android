@@ -211,6 +211,121 @@ sealed class ToolRulesOutcome {
 }
 
 /**
+ * How far a bot may go with one tool of a connector (`tools.permissions[tool]` in its entry; upstream
+ * `McpToolPermission`). Hermes itself knows only on and off (`tools.include` / `tools.exclude`, which [BLOCKED] is
+ * written as); the two asking levels are enforced by the HQ add-on (its `toolPermissions` status flag, 0.9.86), which
+ * puts Hermes's own approval in front of the call. A tool with nothing stored runs without asking, as it always has.
+ */
+enum class McpToolPermission(val wire: String, val title: String, val shortTitle: String, val subtitle: String) {
+    ALWAYS_ALLOW("always_allow", "Always allow", "Always", "Runs without asking"),
+    AUTO_REVIEW("auto_review", "Auto-review", "Auto", "Asks before a call that changes something"),
+    NEEDS_APPROVAL("needs_approval", "Needs approval", "Approve", "Asks you every time"),
+    BLOCKED("blocked", "Blocked", "Blocked", "Hidden from this bot");
+
+    val asks: Boolean get() = this == AUTO_REVIEW || this == NEEDS_APPROVAL
+
+    companion object {
+        fun parse(raw: String?): McpToolPermission? = entries.firstOrNull { it.wire == raw }
+    }
+}
+
+/** The add-on's tool-level answer (`GET /api/plugins/hermes-hq-push/status`): whether it enforces levels, and whether that Hermes can ask. */
+data class ToolLevelSupport(val enforced: Boolean, val asks: Boolean) {
+    companion object {
+        val NONE = ToolLevelSupport(enforced = false, asks = true)
+
+        /** `toolPermissions` must be true; `toolPermissionsAsk` is false only when the add-on says so (Hermes before v0.21.6). */
+        fun read(e: JsonElement?): ToolLevelSupport {
+            val o = e.asObj() ?: return NONE
+            return ToolLevelSupport(o.bool("toolPermissions") == true, o.bool("toolPermissionsAsk") != false)
+        }
+    }
+}
+
+/**
+ * A connector page's tool levels while they are being changed (upstream `ConnectorPageController`'s draft): what was
+ * saved, what the page now asks for, and the level each switched-off tool comes back as.
+ */
+data class ToolDraft(
+    val tools: List<String> = emptyList(),
+    val entry: JsonObject? = null,
+    val saved: Map<String, McpToolPermission> = emptyMap(),
+    val draft: Map<String, McpToolPermission> = emptyMap(),
+    val lastEnabled: Map<String, McpToolPermission> = emptyMap(),
+) {
+    fun permission(tool: String): McpToolPermission = draft[tool] ?: saved[tool] ?: McpToolFilter.permission(entry, tool)
+    val off: Set<String> get() = tools.filter { permission(it) == McpToolPermission.BLOCKED }.toSet()
+    private val savedOff: Set<String> get() = tools.filter { (saved[it] ?: McpToolPermission.ALWAYS_ALLOW) == McpToolPermission.BLOCKED }.toSet()
+    val dirty: Boolean get() = tools.any { permission(it) != (saved[it] ?: McpToolPermission.ALWAYS_ALLOW) }
+    fun count(level: McpToolPermission): Int = tools.count { permission(it) == level }
+    val changedCount: Int get() = tools.count { permission(it) != (saved[it] ?: McpToolPermission.ALWAYS_ALLOW) }
+
+    /** The bar's line. With levels: "2 changes · 1 asks every time, 3 blocked". Without: "3 tools off, none back on". */
+    fun summary(levels: Boolean): String {
+        val blocked = off.size
+        if (!levels) {
+            val back = (savedOff - off).size
+            return "$blocked ${if (blocked == 1) "tool" else "tools"} off, ${if (back == 0) "none" else back.toString()} back on"
+        }
+        val approval = count(McpToolPermission.NEEDS_APPROVAL)
+        val auto = count(McpToolPermission.AUTO_REVIEW)
+        val parts = buildList {
+            if (approval > 0) add("$approval ${if (approval == 1) "asks" else "ask"} every time")
+            if (auto > 0) add("$auto auto-review")
+            if (blocked > 0) add("$blocked blocked")
+            if (isEmpty()) add("all run without asking")
+        }
+        return "$changedCount ${if (changedCount == 1) "change" else "changes"} · " + parts.joinToString(", ")
+    }
+
+    private fun restored(tool: String): McpToolPermission =
+        (lastEnabled[tool] ?: McpToolFilter.storedLevel(entry, tool)).let { if (it == McpToolPermission.BLOCKED) McpToolPermission.ALWAYS_ALLOW else it }
+
+    private fun put(level: McpToolPermission, tool: String, last: MutableMap<String, McpToolPermission>, next: MutableMap<String, McpToolPermission>) {
+        val current = next[tool] ?: saved[tool] ?: McpToolFilter.permission(entry, tool)
+        if (level == McpToolPermission.BLOCKED) { if (current != McpToolPermission.BLOCKED) last[tool] = current } else last[tool] = level
+        next[tool] = level
+    }
+
+    fun set(level: McpToolPermission, tool: String): ToolDraft {
+        val last = lastEnabled.toMutableMap(); val next = draft.toMutableMap()
+        put(level, tool, last, next)
+        return copy(draft = next, lastEnabled = last)
+    }
+
+    fun setAll(level: McpToolPermission): ToolDraft {
+        val last = lastEnabled.toMutableMap(); val next = draft.toMutableMap()
+        tools.forEach { put(level, it, last, next) }
+        return copy(draft = next, lastEnabled = last)
+    }
+
+    /** A tool's switch: on brings it back at the level it had before. */
+    fun setOn(tool: String, on: Boolean): ToolDraft = set(if (on) restored(tool) else McpToolPermission.BLOCKED, tool)
+
+    /** The All Tools switch: on brings back only the tools that are off, each at its own level. */
+    fun setAllOn(on: Boolean): ToolDraft {
+        var d = this
+        tools.forEach { t -> if (!on) d = d.set(McpToolPermission.BLOCKED, t) else if (d.permission(t) == McpToolPermission.BLOCKED) d = d.set(d.restored(t), t) }
+        return d
+    }
+
+    fun discard(): ToolDraft = copy(draft = saved, lastEnabled = emptyMap())
+    fun policies(): Map<String, McpToolPermission> = tools.associateWith { permission(it) }
+
+    /** After a save: what the page asked for is now what is stored. */
+    fun committed(): ToolDraft = copy(saved = policies(), draft = policies(), lastEnabled = emptyMap())
+
+    companion object {
+        /** A fresh read of the entry and the tools; a draft with changes keeps them. */
+        fun read(tools: List<String>, entry: JsonObject?, before: ToolDraft?): ToolDraft {
+            val perms = McpToolFilter.permissions(entry, tools)
+            return if (before != null && before.dirty && before.tools == tools) before.copy(entry = entry, saved = perms)
+            else ToolDraft(tools, entry, perms, perms)
+        }
+    }
+}
+
+/**
  * A server's optional `tools.include` (whitelist) / `tools.exclude` (denylist) decide which discovered tools the agent
  * registers (upstream `McpToolFilter`, the web's lib/mcp-tool-filter.ts): `include` wins, no filter means all.
  */
@@ -243,6 +358,47 @@ object McpToolFilter {
             if (list.isEmpty()) t.remove("exclude") else t["exclude"] = JsonArray(list.map(::JsonPrimitive))
         }
         val next = server.toMutableMap()
+        if (t.isEmpty()) next.remove("tools") else next["tools"] = JsonObject(t)
+        return JsonObject(next)
+    }
+
+    /** The stored `tools.permissions` map (tool name → level); values in any other shape are skipped. */
+    fun readPermissions(server: JsonObject?): Map<String, McpToolPermission> {
+        val map = tools(server)["permissions"] as? JsonObject ?: return emptyMap()
+        return map.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.let { McpToolPermission.parse(it.content) }?.let { k to it } }.toMap()
+    }
+
+    /** The level stored for [name] whether or not it is on: what it comes back as when unblocked. Nothing stored runs without asking. */
+    fun storedLevel(server: JsonObject?, name: String): McpToolPermission =
+        (readPermissions(server)[name] ?: McpToolPermission.ALWAYS_ALLOW).let { if (it == McpToolPermission.BLOCKED) McpToolPermission.ALWAYS_ALLOW else it }
+
+    /** The effective level: a tool that is off is [McpToolPermission.BLOCKED], whatever is stored for it. */
+    fun permission(server: JsonObject?, name: String): McpToolPermission =
+        if (!isEnabled(server, name)) McpToolPermission.BLOCKED else storedLevel(server, name)
+
+    fun permissions(server: JsonObject?, discovered: List<String>): Map<String, McpToolPermission> = discovered.associateWith { permission(server, it) }
+
+    /**
+     * Writes the levels: blocked tools through `tools.include` / `tools.exclude` ([setDisabled]), the two asking levels
+     * into `tools.permissions`. Kept as they are: entries for tools not in [discovered], and a blocked tool's own stored
+     * level, so unblocking a tool that needed approval never leaves it running unasked.
+     */
+    fun setPermissions(server: JsonObject, permissions: Map<String, McpToolPermission>, discovered: List<String>): JsonObject {
+        val blocked = discovered.filter { permissions[it] == McpToolPermission.BLOCKED }
+        val updated = setDisabled(server, blocked, discovered)
+        val t = tools(updated).toMutableMap()
+        val levels = LinkedHashMap<String, JsonElement>()
+        // Only well-formed asking levels are written back; a value some other hand left in the wrong shape goes.
+        readPermissions(updated).forEach { (name, level) -> if (level.asks) levels[name] = JsonPrimitive(level.wire) }
+        discovered.forEach { name ->
+            when (val level = permissions[name]) {
+                McpToolPermission.AUTO_REVIEW, McpToolPermission.NEEDS_APPROVAL -> levels[name] = JsonPrimitive(level.wire)
+                McpToolPermission.ALWAYS_ALLOW -> levels.remove(name)
+                McpToolPermission.BLOCKED, null -> Unit // keeps what was stored
+            }
+        }
+        if (levels.isEmpty()) t.remove("permissions") else t["permissions"] = JsonObject(levels)
+        val next = updated.toMutableMap()
         if (t.isEmpty()) next.remove("tools") else next["tools"] = JsonObject(t)
         return JsonObject(next)
     }
