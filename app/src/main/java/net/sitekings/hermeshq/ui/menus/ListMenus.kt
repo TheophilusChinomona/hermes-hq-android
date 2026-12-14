@@ -297,7 +297,7 @@ fun BotRowMenu(
     }
     if (browser) Dialog(onDismissRequest = { browser = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(HQSheetColors.page)) {
-            net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection?.http, bot.profile, bot.name) { browser = false }
+            net.sitekings.hermeshq.browser.BrowserViewerPage(model.connection, bot.profile, bot.name) { browser = false }
         }
     }
     if (face) Dialog(onDismissRequest = { face = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
