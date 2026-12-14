@@ -74,6 +74,8 @@ class AppModel(private val context: Context) {
     private var attachments: AttachmentCenter? = null
     /** [ui-prefs-sync] Model favourites, lists and presets shared with Hermes Desktop and Webapp, for the gateway in use. */
     private var uiPrefs: net.sitekings.hermeshq.models.UiPreferencesSync? = null
+    /** [sync] The settings and library documents every HQ device signed in to this gateway shares (upstream SyncHub). */
+    private var settingsSync: net.sitekings.hermeshq.sync.SettingsSyncHub? = null
 
     data class RosterState(val bots: List<Bot> = emptyList(), val loading: Boolean = true, val error: String? = null, val refreshedAt: Long = 0)
     private val _roster = MutableStateFlow(RosterState())
@@ -386,6 +388,7 @@ class AppModel(private val context: Context) {
         if (foreground) syncService()
         conn.start()
         startUiPrefs(http)
+        settingsSync = net.sitekings.hermeshq.sync.SettingsSyncHub(context, http.account.key, net.sitekings.hermeshq.sync.SettingsSyncHub.transport(conn), scope)
         // [perf-log] Logs go to the gateway signed in to, through its own hermes-hq-push add-on, and nowhere else.
         net.sitekings.hermeshq.diagnostics.LogUploader.shared.setSender({ body ->
             conn.http.request("POST", net.sitekings.hermeshq.diagnostics.LogUploader.ROUTE, body = body, timeoutS = 30).status
@@ -447,11 +450,13 @@ class AppModel(private val context: Context) {
     private fun forgetModelPrefs(key: String) {
         net.sitekings.hermeshq.models.ModelPrefs.forget(context, key)
         net.sitekings.hermeshq.models.UiPreferencesSync.forget(context, key)
+        net.sitekings.hermeshq.sync.SettingsSyncHub.forget(context, key)
         net.sitekings.hermeshq.models.ModelCatalogCache.forget(key)
     }
 
     private fun endSession() {
         uiPrefs?.stop(); uiPrefs = null   // as upstream SyncHub.tearDown: leaving the app is what flushes
+        settingsSync?.stop(); settingsSync = null
         if (connection != null) net.sitekings.hermeshq.diagnostics.LogUploader.shared.setSender(null)
         sessionJobs.forEach { it.cancel() }; sessionJobs.clear()
         chats.values.forEach { it.close() }; chats.clear()
@@ -546,6 +551,7 @@ class AppModel(private val context: Context) {
         gatewayPool.setAppActive(false)
         publishSessions()
         uiPrefs?.let { s -> scope.launch { s.flushNow() } }
+        settingsSync?.let { s -> scope.launch { s.flushNow() } }
         net.sitekings.hermeshq.diagnostics.LogUploader.shared.kick("background", force = true)
         backgroundJob?.cancel()
         backgroundJob = scope.launch {
@@ -814,6 +820,7 @@ class AppModel(private val context: Context) {
                 val bots = botFence.apply(parseRoster(full), issued)
                 _roster.value = RosterState(bots, loading = false, error = null, refreshedAt = System.currentTimeMillis())
                 writeRosterCache(conn.http.account, full.toString())
+                settingsSync?.rosterArrived(full)
                 photos.rowsArrived(bots, conn)
                 _unreadBots.value = unread.update(conn.http.account.key, bots, openChatKey)
             } catch (e: Exception) {

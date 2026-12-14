@@ -166,6 +166,9 @@ class ModelPrefs internal constructor(private val prefs: SharedPreferences, val 
 
     fun clearMissingStars() { prefs.edit().remove(storageKey(MISSING_STARS)).apply() }
 
+    /** [sync] Another device's lists were written underneath: the menus and the desktop sync hear of it. */
+    fun changedElsewhere() = posted()
+
     /** Settings › Chat › Clear Favorite & Recent Models. */
     fun clearFavoritesAndRecents() {
         prefs.edit().remove(storageKey(FAVORITES)).remove(storageKey(RECENTS)).remove(storageKey(MISSING_STARS)).apply()

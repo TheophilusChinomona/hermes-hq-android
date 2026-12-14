@@ -96,7 +96,7 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Models › Fallback Models | list | `fallback_providers` | Done, per bot |
 | Models › Auxiliary Models | rows | `/api/model/auxiliary` | Done, per bot |
 | Models › Mixture of Agents | editor | `GET/PUT /api/model/moa`, `/api/model/options?explicit_only=1` | Done (`MixtureOfAgents.kt`, per bot) |
-| Models › Tile Model | page | app-side + cron | Done (`TileModelPage.kt`, `models/TileModels.kt`; Default and Fallback put on every tile job with `PUT /api/cron/jobs/<id>`, a tile’s own pick under Updates › Model). Partial: no Tile Activity section or Pause All Tile Updates, and a tile’s Model menu offers favourites and recents but no Other Model… chooser |
+| Models › Tile Model | page | app-side + cron | Done (`TileModelPage.kt`, `models/TileModels.kt`; Default and Fallback put on every tile job with `PUT /api/cron/jobs/<id>`, a tile’s own pick under Updates › Model with favourites, recents and Other Model… (the bot’s catalog in a sheet); Tile Activity (`more/TilesV2.kt` `TileActivitySummary`: active tiles and model runs a day, failing / paused / script-only) with Pause All / Resume All Tile Updates; the choices sync per account as `hq.tileModels.*|{account}`) |
 | Replies & Attachments › Personality, Time Zone, Reasoning Blocks, Question Timeout, Image Attachments | choice / switch / number | `display.personality`, `timezone`, `display.show_reasoning`, `agent.clarify_timeout`, `agent.image_input_mode` | Done |
 | Memory › Persistent Memory (5 rows), Context & Compression (7 rows) | switch / number / choice / percent | `memory.*`, `context.engine`, `compression.*`, `auxiliary.compression.timeout` | Done |
 | Workspace › Projects, Shell, Files | text / switch / list / choice / number | `terminal.cwd`, `desktop.repo_scan_*`, `terminal.persistent_shell`, `terminal.env_passthrough`, `code_execution.mode`, `file_read_max_chars` | Done |
@@ -215,9 +215,17 @@ The rows read and write through `/api/config`, `/schema` and `/defaults` with a 
 | Page › Row | Control | Wire / storage | Android |
 |---|---|---|---|
 | Live Words › Language (this phone's words, shown only for Words From › This Phone) | menu | local `hq.voice.liveWordsLanguage` (tag, "" = Automatic); not synced on iOS either | Done (`LiveWordsLanguage`; Automatic names the language it means; the phone's languages first, then what the on-device recognizer offers; the tag goes to `SpeechRecognizer` as `EXTRA_LANGUAGE`; Hermes keeps its own Speech to Text language) |
-| Live Words › Word Fixes (count) › list, swipe to delete, Add Word Fix…, Remove All Word Fixes… | nav / page | local `hq.voice.wordFixes` (iOS's JSON `[{heard, meant}]`, newest first, at most 200) | Done. iOS also syncs it in the gateway "library" document; Android has no settings sync yet, so it stays on this phone |
+| Live Words › Word Fixes (count) › list, swipe to delete, Add Word Fix…, Remove All Word Fixes… | nav / page | local `hq.voice.wordFixes` (iOS's JSON `[{heard, meant}]`, newest first, at most 200) | Done. Synced in the gateway "library" document as iOS does (`sync/SettingsSync.kt`) |
 | Tidy (no "uh"/"um", the person's fixes, bot and app names) | behaviour | none | Done (`voice/LiveWordsTidy.kt`, iOS's rules and test vectors) |
 | Fixing a memo's words in review (teaches Word Fixes) | tap the words | none | Done (`MemoController.reviseWords`, learned on send) |
+
+## Settings sync (HermesKit/Settings/SettingsSync.swift, HermesKit/Store/GatewaySync.swift) → `sync/`
+
+| What | Wire / storage | Android |
+|---|---|---|
+| "settings" and "library" documents | `ui_meta["hermes-hq-sync.settings"]` / `["hermes-hq-sync.library"]` on the default bot, `{v: 1, at, by, data}`, written with `profiles.configure` and `ui_meta_expected_revisions` | Done (`sync/GatewaySync.kt`: pull on each roster, push 600 ms after a change and on leaving the app, rebase on a conflict, six tries with backoff, 60 KB cap; kept per gateway account) |
+| Each setting's time and value (`{at, v}`), the iPhone's tagged values (`b`, `n`, `s`, `d`, `a`, `o`) | as iOS | Done (`sync/SettingsSync.kt`, `sync/SyncedValue.kt`: the newer of each setting wins, the clock-skew guard, unstamped settings take the gateway's; favourites, folded providers, presets and recents merge three ways) |
+| Which settings travel | `SyncedSettingKeys` | Done for every one Android has (`sync/SyncedSettings.kt`: Light or Dark, skin, chat bubbles, Working Ring, My Style, tips, greeting, Files button, Largest Attachment, reactions, tool calls, file changes, Thinking Bar, New Chat asks for a project, Send While Replying, message bar, Favorites Wait for Models, completion sound, the voice choices and Live Words; Prompts and Word Fixes; per account the model favourites, presets, recents, folded providers, Files folders and Tile Model choices). Settings only another device has are kept in the document untouched. Partial: `hqn.defaultProjectFolder` and `hqn.botMessageColour` are not synced, because Android keys them by a hash of the account and can’t name the account in the document |
 
 ## Look and feel
 

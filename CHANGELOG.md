@@ -13,6 +13,12 @@ version section, then run `tools/publish-update.sh`.
 ### Fixed
 - HQ opens again. Since 0.4.21 it closed right at launch on phones, because the new log privacy filter used a
   text-matching option Android does not support. Logging can no longer stop the app.
+### Added
+- Your HQ settings now follow you between this phone and HQ on your iPhone, iPad or Mac. Appearance, chat, sound and
+  voice choices, saved Prompts, Word Fixes, model favourites and your Tile Model choices are kept on your gateway, so a
+  change on one device shows up on the others. The newer change to each setting wins, and settings only another device
+  has are left untouched. Tile Model now shows Tile Activity, with Pause All Tile Updates and Resume All, and a tile's
+  Model menu has Other Model… to pick any model your bot can use.
 
 ## [0.4.22] - 2026-12-14
 
