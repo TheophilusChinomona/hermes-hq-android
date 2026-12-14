@@ -1,6 +1,9 @@
 package net.sitekings.hermeshq.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -19,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -50,6 +54,23 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
     val allGateways by model.gatewayPrefs.allGateways.collectAsState()
     val title = if (accounts.size > 1) "Gateways" else "Gateway"
     val currentTitle = current?.let { a -> GatewayNaming.title(accounts.firstOrNull { it.key == a.key } ?: a) } ?: GatewayNaming.UNNAMED
+    // [update-flow] Each gateway's own client for its Hermes version and Update (the one in use, or its saved sign-in).
+    fun updateApi(a: GatewayAccount): net.sitekings.hermeshq.more.CommandCenterApi? {
+        if (!a.signedIn) return null
+        val http = if (a.key == current?.key) model.connection?.http else model.secondaryHttp(a)
+        return http?.let { net.sitekings.hermeshq.more.CommandCenterApi(it) }
+    }
+    LaunchedEffect(accounts.map { it.key to it.signedIn }, current?.key) {
+        accounts.forEach { a -> updateApi(a)?.let { net.sitekings.hermeshq.ui.more.HermesUpdateCenter.refresh(a.key, it) } }
+    }
+    fun updateHermes(a: GatewayAccount) {
+        val api = updateApi(a) ?: return
+        val inUse = a.key == current?.key
+        net.sitekings.hermeshq.ui.more.HermesUpdateCenter.update(
+            a.key, GatewayNaming.title(a), net.sitekings.hermeshq.ui.more.HermesUpdateCenter.place(a, inUse), api,
+            botName = { p -> (if (inUse) model.botFor(p)?.name else null) ?: p.replaceFirstChar { it.uppercase() } },
+        )
+    }
 
     SettingsPage(title, onBack) {
         group(
@@ -64,8 +85,17 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
                 androidx.compose.foundation.layout.Row(
                     Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
+                    val update = net.sitekings.hermeshq.ui.more.HermesUpdateCenter.rowUpdate(
+                        a.key, nous = net.sitekings.hermeshq.cloud.CloudCopy.isCloud(a.url), signedIn = a.signedIn,
+                    )
                     Column(Modifier.weight(1f)) {
                         NavRow(rowTitle, help = subtitle, chevron = false) { if (!inUse) switchTo = a else rename = a }
+                        update?.let { u -> GatewayUpdateLine(u, rowTitle) { net.sitekings.hermeshq.ui.more.HermesUpdateCenter.show(a.key) } }
+                    }
+                    if (update?.canUpdate == true) {
+                        Text("Update", style = HQType.subheadline, color = HQColors.tint,
+                            modifier = Modifier.padding(horizontal = 8.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Update Hermes on $rowTitle") { updateHermes(a) }
+                                .padding(8.dp).testTag("gateway-row-update-$rowTitle"))
                     }
                     if (inUse) Icon(Icons.Rounded.Check, "In use", tint = HQColors.tint, modifier = Modifier.padding(end = 16.dp))
                 }
@@ -101,6 +131,7 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
         }
     }
 
+    net.sitekings.hermeshq.ui.more.HermesUpdateCenterSheet()
     rename?.let { a ->
         TextEditDialog(
             title = "Rename Gateway", initial = a.label ?: "", placeholder = GatewayNaming.friendlyName(a.url),
@@ -125,6 +156,36 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
         val next = accounts.firstOrNull { it.key != current?.key }?.let { GatewayNaming.title(it) }
         val (t, m) = SignOutWords.signOut(currentTitle, next, 0, 0)
         ConfirmDialog(t, m, "Sign Out", destructive = true, onConfirm = { signOut = false; PluginWatch.forget(); model.signOut() }, onDismiss = { signOut = false })
+    }
+}
+
+/** [update-flow] Under a gateway row: "Hermes 0.22.5 · 0.23.0 available", or "Updating Studio…" (a tap: the sheet). */
+@Composable
+private fun GatewayUpdateLine(update: net.sitekings.hermeshq.ui.more.GatewayRowUpdate, rowTitle: String, onShow: () -> Unit) {
+    val run = update.run
+    val m = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+    if (run != null) {
+        androidx.compose.foundation.layout.Row(
+            m.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Shows the update", onClick = onShow).testTag("gateway-row-updating-$rowTitle"),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            if (run.isRunning) {
+                net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(12.dp))
+                androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
+            }
+            Text(update.text, style = HQType.footnote, color = HQColors.tintText, maxLines = 2)
+        }
+    } else {
+        Text(
+            androidx.compose.ui.text.buildAnnotatedString {
+                update.version?.let { append(it) }
+                update.available?.let { av ->
+                    if (update.version != null) append(" · ")
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = HQColors.tintText)); append(av); pop()
+                }
+            },
+            style = HQType.footnote, color = HQColors.label2, modifier = m.testTag("gateway-row-version-$rowTitle"),
+        )
     }
 }
 

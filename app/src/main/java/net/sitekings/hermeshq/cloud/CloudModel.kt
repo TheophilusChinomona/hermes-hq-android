@@ -537,17 +537,38 @@ class CloudModel(
     fun removeVariable(agent: CloudAgent, name: String) =
         perform(CloudAction.UPDATE_ENV, agent, mapOf("deleted_keys" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(name)))))
 
-    /** `update_image`, with a "latest" version or image only when Portal's schema clearly offers one. */
-    fun updateHermes(agent: CloudAgent) {
-        if (busy[agent.id] != null) return
+    /**
+     * `update_image`, with a "latest" version or image only when Portal's schema clearly offers one. [progress]
+     * ([update-flow]): what Nous says, for the Update sheet.
+     */
+    fun updateHermes(agent: CloudAgent, progress: ((CloudUpdateSignal) -> Unit)? = null) {
+        if (busy[agent.id] != null) {
+            progress?.invoke(CloudUpdateSignal.Failed("${agent.name} is busy with something else. Try again when it’s done."))
+            return
+        }
         scope.launch {
             val extra = CloudUpdateImage.latest(runCatching { portal.fields(CloudAction.UPDATE_IMAGE) }.getOrDefault(emptyList()))
-            perform(CloudAction.UPDATE_IMAGE, agent, extra)
+            perform(CloudAction.UPDATE_IMAGE, agent, extra, progress)
         }
     }
 
+    /**
+     * [update-flow] The agent's own Hermes version (its `/api/status`), for the Update sheet's before and after: set by
+     * the screen that owns the saved gateways (their sign-ins), null when it can't be read. Portal's rows carry none.
+     */
+    var hermesVersion: (suspend (CloudAgent) -> String?)? = null
+
+    /** [update-flow] The shared Update sheet: it reads the agent's own Hermes, asks, then follows Nous's update. */
+    fun askUpdate(agent: CloudAgent) {
+        net.sitekings.hermeshq.ui.more.HermesUpdateCenter.updateCloud(
+            id = agent.id, name = agent.name,
+            read = { hermesVersion?.invoke(agent) },
+            go = { onSignal -> updateHermes(agent, onSignal) },
+        )
+    }
+
     /** One action: sent once (a timed-out answer is never re-sent), then the agent is watched until it settles. */
-    fun perform(action: CloudAction, agent: CloudAgent, extra: Map<String, JsonElement> = emptyMap()) {
+    fun perform(action: CloudAction, agent: CloudAgent, extra: Map<String, JsonElement> = emptyMap(), progress: ((CloudUpdateSignal) -> Unit)? = null) {
         if (busy[agent.id] != null) return
         val enabling = (extra["enabled"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
         busy[agent.id] = CloudBusy(action, CloudCopy.doing(action, enabling), clock())
@@ -561,14 +582,19 @@ class CloudModel(
                 } catch (e: PortalError) {
                     if (!e.mayHaveRun) throw e
                 }
-                settle(action, agent, wasUp, extra)
+                progress?.invoke(CloudUpdateSignal.Asked)
+                settle(action, agent, wasUp, extra, progress)
                 finished(action, agent, extra, saved)
+                progress?.invoke(CloudUpdateSignal.Ready)
             } catch (e: CancellationException) {
                 busy.remove(agent.id)
+                // Hermes Cloud closed while Nous worked: the update carries on there, but this run can't follow it.
+                progress?.invoke(CloudUpdateSignal.Failed(CloudCopy.stillWorking(agent.name)))
                 throw e
             } catch (e: Throwable) {
                 busy.remove(agent.id)
                 actionJobs.remove(agent.id)
+                progress?.invoke(CloudUpdateSignal.Failed(words(e)))
                 if (e is PortalError && e.kind == PortalError.Kind.SIGNED_OUT) { handle(e); return@launch }
                 if (action == CloudAction.GROW_DISK) diskSizes(words(e))?.let { diskChoices = it }
                 actionFailure[agent.id] = words(e)
@@ -580,7 +606,8 @@ class CloudModel(
     }
 
     /** Until the action shows: stopped for stop; up and answering for start and restart; gone from the list for delete. */
-    private suspend fun settle(action: CloudAction, agent: CloudAgent, wasUp: Boolean, extra: Map<String, JsonElement>) {
+    private suspend fun settle(action: CloudAction, agent: CloudAgent, wasUp: Boolean, extra: Map<String, JsonElement>,
+                               progress: ((CloudUpdateSignal) -> Unit)? = null) {
         when (action) {
             CloudAction.RENAME -> {
                 (extra["name"] as? JsonPrimitive)?.content?.let { renamed(agent.id, it) }
@@ -628,7 +655,9 @@ class CloudModel(
             } ?: throw CloudToolError("Nous Portal doesn’t list ${agent.name} any more.")
             update(now)
             if (now.isChanging || !now.isReady) sawChange = true
-            busy[agent.id]?.let { busy[agent.id] = it.copy(words = CloudCopy.settling(action, now, wantsUp)) }
+            val words = CloudCopy.settling(action, now, wantsUp)
+            busy[agent.id]?.let { busy[agent.id] = it.copy(words = words) }
+            progress?.invoke(CloudUpdateSignal.Settling(words))
             if (now.isFailed) throw CloudToolError("${now.name} didn’t come back on Nous’s side. Check it on Nous Portal.")
             if (action == CloudAction.STOP) {
                 if (now.isStopped) return
@@ -709,4 +738,12 @@ class CloudModel(
             else -> "Something went wrong. Try again."
         }
     }
+}
+
+/** [update-flow] What Nous says while an agent updates (CloudModel → the Update sheet's run). */
+sealed class CloudUpdateSignal {
+    data object Asked : CloudUpdateSignal()
+    data class Settling(val words: String) : CloudUpdateSignal()
+    data object Ready : CloudUpdateSignal()
+    data class Failed(val reason: String) : CloudUpdateSignal()
 }

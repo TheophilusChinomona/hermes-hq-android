@@ -132,6 +132,11 @@ private fun CloudSheet(model: AppModel, agentHost: String?) {
         ).also { it.openHost = agentHost }
     }
     cloud.onConnected = { signedIn -> GatewaySheets.close(); model.adoptAccount(signedIn) }
+    // [update-flow] The agent's own Hermes version, through its saved gateway's sign-in on this phone, else the public
+    // status route at its dashboard address.
+    cloud.hermesVersion = { agent -> CloudVersionReader.read(agent, cloud.savedGateway(agent)?.takeIf { it.signedIn }?.let { a ->
+        if (a.key == model.connection?.http?.account?.key) model.connection?.http else model.secondaryHttp(a)
+    }) }
     cloud.onFeedback = { ok -> if (ok) net.sitekings.hermeshq.settings.Haptics.success(app) else net.sitekings.hermeshq.settings.Haptics.error(app) }
     DisposableEffect(Unit) { onDispose { scope.cancel() } }
 
@@ -155,4 +160,28 @@ private fun CloudSheet(model: AppModel, agentHost: String?) {
         }
     }
     CloudPage(cloud, demo = account?.isDemo == true, onClose = ::close, openUrl = { net.sitekings.hermeshq.settings.openUrl(context, it) })
+    net.sitekings.hermeshq.ui.more.HermesUpdateCenterSheet()
+}
+
+/** [update-flow] A Nous agent's Hermes version from its own `/api/status`. Null when neither way answers. */
+internal object CloudVersionReader {
+    suspend fun read(agent: CloudAgent, http: net.sitekings.hermeshq.net.GatewayHttp?): String? {
+        if (http != null) {
+            val v = runCatching { net.sitekings.hermeshq.more.CommandCenterApi(http).status().version }.getOrNull()
+            if (!v.isNullOrBlank()) return v
+        }
+        val base = agent.dashboardUrl ?: return null
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                val url = net.sitekings.hermeshq.net.GatewayAddress.endpoint(base, "/api/status", emptyList())
+                val req = okhttp3.Request.Builder().url(url).header("Accept", "application/json").build()
+                net.sitekings.hermeshq.net.HttpBase.client.newBuilder().callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
+                    .newCall(req).execute().use { r ->
+                        if (r.code != 200) null
+                        else (net.sitekings.hermeshq.net.HermesJson.parseToJsonElement(r.body?.string().orEmpty()) as? kotlinx.serialization.json.JsonObject)
+                            ?.get("version")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }?.takeIf { it.isNotBlank() }
+                    }
+            }.getOrNull()
+        }
+    }
 }
