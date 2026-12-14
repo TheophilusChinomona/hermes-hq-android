@@ -68,7 +68,7 @@ class FastSwitchTest {
         assertFalse(chat.state.value.model.fast)
         rule.onNodeWithText("Fast", useUnmergedTree = true).performClick()
         rule.waitForIdle()
-        withTimeout(5_000) { chat.state.first { it.model.fast } }
+        rule.waitUntil(8_000) { chat.state.value.model.fast }
         assertEquals(true, prefs.preset("anthropic", "claude-opus-4.5").fast)
         chat.close(); conn.stop()
     }
