@@ -184,12 +184,12 @@ fun ChatScreen(
     androidx.compose.runtime.DisposableEffect(chat) { onDispose { deckStore.closeHideOffer(deckScope) } }
     val voice = net.sitekings.hermeshq.ui.voice.rememberChatVoice(chat, requests, composer) // [voice]
     val botName = net.sitekings.hermeshq.ui.menus.LocalBotName.current
-    var toolSheet by remember { mutableStateOf<Part.Tool?>(null) }
+    var toolSheet by remember(chat) { mutableStateOf<Part.Tool?>(null) }
     // The activity shelf: helpers, background commands and teammate waits, read while this chat shows.
     val chatActivity = remember(chat) { net.sitekings.hermeshq.chat.ChatActivity(chat, net.sitekings.hermeshq.chat.TeammateDismissals(ctx)) }
     LaunchedEffect(chatActivity) { chatActivity.run() }
     val shelfState by chatActivity.state.collectAsState()
-    var activity by remember { mutableStateOf<List<Part.Tool>?>(null) }
+    var activity by remember(chat) { mutableStateOf<List<Part.Tool>?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, SlashCatalog.Confirmation>?>(null) }
     var confirmEdit by remember { mutableStateOf<Pair<String, String>?>(null) }
     var findQuery by remember(chat) { mutableStateOf("") }
@@ -427,6 +427,7 @@ fun ChatScreen(
 
     CompositionLocalProvider(LocalChatMedia provides media, LocalChatSheets provides sheets, net.sitekings.hermeshq.ui.render.LocalPageTalk provides pageTalk, LocalChatTextScale provides textSize.scale,
         LocalChatColors provides chatColors, net.sitekings.hermeshq.ui.chat.LocalChatLook provides chatLook,
+        LocalActivityChat provides chat,
         androidx.compose.ui.platform.LocalUriHandler provides linkHandler,
         net.sitekings.hermeshq.ui.menus.LocalOpenChat provides { id -> onOpenChat(id, "New Chat") },
         net.sitekings.hermeshq.ui.voice.LocalChatVoice provides voice, // [voice] LocalChatVoice
@@ -534,7 +535,7 @@ fun ChatScreen(
     if (sheets.usage) net.sitekings.hermeshq.ui.chat.UsageLimitsSheet(chat) { sheets.usage = false }
     if (sheets.prices) net.sitekings.hermeshq.ui.chat.ModelPricesSheet(chat) { sheets.prices = false }
     if (sheets.shelf) {
-        val liveSteps = if (state.busy) state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.parts?.filterIsInstance<Part.Tool>()?.filter { it.toolName !in SILENT_TOOLS } else null
+        val liveSteps = if (state.busy) ActivityPresentation.replySteps(state.messages) else null
         ActivityShelfSheet(chatActivity, liveSteps, onSteps = { sheets.shelf = false; sheets.steps = it }) { sheets.shelf = false }
     }
     if (sheets.add) AddSheet(chat, media, head, sheets) { sheets.add = false }
@@ -553,10 +554,10 @@ fun ChatScreen(
     // The full Bot Info (model, instructions, skills, organize), the same page as Bots › Bot Info.
     if (sheets.botInfo && model != null) net.sitekings.hermeshq.settings.bots.BotInfoSheet(model, chat.profile) { sheets.botInfo = false }
     sheets.workspace?.let { kind -> WorkspaceSheet(chat, remember(chat) { chat.workspace() }, kind) { sheets.workspace = null } }
-    }
     toolSheet?.let { t -> ActivitySheet(listOf(t)) { toolSheet = null } }
     activity?.let { ActivitySheet(it) { activity = null } }
     sheets.steps?.let { ActivitySheet(it) { sheets.steps = null } }
+    }
     confirm?.let { (command, c) ->
         HQAlertDialog(
             onDismissRequest = { confirm = null }, title = { Text(c.title) }, text = { Text(c.message) },

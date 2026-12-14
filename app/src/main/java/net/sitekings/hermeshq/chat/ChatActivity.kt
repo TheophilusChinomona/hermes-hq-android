@@ -1,16 +1,19 @@
 package net.sitekings.hermeshq.chat
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import net.sitekings.hermeshq.net.GatewayError
 import net.sitekings.hermeshq.net.RpcException
 import net.sitekings.hermeshq.net.arr
 import net.sitekings.hermeshq.net.asObj
@@ -45,6 +48,7 @@ class ChatActivity(private val chat: ChatSession, private val dismissals: Teamma
     private var listUnsupported = false
     private var listStopped = false
     private var processesMissing = false
+    private var processesStoppedOn: ChatSession.Attachment? = null
     private var teammatesUnsupported = false
     /** The helper whose page is open (its output is read while it shows). */
     private val openHelper = MutableStateFlow<String?>(null)
@@ -63,8 +67,25 @@ class ChatActivity(private val chat: ChatSession, private val dismissals: Teamma
     /** Listens and polls while the chat shows; returns when the calling coroutine is cancelled. */
     suspend fun run() = coroutineScope {
         launch { conn.events.collect { e -> if (e.sessionId.isNotEmpty() && e.sessionId == chat.runtimeId) onEvent(e.type, e.payload) } }
-        launch { pollHelpers() }
-        launch { pollProcesses() }
+        launch {
+            var lastRuntime: String? = null
+            combine(chat.attachment, conn.link) { attached, _ -> attached?.takeIf { chat.isAttached(it) } }
+                .distinctUntilChanged().collectLatest { attached ->
+                    if (attached == null) return@collectLatest
+                    if (lastRuntime != null && lastRuntime != attached.runtimeId) {
+                        openHelper.value = null
+                        update { it.copy(roster = SubagentRoster(), processes = emptyList(), stopping = emptySet(), tails = emptyMap(), feedback = emptyMap()) }
+                    }
+                    lastRuntime = attached.runtimeId
+                    listStopped = false
+                    listFailures = 0
+                    // Refresh once per attachment even if both idle pollers have nothing to wait on.
+                    coroutineScope {
+                        launch { pollHelpers(attached.runtimeId) }
+                        launch { pollProcesses(attached) }
+                    }
+                }
+        }
         launch { pollTeammates() }
         launch { pollTail() }
     }
@@ -84,7 +105,7 @@ class ChatActivity(private val chat: ChatSession, private val dismissals: Teamma
     // ---- Helpers -----------------------------------------------------------------------------------------------
 
     /** Once at open, then while a helper is live: 5 s, doubled while nothing changes (at most 30 s). */
-    private suspend fun pollHelpers() {
+    private suspend fun pollHelpers(rid: String) {
         var delayS = LIST_BASE
         var first = true
         while (true) {
@@ -94,7 +115,6 @@ class ChatActivity(private val chat: ChatSession, private val dismissals: Teamma
             }
             first = false
             if (listUnsupported || listStopped) return
-            val rid = chat.runtimeId ?: continue
             val before = _state.value.roster
             readList(rid)
             delayS = if (_state.value.roster != before) LIST_BASE else minOf(delayS * 2, LIST_MAX)
@@ -104,17 +124,22 @@ class ChatActivity(private val chat: ChatSession, private val dismissals: Teamma
     private var listFailures = 0
 
     internal suspend fun readList(rid: String) {
+        val attached = chat.attachment.value?.takeIf { it.runtimeId == rid && chat.isAttached(it) } ?: return
         try {
             val r = conn.call("subagent.list", params(rid), READ_TIMEOUT).asObj() ?: return
+            if (!chat.isAttached(attached)) return
             listFailures = 0
             val rows = r.arr("subagents")?.mapNotNull { it.asObj() } ?: return
             _state.value.roster.reconcile(rows, now())?.let { roster -> update { it.copy(roster = roster) } }
         } catch (e: RpcException) {
+            if (!chat.isAttached(attached)) return
             when {
                 e.code == -32601 || e.message.contains("method not found", true) -> listUnsupported = true
                 e.code == 4001 -> listStopped = true
                 else -> if (++listFailures >= 3) listStopped = true
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Offline or a timeout: the next pass asks again.
         }
@@ -165,9 +190,9 @@ class ChatActivity(private val chat: ChatSession, private val dismissals: Teamma
     // ---- Background commands -----------------------------------------------------------------------------------
 
     /** Now, then every 5 s while a command runs or the bot works. */
-    private suspend fun pollProcesses() {
+    private suspend fun pollProcesses(attached: ChatSession.Attachment) {
         var first = true
-        while (!processesMissing) {
+        while (!processesMissing && processesStoppedOn !== attached) {
             if (!first) {
                 if (_state.value.processes.isEmpty() && !chat.state.value.busy) chat.state.first { it.busy }
                 delay(BACKGROUND_POLL_MS)
@@ -179,13 +204,34 @@ class ChatActivity(private val chat: ChatSession, private val dismissals: Teamma
 
     /** The chat's running commands; the list keeps what it showed when the gateway can't say. */
     suspend fun refreshProcesses() {
-        if (processesMissing || chat.runtimeId == null) return
+        if (processesMissing) return
+        val attached = chat.attachment.value?.takeIf { chat.isAttached(it) } ?: return
+        if (processesStoppedOn === attached) return
         try {
-            val list = BackgroundProcess.list(chat.sessionCall("process.list", 5_000) { }).filter { it.isRunning }
+            val list = BackgroundProcess.list(conn.call("process.list", params(attached.runtimeId), 5_000, expectedSocketEpoch = attached.socketEpoch))
+                .filter { it.isRunning }
+            if (!chat.isAttached(attached)) return
             val ids = list.map { it.id }.toSet()
             update { it.copy(processes = list, stopping = it.stopping intersect ids) }
-        } catch (e: GatewayError) {
-            if (e.code == "rpc--32601") { processesMissing = true; update { it.copy(processes = emptyList()) } }
+        } catch (e: RpcException) {
+            if (!chat.isAttached(attached)) return
+            when (e.code) {
+                -32601 -> { processesMissing = true; update { it.copy(processes = emptyList()) } }
+                4001 -> {
+                    processesStoppedOn = attached
+                    // A successful resume publishes a new attachment even if the runtime ID is
+                    // unchanged. The mounted shelf's first read on it is the one retry.
+                    try {
+                        chat.recoverProcessAttachment(attached)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // No further resume on this socket; a real reattach can read again.
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
     }

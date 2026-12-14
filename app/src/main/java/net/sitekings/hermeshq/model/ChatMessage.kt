@@ -60,12 +60,22 @@ sealed class Part {
         val startedAt: Double? = null,
         val durationS: Double? = null,
         val inlineDiff: String? = null,
-        /** Settled at turn end without ever getting a result. */
+        /** No result was received before settlement, or none is available in stored history. */
         val unavailable: Boolean = false,
         val interrupted: Boolean = false,
         /** [output-risk] "Output risk: high" / "Output redacted (high)" from `tool.output_risk` (iOS the row's note). */
         val outputRisk: String? = null,
     ) : Part() {
-        val running: Boolean get() = result == null && completedAt == null && !unavailable && !interrupted
+        val running: Boolean get() = result == null && completedAt == null && !unavailable && !interrupted && !isError
     }
+}
+
+/** Close unfinished tool calls without inventing a result. Preserve explicit failures and results. */
+internal fun ChatMessage.settleTools(stopped: Boolean = false): ChatMessage {
+    if (parts.none { it is Part.Tool && it.running }) return this
+    return copy(parts = parts.map {
+        if (it is Part.Tool && it.running) {
+            if (stopped) it.copy(interrupted = true) else it.copy(unavailable = true)
+        } else it
+    })
 }

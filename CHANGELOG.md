@@ -7,6 +7,10 @@ Release flow: bump `hqVersionName` in `gradle.properties`, move the `Unreleased`
 version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
+### Changed
+- Chat bubbles fit the transcript pane and improve message contrast over wallpaper. See the current step and elapsed time, open completed step summaries, and manage background tasks separately from the reply.
+- Chat steps stay live across steers and interim replies, and reconnecting checks the reply and background tasks before showing them as active. Activity dots and result expansion respect Android’s animation setting.
+- Opening a chat no longer lets an older idle snapshot end a live reply. The activity shelf recovers from a stale runtime, and the Homepage hero demo finishes in the open chat.
 
 ## [0.4.26] - 2026-12-14
 
