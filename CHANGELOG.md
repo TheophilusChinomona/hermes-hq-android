@@ -14,6 +14,7 @@ version section, then run `tools/publish-update.sh`.
 - Your App Background now also shows behind Jobs, Artifacts, More and Settings, not just Bots and Sessions.
 - The Cyberpunk theme now draws the whole app in a monospace typeface, like on iPhone.
 - Your default project folder and each bot's message colour now follow you between your devices.
+
 ### Fixed
 - Approvals your bot waits on now always show. Commands the gateway holds in its approval queue, with no live request
   to announce them, used to wait unseen; they now appear as the usual approval card (while a step runs, when the chat
