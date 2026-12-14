@@ -41,6 +41,8 @@ class ChatSheets {
     var commands by mutableStateOf(false)
     var add by mutableStateOf(false)
     var info by mutableStateOf(false)
+    /** [coding-pr-review] The PR card, opened from Info's pull request rows on the focus it names. */
+    var pullRequest by mutableStateOf<net.sitekings.hermeshq.sessions.PullRequestCard.Focus?>(null)
     var finding by mutableStateOf(false)
     var link by mutableStateOf(false)
     var prompts by mutableStateOf(false)

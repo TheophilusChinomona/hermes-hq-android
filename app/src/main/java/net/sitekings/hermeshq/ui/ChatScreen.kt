@@ -509,7 +509,8 @@ fun ChatScreen(
     if (sheets.models) ModelsSheet(chat, botName, sheets.modelsQuery) { sheets.models = false; sheets.modelsQuery = null }
     if (sheets.thinking) ThinkingSheet(chat, head, sheets) { sheets.thinking = false }
     if (sheets.link) LinkDialog(onAttach = { url -> sheets.link = false; if (url !in composer.links) composer.links = composer.links + url }) { sheets.link = false }
-    if (sheets.info) ChatInfoSheet(chat, botName) { sheets.info = false }
+    if (sheets.info) ChatInfoSheet(chat, botName, onPullRequest = { focus -> sheets.info = false; sheets.pullRequest = focus }) { sheets.info = false }
+    sheets.pullRequest?.let { focus -> net.sitekings.hermeshq.ui.chat.ChatPullRequestCard(net.sitekings.hermeshq.ui.chat.LocalChatPullRequest.current, focus) { sheets.pullRequest = null } }
     cards.thread?.let { (title, messages) -> net.sitekings.hermeshq.ui.chat.cards.CardThreadSheet(title, messages) { cards.thread = null } }
     cards.productPage?.let { page -> CompositionLocalProvider(net.sitekings.hermeshq.ui.chat.cards.LocalCards provides cards) { net.sitekings.hermeshq.ui.chat.cards.ProductPageSheet(page) { cards.productPage = null } } }
     cards.travelPage?.let { page -> CompositionLocalProvider(net.sitekings.hermeshq.ui.chat.cards.LocalCards provides cards) { net.sitekings.hermeshq.ui.chat.cards.TravelPageSheet(page) { cards.travelPage = null } } }

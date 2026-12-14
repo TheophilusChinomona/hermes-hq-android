@@ -35,6 +35,8 @@ data class SessionListInput(
     val favoriteOrder: List<String> = emptyList(),
     val botNames: Map<String, String> = emptyMap(),
     val statusChip: SessionStatusChip? = null,
+    /** [pr-buckets] A coding project page's pull request filter: only the chats it keeps are shown. */
+    val projectPrFilter: ((SessionItem) -> Boolean)? = null,
     /** A project's row opens its page: under Group By Project a closed project keeps its live chats under its row. */
     val liveUnderProjects: Boolean = false,
     /** A project's row opens its page: the page lifts the chats waiting on the owner above Pinned. */
@@ -395,7 +397,8 @@ object SessionListPipeline {
         val byNewest = sortChoice == ProjectSort.NEWEST
         val byStatus = sortChoice == ProjectSort.BY_STATUS
         val ordered = if (byNewest) sort(live, byPref) else sort(live, byPref).withIndex().sortedWith(compareBy({ rank(it.value) }, { it.index })).map { it.value }
-        val shown = input.statusChip?.let { chip -> ordered.filter { matches(chip, it, input.keepNew, onProjectPage = true) } } ?: ordered
+        val chipped = input.statusChip?.let { chip -> ordered.filter { matches(chip, it, input.keepNew, onProjectPage = true) } } ?: ordered
+        val shown = input.projectPrFilter?.let { keep -> chipped.filter(keep) } ?: chipped
         val decisions = if (input.projectRowsOpenPages && sortChoice == ProjectSort.NEEDS_ME_FIRST) shown.filter { projectState(it) == SessionProjectState.NEEDS_YOU } else emptyList()
         val rest = if (decisions.isEmpty()) shown else shown.filter { projectState(it) != SessionProjectState.NEEDS_YOU }
         val pinnedChats = rest.filter { it.pinned || it.projectPinned }
@@ -411,9 +414,9 @@ object SessionListPipeline {
             Triple("needs", "", decisions) to false,
             Triple("pinned", "Pinned", if (chip == SessionStatusChip.DONE) emptyList() else pinnedChats) to false,
         ) + (if (chip == SessionStatusChip.DONE) emptyList() else middle) + listOf(
-            Triple("done", "Done", if (chip == null || chip == SessionStatusChip.DONE) sort(done, SessionSortBy.UPDATED) else emptyList()) to true,
+            Triple("done", "Done", if (chip == null || chip == SessionStatusChip.DONE) sort(done, SessionSortBy.UPDATED).let { d -> input.projectPrFilter?.let { d.filter(it) } ?: d } else emptyList()) to true,
         )
-        val filtered = input.prefs.statusFilter.isNotEmpty() || chip != null
+        val filtered = input.prefs.statusFilter.isNotEmpty() || chip != null || input.projectPrFilter != null
         val out = arrayListOf(page)
         for ((section, capped) in sections) {
             val (id, title, chats) = section

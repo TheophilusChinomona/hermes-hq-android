@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -95,6 +96,8 @@ internal fun SessionRowLine(
     onLongClick: () -> Unit,
     /** [pr-status] A coding chat's pull request: its mark and number by the time, its verdict at the second line's end. */
     pr: net.sitekings.hermeshq.sessions.PrStatus? = null,
+    /** [coding-pr-review] The mark opens the chat's PR card (instead of the chat). */
+    onPr: (() -> Unit)? = null,
 ) {
     // [density] Compact: a shorter first line, a smaller face and title, less padding (upstream `Density.ios`).
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -157,7 +160,12 @@ internal fun SessionRowLine(
                     style = (if (compact) HQType.callout else HQType.body).let { if (needs || unread) it.copy(fontWeight = FontWeight.Medium) else it }, color = HQColors.label,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                pr?.takeIf { it.drawsMark }?.let { PrPill(it, Modifier.padding(start = 8.dp)) }
+                pr?.takeIf { it.drawsMark }?.let {
+                    PrPill(it, Modifier.padding(start = 8.dp).let { m ->
+                        if (onPr == null) m else m.clip(RoundedCornerShape(6.dp)).tap(onClick = onPr).padding(horizontal = 2.dp, vertical = 4.dp)
+                            .semantics { contentDescription = "Show Pull Request, ${it.summary}" }.testTag("sessions.row.pr")
+                    })
+                }
                 trailing?.let { Text(it, style = HQType.footnote, color = HQColors.label2, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
             }
             val lead: Pair<String, Color>? = when {

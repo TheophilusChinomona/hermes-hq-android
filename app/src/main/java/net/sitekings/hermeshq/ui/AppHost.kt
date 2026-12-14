@@ -222,13 +222,14 @@ private fun SignedIn(model: AppModel) {
             if (chatCoding && !state.busy) sessionsCenter.refreshPullRequests(listOf(top.profile to top.storedId), force = true)
         }
         val chatPr = if (chatCoding) pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(top.profile, top.storedId)]?.takeIf { it.drawsMark } else null
+        val chatPrCard = net.sitekings.hermeshq.ui.chat.rememberChatPullRequest(sessionsCenter, chat, chatCoding, pullRequests, shownTitle, botName, state.busy)
         val headerTitle = if (botChat) bot?.name ?: shownTitle else shownTitle
         val headerSubtitle = if (projectBadge != null) null else bot?.name?.trim()?.takeIf { it.isNotEmpty() && it != headerTitle.trim() }
         val linkWords = net.sitekings.hermeshq.ui.notices.rememberLinkWords(model) // [offline] "Reconnecting…", then "Offline"
         val openHere: (String, String) -> Unit = { id, title -> stack.indexOf(top).takeIf { it >= 0 }?.let { stack[it] = ChatRoute(id, top.profile, title) } }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
           CompositionLocalProvider(LocalBotName provides botName, net.sitekings.hermeshq.ui.chat.LocalChatSheets provides sheets,
-            net.sitekings.hermeshq.ui.chat.LocalChatSlots provides voiceSlots) { // [voice] LocalChatSlots
+            net.sitekings.hermeshq.ui.chat.LocalChatSlots provides voiceSlots, net.sitekings.hermeshq.ui.chat.LocalChatPullRequest provides chatPrCard) { // [voice] LocalChatSlots
             net.sitekings.hermeshq.ui.chat.ChatHeader(
                 title = headerTitle,
                 model = state.model.pill,

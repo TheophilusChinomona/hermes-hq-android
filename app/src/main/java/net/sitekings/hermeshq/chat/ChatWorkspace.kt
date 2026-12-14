@@ -56,11 +56,25 @@ class ChatWorkspace(private val http: GatewayHttp, private val profile: String) 
         }?.filterNot { excluded(it.path) } ?: emptyList()
     }
 
+    /**
+     * Whether [path] is inside a repository (`GET /api/fs/git-root` → `{root}`): asked when Changes is empty, since
+     * Hermes answers an empty list for a folder that is not a repository. Null when the gateway can't say.
+     */
+    suspend fun isRepository(path: String): Boolean? = try {
+        gitRoot(http.json("GET", "/api/fs/git-root", listOf("path" to path, "profile" to profile)))
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+
     suspend fun diff(directory: String, change: Change): String =
         read("/api/git/review/diff", listOf("path" to directory, "file" to change.path, "scope" to "uncommitted", "staged" to change.staged.toString())).str("diff") ?: ""
 
     companion object {
         val excludedParts = setOf("node_modules", ".git", "dist", "build", ".next", ".cache", "__pycache__", ".venv", "venv", ".DS_Store", "Pods", "DerivedData", ".turbo", "coverage")
+        /** `{root: "<path>"}` is a repository, `{root: ""}` or `{root: null}` is not; any other answer can't say. */
+        fun gitRoot(answer: kotlinx.serialization.json.JsonElement?): Boolean? {
+            val o = answer.asObj() ?: return null
+            if (!o.containsKey("root")) return null
+            return !o.str("root").isNullOrEmpty()
+        }
         fun excluded(path: String) = path.split('/').any { it in excludedParts }
         fun sorted(entries: List<Entry>) = entries.sortedWith(compareBy<Entry> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         fun statusName(status: String) = when (status.uppercase()) {
