@@ -1,0 +1,72 @@
+name: HQ Dev APK
+run-name: Build ${{ github.ref_name }}
+on:
+  push:
+    branches: ['apk/*']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'TheophilusChinomona/hermes-hq-android' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Resolve immutable candidate
+        id: source
+        run: |
+          sha=${GITHUB_REF_NAME#apk/}
+          [[ $sha =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short=${sha:0:12}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and test both flavors
+        run: |
+          test "$(git rev-parse HEAD)" = '${{ steps.source.outputs.sha }}'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;34.0.0'
+          ./gradlew --no-daemon --max-workers=1 --no-parallel --continue -Dorg.gradle.jvmargs=-Xmx7g -Pkotlin.compiler.execution.strategy=in-process assemblePlayDebug assembleDirectDebug testDirectDebugUnitTest testPlayDebugUnitTest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: intermediate-not-for-install
+          path: app/build/outputs/apk/play/debug/app-play-debug.apk
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+  package:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: intermediate-not-for-install
+      - name: Apply fork-only development signature
+        env:
+          DEV_STORE: ${{ secrets.HQ_DEV_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -eu
+          umask 077
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          sha=${GITHUB_REF_NAME#apk/}
+          apk="HQ-Dev-${sha:0:12}.apk"
+          "$tools/aapt" dump badging app-play-debug.apk | grep -F "package: name='net.sitekings.hermeshq.debug'"
+          key="$RUNNER_TEMP/dev.jks"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$DEV_STORE" | base64 -d > "$key"
+          unset DEV_STORE
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android --out "$apk" app-play-debug.apk
+          "$tools/apksigner" verify --print-certs "$apk" | grep -F 'certificate SHA-256 digest: 4a66020569acf5b47bc847a6c41321aa72e3038cc45167fca3be4980fcf11102'
+          echo "Play debug from $sha — for testing with demo data only" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: HQ-Dev-*.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
