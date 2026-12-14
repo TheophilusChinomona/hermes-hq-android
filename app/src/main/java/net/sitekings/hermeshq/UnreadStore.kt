@@ -50,6 +50,15 @@ class UnreadStore(context: Context) {
     @Synchronized
     fun markUnread(account: String, bot: Bot): Set<String> = mark(account, bot, true)
 
+    /** [all-gateways] What this phone last saw of [profile]'s Bot Chat on [account], in epoch ms (null: never seen). */
+    @Synchronized
+    fun baselineMs(account: String, profile: String): Long? = prefs.getLong("b|${k(account, profile)}", -1L).takeIf { it >= 0 }
+
+    /** [all-gateways] The bots of [account] still unread on this phone (its own dots, kept while another gateway is in use). */
+    @Synchronized
+    fun unreadSet(account: String): Set<String> = prefs.all.filter { it.key.startsWith("u|${account.hashCode()}|") && it.value == true }
+        .map { it.key.substringAfterLast('|') }.toSet()
+
     private fun mark(account: String, bot: Bot, unread: Boolean): Set<String> {
         prefs.edit().putBoolean("u|${k(account, bot.profile)}", unread).commit()
         return prefs.all.filter { it.key.startsWith("u|${account.hashCode()}|") && it.value == true }

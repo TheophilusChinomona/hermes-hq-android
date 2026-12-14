@@ -210,6 +210,7 @@ class CloudModel(
                 }
                 nameLimit = portal.nameLimit()
                 agents = found
+                net.sitekings.hermeshq.gateways.CloudSleepTracker.update(found) // [all-gateways]
                 fields = made
                 for (field in made) if (values[field.name] == null) {
                     val near = if (field.name == "region") CloudRegions.closest(field.choices) else null
@@ -236,6 +237,7 @@ class CloudModel(
         try {
             val found = portal.listAgents()
             agents = found
+            net.sitekings.hermeshq.gateways.CloudSleepTracker.update(found) // [all-gateways]
             loadSpend(found)
         } catch (e: PortalError) {
             if (e.kind == PortalError.Kind.SIGNED_OUT) handle(e)
