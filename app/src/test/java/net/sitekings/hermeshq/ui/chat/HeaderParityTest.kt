@@ -180,7 +180,10 @@ class HeaderParityTest {
             return GatewayConnection(http, model.scope, defaultProfile = { "default" }).also { conn ->
                 val link = GatewayConnection::class.java.getDeclaredField("_link").apply { isAccessible = true }
                 @Suppress("UNCHECKED_CAST")
-                (link.get(conn) as MutableStateFlow<GatewayConnection.Link>).value = GatewayConnection.Link.Ready
+                // `_link` wraps its MutableStateFlow (it logs each change), so reach the flow inside it.
+                val holder = link.get(conn)!!
+                val flow = holder.javaClass.getDeclaredField("flow").apply { isAccessible = true }
+                (flow.get(holder) as MutableStateFlow<GatewayConnection.Link>).value = GatewayConnection.Link.Ready
             }
         }
         val first = gateway("demo-alpha")
