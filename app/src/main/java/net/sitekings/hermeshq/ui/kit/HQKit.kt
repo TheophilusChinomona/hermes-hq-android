@@ -123,7 +123,7 @@ fun Modifier.glass(shape: Shape, elevation: Dp = 6.dp): Modifier = this
 
 /** A brighter lip at the top and a reflected lower edge, without a live blur over scrolling rows. */
 @Composable
-private fun Modifier.listSurface(shape: Shape, fill: Color, elevation: Dp, panel: Boolean): Modifier {
+internal fun Modifier.listSurface(shape: Shape, fill: Color, elevation: Dp, panel: Boolean): Modifier {
     val dark = net.sitekings.hermeshq.ui.LocalHQDark.current
     val edge = if (dark) Color.White else Color.Black
     val strength = if (panel) 0.6f else 1f
@@ -153,7 +153,15 @@ internal fun Modifier.listCapsule(elevation: Dp = 6.dp): Modifier {
         net.sitekings.hermeshq.ui.LocalHQDark.current -> Color(0xEB24252C)
         else -> HQColors.glass
     }
-    return listSurface(CircleShape, plate, elevation, panel = false)
+    return listSurface(CircleShape, plate.copy(alpha = minOf(plate.alpha, 0.9f)), elevation, panel = false)
+}
+
+/** A content-sized group. The scrolling container owns horizontal and system insets. */
+@Composable
+internal fun Modifier.workspaceCard(): Modifier {
+    val base = listPanelColor()
+    val fill = if (net.sitekings.hermeshq.ui.LocalPageBackdrop.current) base.copy(alpha = 0.84f) else base
+    return listSurface(RoundedCornerShape(26.dp), fill, 4.dp, panel = true)
 }
 
 @Composable
@@ -182,7 +190,7 @@ internal val LocalAwayPillHeight = androidx.compose.runtime.compositionLocalOf {
 internal fun Modifier.listPanel(): Modifier {
     val clearance = TabHeight + TabMargin + LocalAwayPillHeight.current + 10.dp
     return fillMaxWidth().navigationBarsPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = clearance)
-        .listSurface(RoundedCornerShape(26.dp), listPanelColor(), 4.dp, panel = true)
+        .workspaceCard()
 }
 
 /** The grey a pressed row or button takes on iOS (a cell's highlight), over whatever it is drawn on. */
@@ -278,11 +286,12 @@ fun GroupedColors(content: @Composable () -> Unit) {
 @Composable
 fun LargeTitleHeader(
     title: String,
-    @Suppress("UNUSED_PARAMETER") collapsed: Boolean = false,
+    collapsed: Boolean = false,
     subtitle: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp)
+    val backdrop = if (collapsed) MaterialTheme.colorScheme.background.copy(alpha = 0.78f) else Color.Transparent
+    Row(Modifier.fillMaxWidth().background(backdrop).statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp)
         .heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 6.dp)) {
             Text(
@@ -460,13 +469,15 @@ fun FloatingTabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit)
                 val color = if (on) HQColors.tint else HQColors.label
                 Box(
                     Modifier.weight(1f).fillMaxWidth().height(56.dp).clip(CircleShape)
-                        .background(if (on) HQColors.glassSelected else Color.Transparent).tap { onSelect(i) }
+                        .background(if (on) HQColors.glassSelected else Color.Transparent)
+                        .then(if (on) Modifier.border(0.7.dp, HQColors.separator, CircleShape) else Modifier)
+                        .tap { onSelect(i) }
                         .semantics { this.selected = on; role = androidx.compose.ui.semantics.Role.Tab },
                     Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Box {
-                            Icon(item.icon, null, tint = color, modifier = Modifier.size(26.dp))
+                            Icon(item.icon, null, tint = color, modifier = Modifier.size(28.dp))
                             if (item.badge > 0) Badge(item.badge, Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-4).dp))
                         }
                         Spacer(Modifier.height(2.dp))

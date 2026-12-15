@@ -69,6 +69,8 @@ import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.HQSubmenu
 import net.sitekings.hermeshq.ui.kit.ListActions
 import net.sitekings.hermeshq.ui.kit.listPanel
+import net.sitekings.hermeshq.ui.kit.listCapsule
+import net.sitekings.hermeshq.ui.kit.LocalAwayPillHeight
 import net.sitekings.hermeshq.ui.kit.tap
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
@@ -91,14 +93,14 @@ import java.text.Normalizer
 
 private fun fold(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
 
-/** The search field iOS drops under the large title: a grey rounded well with a magnifier. */
+/** Floating search field for directory screens. */
 @Composable
 fun SearchField(query: String, onChange: (String) -> Unit, hint: String, autoFocus: Boolean = false) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { if (autoFocus) runCatching { focus.requestFocus() } }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).height(40.dp).clip(RoundedCornerShape(12.dp))
-            .background(HQColors.fill3).padding(horizontal = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).heightIn(min = 44.dp)
+            .listCapsule(2.dp).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Search, null, tint = HQColors.label2, modifier = Modifier.size(20.dp))
@@ -317,41 +319,57 @@ fun BotsScreen(
         }
         if (searching) SearchField(query, { query = it }, "Search bots", autoFocus = true)
         when {
-            unified != null -> LazyColumn(Modifier.listPanel(), state = botsList, contentPadding = PaddingValues(vertical = 8.dp)) {
+            unified != null -> LazyColumn(Modifier.fillMaxSize(), state = botsList, contentPadding = PaddingValues(
+                start = 10.dp, end = 10.dp, bottom = TabBarClearance + LocalAwayPillHeight.current)) {
                 if (unified.isFiltered) {
-                    unified.search.forEach { b -> item("u-s-" + b.wireKey) { Column { scopedBlock(b) } } }
-                    unified.searchRooms.forEach { r -> item("u-sr-" + r.wireKey) { scopedRoom(r) } }
+                    val count = unified.search.size + unified.searchRooms.size
+                    unified.search.forEachIndexed { index, b -> item("u-s-" + b.wireKey) {
+                        BotWorkspaceSurface(botCardPosition(index, count)) { Column { scopedBlock(b) } }
+                    } }
+                    unified.searchRooms.forEachIndexed { index, r -> item("u-sr-" + r.wireKey) {
+                        BotWorkspaceSurface(botCardPosition(unified.search.size + index, count)) { scopedRoom(r) }
+                    } }
                     if (unified.search.isEmpty() && unified.searchRooms.isEmpty()) item("u-none") {
                         Text(if (q.isNotEmpty()) "No Results for “${query.trim()}”" else "No bots match this filter.", style = HQType.subheadline, color = HQColors.label2,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
                     }
                 } else {
                     if (unified.pinned.isNotEmpty()) {
-                        item("u-pinned") { SectionHeader("Pinned") }
-                        unified.pinned.forEach { b -> item("u-p-" + b.wireKey) { Column { scopedBlock(b) } } }
+                        item("u-pinned") { BotWorkspaceSurface(BotCardPosition.FIRST) { SectionHeader("Pinned") } }
+                        unified.pinned.forEachIndexed { index, b -> item("u-p-" + b.wireKey) {
+                            BotWorkspaceSurface(botCardPosition(index + 1, unified.pinned.size + 1)) { Column { scopedBlock(b) } }
+                        } }
                     }
                     unified.gateways.forEach { g ->
                         val key = g.meta.accountKey
                         val isFolded = key in folded
                         item("u-g-$key") {
-                            GatewayGroupHeader(model, g.meta, unified.orderedAccountKeys, isFolded) { model.gatewayPrefs.toggleCollapsed(key) }
+                            BotWorkspaceSurface(if (isFolded) BotCardPosition.ONLY else BotCardPosition.FIRST) {
+                                GatewayGroupHeader(model, g.meta, unified.orderedAccountKeys, isFolded) { model.gatewayPrefs.toggleCollapsed(key) }
+                            }
                         }
                         if (!isFolded) {
-                            if (g.meta.isHydrating) item("u-h-$key") { Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() } }
-                            g.mergedRows().forEach { row ->
+                            val rows = g.mergedRows()
+                            if (g.meta.isHydrating) item("u-h-$key") { BotWorkspaceSurface(if (rows.isEmpty()) BotCardPosition.LAST else BotCardPosition.MIDDLE) { Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() } } }
+                            rows.forEachIndexed { index, row ->
+                                val pos = botCardPosition(index + 1, rows.size + 1)
                                 when (row) {
-                                    is net.sitekings.hermeshq.gateways.ScopedRow.BotRow -> item("u-b-" + row.wireKey) { Column { scopedBlock(row.item) } }
-                                    is net.sitekings.hermeshq.gateways.ScopedRow.RoomRow -> item("u-r-" + row.wireKey) { scopedRoom(row.item) }
+                                    is net.sitekings.hermeshq.gateways.ScopedRow.BotRow -> item("u-b-" + row.wireKey) { BotWorkspaceSurface(pos) { Column { scopedBlock(row.item) } } }
+                                    is net.sitekings.hermeshq.gateways.ScopedRow.RoomRow -> item("u-r-" + row.wireKey) { BotWorkspaceSurface(pos) { scopedRoom(row.item) } }
                                 }
                             }
-                            if (g.bots.isEmpty() && g.rooms.isEmpty() && !g.meta.isHydrating) item("u-e-$key") {
-                                Text("No bots here yet.", style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                            if (rows.isEmpty() && !g.meta.isHydrating) item("u-e-$key") {
+                                BotWorkspaceSurface(BotCardPosition.LAST) { Text("No bots here yet.", style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
                             }
                         }
                     }
                     if (unified.hidden.isNotEmpty()) {
-                        item("u-hidden") { SectionHeader("Hidden", folded = !showHidden, trailing = "${unified.hidden.size}") { showHidden = !showHidden } }
-                        if (showHidden) unified.hidden.forEach { b -> item("u-hb-" + b.wireKey) { Column { scopedBlock(b) } } }
+                        item("u-hidden") { BotWorkspaceSurface(if (showHidden) BotCardPosition.FIRST else BotCardPosition.ONLY) {
+                            SectionHeader("Hidden", folded = !showHidden, trailing = "${unified.hidden.size}") { showHidden = !showHidden }
+                        } }
+                        if (showHidden) unified.hidden.forEachIndexed { index, b -> item("u-hb-" + b.wireKey) {
+                            BotWorkspaceSurface(botCardPosition(index + 1, unified.hidden.size + 1)) { Column { scopedBlock(b) } }
+                        } }
                     }
                 }
             }
@@ -476,7 +494,8 @@ internal fun BotChatRow(
                 val type = if (density == net.sitekings.hermeshq.settings.ListDensity.COMPACT) HQType.subheadline else HQType.callout
                 Text(r.displayTitle, style = type.copy(fontWeight = if (r.unread) FontWeight.SemiBold else FontWeight.Normal), color = HQColors.label,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (r.unread) { Spacer(Modifier.width(6.dp)); Box(Modifier.size(8.dp).clip(CircleShape).background(HQColors.tint)) }
+                if (r.isActive) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.size(14.dp), color = HQColors.label2, strokeWidth = 2.dp)
+                else if (r.unread) { Spacer(Modifier.width(6.dp)); Box(Modifier.size(8.dp).clip(CircleShape).background(HQColors.tint)) }
                 Text(RosterRules.listTime((r.sortTime * 1000).toLong()), style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(start = 8.dp))
             }
             if (style == net.sitekings.hermeshq.settings.BotChatsStyle.DIVIDERS && !last) androidx.compose.material3.HorizontalDivider(
@@ -516,11 +535,11 @@ internal fun botLineTint(head: Head): androidx.compose.ui.graphics.Color =
  */
 internal class BotRowMetrics(val density: net.sitekings.hermeshq.settings.ListDensity) {
     private fun d(standard: Float, compact: Float) = density.pick(standard, compact).dp
-    val leading = 18.dp
-    val face = d(46f, 34f)
+    val leading = 20.dp
+    val face = d(48f, 34f)
     val gap = d(12f, 10f)
-    val padV = d(8f, 5f)
-    val minHeight = d(66f, 46f)
+    val padV = d(12f, 5f)
+    val minHeight = d(76f, 46f)
     val pinnedFace = d(56f, 44f)
     val chatRow = d(34f, 28f)
     val lineX get() = leading + face / 2
@@ -621,8 +640,27 @@ private fun StaleCard(message: String, onRetry: () -> Unit) {
     }
 }
 
-/**
- * [all-gateways] A gateway's header in the merged Bots list (iOS gateway section header): its name, a status dot and
+internal enum class BotCardPosition { FIRST, MIDDLE, LAST, ONLY }
+
+internal fun botCardPosition(index: Int, count: Int): BotCardPosition {
+    require(count > 0 && index in 0 until count)
+    return when {
+        count == 1 -> BotCardPosition.ONLY
+        index == 0 -> BotCardPosition.FIRST
+        index == count - 1 -> BotCardPosition.LAST
+        else -> BotCardPosition.MIDDLE
+    }
+}
+
+/** Each lazy row paints one segment so gateway groups wrap their content without a viewport-sized plate. */
+@Composable
+private fun BotWorkspaceSurface(position: BotCardPosition, content: @Composable () -> Unit) {
+    val first = position == BotCardPosition.FIRST || position == BotCardPosition.ONLY
+    val last = position == BotCardPosition.LAST || position == BotCardPosition.ONLY
+    net.sitekings.hermeshq.ui.kit.WorkspaceCardPart(first, last, content)
+}
+
+/** A gateway's header in the merged Bots list (iOS gateway section header): its name, a status dot and
  * word, its bot count, folding on tap; ⋯ holds Sign In Again / Wake / Reconnect, Focus Only, Move Up / Down and Manage.
  */
 @Composable
@@ -636,7 +674,7 @@ private fun GatewayGroupHeader(
         net.sitekings.hermeshq.gateways.GatewayTone.OFFLINE -> HQColors.label3
     }
     Row(
-        Modifier.fillMaxWidth().tap(onClick = onToggle).padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 4.dp)
+        Modifier.fillMaxWidth().tap(onClick = onToggle).padding(start = 20.dp, end = 8.dp).heightIn(min = 44.dp)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {

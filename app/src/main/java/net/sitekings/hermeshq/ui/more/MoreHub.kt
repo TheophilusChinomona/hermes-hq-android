@@ -54,7 +54,12 @@ import androidx.compose.ui.unit.dp
 import net.sitekings.hermeshq.AppModel
 import net.sitekings.hermeshq.more.MoreState
 import net.sitekings.hermeshq.more.PluginPagesMore
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.heightIn
 import net.sitekings.hermeshq.ui.TabBarClearance
+import net.sitekings.hermeshq.ui.GatewaySubtitle
+import net.sitekings.hermeshq.ui.kit.listCapsule
+import net.sitekings.hermeshq.ui.kit.workspaceCard
 import net.sitekings.hermeshq.ui.kit.GlassCircleButton
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
@@ -76,13 +81,7 @@ object MoreLinks {
     const val DISCORD = "https://discord.gg/KP9cDXD6ET"
 }
 
-/**
- * More's sections as the owner's iPhone shows them (ios-more screenshots; upstream `PagesTabs.moreSections`, `MorePages`
- * and M2Wiring's Apps & Extensions): Workspace (Favorites, Tasks, Files, Changes, Terminal, Kanban/Artifacts, Tiles),
- * Apps & Extensions (Marketplace, Capabilities, Connectors, Composio, Messaging, Webhooks), Insights (Usage, Spawn Tree,
- * Star Map), Plugin Pages, System (Bot Profiles, Passwords, Shopping & Payments, Status & Maintenance, Import Sessions).
- * A page whose route this Hermes lacks is not listed (D-M16).
- */
+/** Match iOS MorePages and PagesTabs group order, omitting unavailable gateway routes. */
 fun hubSections(model: AppModel, toolRows: List<String>, st: MoreState.State, statusWords: String?, botNames: (String) -> String, visibleBots: Int): List<HubSection> {
     fun c(hex: Long) = Color(hex)
     val missing = st.missing
@@ -92,10 +91,6 @@ fun hubSections(model: AppModel, toolRows: List<String>, st: MoreState.State, st
             keywords = listOf("favorites", "favourites", "quick actions", "shortcuts", "launcher", "quick access")))
         // Settings › Workspace & Tasks › Tasks off hides it.
         if ("tasks" !in missing) add(HubRow("tasks", "Tasks", g("checklist"), c(0xFFFF9F0A), "tasks", keywords = listOf("tasks", "to do", "todo", "reminders", "checklist", "list")))
-        if ("files" !in missing) add(HubRow("files", "Files", g("folder"), c(0xFF0A84FF), "files", keywords = listOf("files", "browse", "folder", "documents")))
-        if ("review" !in missing) add(HubRow("review", "Changes", g("plus.forwardslash.minus"), c(0xFF30B94D), "review", keywords = listOf("review", "changes", "diff", "git")))
-        add(HubRow("terminal", "Terminal", g("apple.terminal.fill"), c(0xFF48484A), "terminal",
-            keywords = listOf("terminal", "shell", "command line", "console", "ssh", "bash", "zsh")))
         toolRows.forEach { r ->
             when (r) {
                 net.sitekings.hermeshq.pages.ToolTabs.KANBAN -> add(HubRow("kanban", "Kanban", g("rectangle.split.3x1.fill"), c(0xFFFF9F0A), "kanban", keywords = listOf("board", "tasks", "cards")))
@@ -108,17 +103,23 @@ fun hubSections(model: AppModel, toolRows: List<String>, st: MoreState.State, st
         }
         add(HubRow("pinned", "Tiles", g("rectangle.3.group.fill"), c(0xFFFF8A00), "pinned", keywords = listOf("tiles", "pinned", "dashboard", "widgets", "pins")))
     }
+    val files = buildList {
+        if ("files" !in missing) add(HubRow("files", "Files", g("folder"), c(0xFF0A84FF), "files", keywords = listOf("files", "browse", "folder", "documents")))
+        if ("review" !in missing) add(HubRow("review", "Changes", g("plus.forwardslash.minus"), c(0xFF30B94D), "review", keywords = listOf("review", "changes", "diff", "git")))
+        add(HubRow("terminal", "Terminal", g("apple.terminal.fill"), c(0xFF48484A), "terminal",
+            keywords = listOf("terminal", "shell", "command line", "console", "ssh", "bash", "zsh")))
+    }
     val apps = buildList {
-        add(HubRow("marketplace", "Marketplace", g("bag.fill"), c(0xFF34C759), "marketplace", keywords = listOf("marketplace", "store", "plugins", "skills", "install")))
         add(HubRow("capabilities", "Capabilities", g("square.grid.2x2.fill"), c(0xFF0A84FF), "capabilities", keywords = listOf("capabilities", "skills", "tools", "toolsets")))
+        add(HubRow("marketplace", "Marketplace", g("bag.fill"), c(0xFF34C759), "marketplace", keywords = listOf("marketplace", "store", "plugins", "skills", "install")))
         add(HubRow("connectors", "Connectors", g("powerplug.fill"), c(0xFFFF9F0A), "connectors", keywords = listOf("connectors", "mcp", "servers", "integrations")))
         add(HubRow("composio", "Composio", g("app.connected.to.app.below.fill"), c(0xFF30B0C7), "composio", keywords = listOf("composio", "connect apps", "apps", "gmail", "github", "slack")))
-        if ("messaging" !in missing) add(HubRow("messaging", "Messaging", g("message.fill"), c(0xFF30B94D), "messaging",
-            keywords = listOf("telegram", "discord", "slack", "platforms", "pairing", "whatsapp", "signal", "sms", "email", "channels", "gateway")))
         if ("webhooks" !in missing) add(HubRow("webhooks", "Webhooks", g("arrow.triangle.turn.up.right.diamond.fill"), c(0xFFE5446D), "webhooks",
             keywords = listOf("webhooks", "hooks", "triggers", "events", "http")))
     }
     val insights = buildList {
+        if ("command-center" !in missing) add(HubRow("command-center", "Status & Maintenance", g("gauge.with.dots.needle.67percent"), c(0xFF636366), "command-center",
+            value = statusWords, keywords = listOf("command center", "system", "status", "maintenance", "logs", "doctor", "restart", "update")))
         if ("usage" !in missing) add(HubRow("usage", "Usage", g("chart.bar.fill"), c(0xFF0A84FF), "usage", keywords = listOf("usage", "tokens", "cost", "spend", "analytics")))
         if ("spawn-tree" !in missing) add(HubRow("spawn-tree", "Spawn Tree", g("point.3.connected.trianglepath.dotted"), c(0xFF00A2B8), "spawn-tree",
             keywords = listOf("subagents", "agents", "helpers", "delegation")))
@@ -129,22 +130,26 @@ fun hubSections(model: AppModel, toolRows: List<String>, st: MoreState.State, st
             HubRow("plugin-page.${m.page.name}", m.page.label, MoreGlyphs.lucide(net.sitekings.hermeshq.more.PluginPage.iconKey(m.page.icon)), c(PluginPagesMore.TILE),
                 "plugin-page.${m.page.name}", value = PluginPagesMore.status(m, visibleBots, botNames), keywords = listOf(m.page.name))
         }
-    val system = buildList {
-        if ("profiles" !in missing) add(HubRow("profiles", "Bot Profiles", g("person.crop.circle"), c(0xFF5E5CE6), "botProfiles",
-            keywords = listOf("profiles", "soul", "bots", "personas", "agents")))
+    val personal = buildList {
         add(HubRow("passwords", "Passwords", g("key.fill"), c(0xFF5E5CE6), "passwords", keywords = listOf("passwords", "logins", "vault", "keys", "1password", "bitwarden")))
         add(HubRow("shopping", "Shopping & Payments", g("bag.fill"), c(0xFF34C759), "shopping", keywords = listOf("shopping", "payments", "stripe", "link", "shop pay", "cards")))
-        if ("command-center" !in missing) add(HubRow("command-center", "Status & Maintenance", g("gauge.with.dots.needle.67percent"), c(0xFF636366), "command-center",
-            value = statusWords, keywords = listOf("command center", "system", "status", "maintenance", "logs", "doctor", "restart", "update")))
+    }
+    val channels = buildList {
+        if ("profiles" !in missing) add(HubRow("profiles", "Bot Profiles", g("person.crop.circle"), c(0xFF5E5CE6), "botProfiles",
+            keywords = listOf("profiles", "soul", "bots", "personas", "agents")))
+        if ("messaging" !in missing) add(HubRow("messaging", "Messaging", g("message.fill"), c(0xFF30B94D), "messaging",
+            keywords = listOf("telegram", "discord", "slack", "platforms", "pairing", "whatsapp", "signal", "sms", "email", "channels", "gateway")))
         if ("import-sessions" !in missing) add(HubRow("import-sessions", "Import Sessions", g("square.and.arrow.down.on.square"), c(0xFFA2845E), "import-sessions",
             keywords = listOf("import", "claude", "codex", "conversation", "sessions", "history", "claude code", "chats")))
     }
     return listOf(
         HubSection("workspace", "Workspace", workspace),
+        HubSection("files", "Files & Terminal", files),
+        HubSection("channels", "Bots & Channels", channels),
         HubSection("apps", "Apps & Extensions", apps),
-        HubSection("insights", "Insights", insights),
         HubSection(PluginPagesMore.HEADER, PluginPagesMore.HEADER, plugins),
-        HubSection("system", "System", system),
+        HubSection("insights", "Insights & Status", insights),
+        HubSection("personal", "Personal", personal),
     ).filter { it.rows.isNotEmpty() }
 }
 
@@ -174,19 +179,25 @@ fun MoreHub(model: AppModel, toolRows: List<String>, open: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     fun browse(url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
+    BackHandler(enabled = searching) { searching = false; query = "" }
     val hubList = androidx.compose.foundation.lazy.rememberLazyListState()
     net.sitekings.hermeshq.ui.kit.GroupedColors {
     Column(Modifier.fillMaxSize().pageColour(MaterialTheme.colorScheme.background)) {
     if (searching) SearchBar(query, { query = it }) { searching = false; query = "" }
-    else LargeTitleHeader("More", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(hubList)) {
+    else LargeTitleHeader("More", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(hubList), subtitle = { GatewaySubtitle(model) }) {
+        Box(Modifier.heightIn(min = 44.dp).listCapsule().tap { open("edit-tabs") }.padding(horizontal = 16.dp), Alignment.Center) {
+            Text("Edit Tabs", style = HQType.subheadline, color = HQColors.label, maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
         GlassCircleButton(Icons.Filled.Search, "Search More") { searching = true }
     }
-    LazyColumn(Modifier.fillMaxSize(), state = hubList, contentPadding = PaddingValues(bottom = TabBarClearance)) {
+    LazyColumn(Modifier.fillMaxSize(), state = hubList, verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = TabBarClearance)) {
         if (searching) {
             val hits = searchRows(sections, query)
             if (query.isNotBlank()) item {
                 if (hits.isEmpty()) PageState("No Results", "Nothing in More matches “${query.trim()}”.", Icons.Filled.Search)
-                else MoreGroup(header = "Go To") {
+                else HubCard(header = "Go To") {
                     hits.forEachIndexed { i, r ->
                         if (i > 0) RowDivider()
                         MoreRow(r.title, r.icon, r.tile, r.value, badge = r.badge) { open(r.route) }
@@ -198,7 +209,7 @@ fun MoreHub(model: AppModel, toolRows: List<String>, open: (String) -> Unit) {
         item { AccountCard(model, st.reminders + appUpdate, st.update?.currentVersion, onGateway = { open("gateway") }, onSettings = { open("settings") }) }
         sections.forEach { s ->
             item(key = s.id) {
-                MoreGroup(header = s.header) {
+                HubCard(header = s.header) {
                     s.rows.forEachIndexed { i, r ->
                         if (i > 0) RowDivider()
                         MoreRow(r.title, r.icon, r.tile, r.value, badge = r.badge) { open(r.route) }
@@ -215,6 +226,15 @@ fun MoreHub(model: AppModel, toolRows: List<String>, open: (String) -> Unit) {
         }
     }
     }
+    }
+}
+
+@Composable
+private fun HubCard(header: String?, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().workspaceCard().padding(horizontal = 6.dp, vertical = 4.dp)) {
+        if (header != null) Text(header, style = HQType.footnote, color = HQColors.label2,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp))
+        content()
     }
 }
 
@@ -256,25 +276,24 @@ private fun AccountCard(model: AppModel, reminders: Int, version: String?, onGat
         else -> "Signed Out" to Color.Gray
     }
     val bots = roster.bots.size
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)
-        .clip(RoundedCornerShape(26.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
+    HubCard(header = null) {
         Row(Modifier.fillMaxWidth().tap(onClick = onGateway).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(net.sitekings.hermeshq.R.drawable.hq_app_icon), null,
-                Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)))
+                Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(account?.let { net.sitekings.hermeshq.settings.GatewayNaming.title(it) } ?: "Gateway", style = HQType.title2.copy(fontSize = androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                Text(account?.let { net.sitekings.hermeshq.settings.GatewayNaming.title(it) } ?: "Gateway", style = HQType.headline,
                     color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
                     Spacer(Modifier.width(6.dp))
-                    Text(net.sitekings.hermeshq.settings.SettingsWords.accountLine(state, bots, version), style = HQType.subheadline, color = HQColors.label2,
+                    Text(net.sitekings.hermeshq.settings.SettingsWords.accountLine(state, bots, version), style = HQType.caption1, color = HQColors.label2,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Icon(androidx.compose.material.icons.Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(24.dp))
         }
-        RowDivider(90)
+        RowDivider(78)
         MoreRow("Settings", Icons.Filled.Settings, Color(0xFF8E8E93), badge = reminders, onClick = onSettings)
     }
 }

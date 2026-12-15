@@ -140,14 +140,14 @@ internal fun ProjectDirectoryRow(
     working: Boolean = false,
 ) {
     Row(
-        Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp).testTag("sessions.project.$title"),
+        Modifier.fillMaxWidth().tap(onClick = onClick).padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp).testTag("sessions.project.$title"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ProjectTile(key, home, 38.dp, color, name = title, emoji = emoji)
+        ProjectTile(key, home, 40.dp, color, name = title, emoji = emoji)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = HQType.body.copy(fontWeight = FontWeight.Medium), color = HQColors.label, maxLines = 1,
+                Text(title, style = HQType.callout.copy(fontWeight = FontWeight.SemiBold), color = HQColors.label, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (favorite) Icon(Icons.Rounded.Star, "Favorite", tint = HQColors.label3, modifier = Modifier.padding(start = 4.dp).size(13.dp))
             }
@@ -157,7 +157,7 @@ internal fun ProjectDirectoryRow(
                     style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold),
                     color = when (state) { SessionProjectState.NEEDS_YOU -> HQColors.orange; SessionProjectState.READY -> HQColors.tintText; else -> HQColors.label2 },
                 )
-                preview?.let { Text(it, style = HQType.subheadline, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                preview?.let { Text(it, style = HQType.footnote, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
         // A chat in this project is running: the same spinner a working chat's row shows, so a closed project says so.

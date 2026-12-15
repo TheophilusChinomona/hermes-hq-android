@@ -100,7 +100,7 @@ fun SessionRowMenu(
     row: SessionRow,
     onMove: (() -> Unit)? = null,
     onInfo: (() -> Unit)? = null,
-    content: @Composable (openMenu: () -> Unit) -> Unit,
+    content: @Composable (openMenu: () -> Unit, perform: (SessionMenuItem) -> Unit) -> Unit,
 ) {
     val ui = LocalActionUi.current
     var open by remember { mutableStateOf(false) }
@@ -129,7 +129,7 @@ fun SessionRowMenu(
         }
     }
 
-    HQContextMenuBox(expanded = open, onDismissRequest = { open = false }, title = title, row = { content { open = true } }) {
+    HQContextMenuBox(expanded = open, onDismissRequest = { open = false }, title = title, row = { content({ open = true }, ::perform) }) {
         val sections = SessionMenuModel.sections(row, move = onMove != null, info = onInfo != null)
         HQMenuTiles(sections.first().map { r -> HQMenuTile(r.title, sessionIcon(r.id, row), r.disabled) { perform(r.id) } })
         MenuSections(sections.drop(1), { sessionIcon(it, row) }, ::perform)
