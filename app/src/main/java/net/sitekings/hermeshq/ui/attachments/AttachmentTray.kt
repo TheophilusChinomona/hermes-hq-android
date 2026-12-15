@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -150,8 +150,8 @@ fun AttachmentTray(media: ChatMediaContext, tray: TrayState) {
     val ctx = LocalContext.current
     val images = tray.items.filter { it.kind == AttachmentKind.IMAGE && it.localFile != null }
     Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).horizontalScroll(rememberScrollState())
-            .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         tray.items.forEach { a ->
@@ -196,8 +196,8 @@ private fun TrayTile(a: DraftAttachment, media: ChatMediaContext, onTap: () -> U
         is UploadState.Failed -> "Couldn’t upload"
     }
     val label = (if (a.kind == AttachmentKind.IMAGE) "Photo, " else "File, ") + a.name.ifEmpty { "preparing" } + ", " + state
-    Box(Modifier.padding(top = 8.dp, end = 8.dp)) {
-        val base = Modifier.height(64.dp).clip(shape).background(colors.codeBackground)
+    Box {
+        val base = Modifier.padding(top = 12.dp, end = 12.dp).height(64.dp).clip(shape).background(colors.codeBackground)
             .border(0.5.dp, colors.secondaryText.copy(alpha = 0.3f), shape).clickable(onClick = onTap)
             .semantics { contentDescription = label }
         if (a.kind == AttachmentKind.IMAGE || a.upload == UploadState.Preparing) {
@@ -225,11 +225,15 @@ private fun TrayTile(a: DraftAttachment, media: ChatMediaContext, onTap: () -> U
             }
         }
         Box(
-            Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-8).dp).size(26.dp).clip(CircleShape)
-                .background(colors.secondaryText).clickable(onClick = onRemove)
+            Modifier.align(Alignment.TopEnd).size(44.dp)
+                .clickable(onClick = onRemove)
                 .semantics { contentDescription = "Remove ${a.name.ifEmpty { "attachment" }}" },
             Alignment.Center,
-        ) { Text("✕", color = MaterialTheme.colorScheme.surface, fontSize = 12.sp) }
+        ) {
+            Box(Modifier.size(26.dp).clip(CircleShape).background(colors.secondaryText), Alignment.Center) {
+                Text("✕", color = MaterialTheme.colorScheme.surface, fontSize = 12.sp)
+            }
+        }
     }
 }
 

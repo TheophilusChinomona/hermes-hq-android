@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+- Preview selected attachments inside the chat composer, with larger removal targets, and avoid repeating the chat title in the status pill.
+
 ## [0.4.27] - 2026-12-14
 
 ### Changed
