@@ -25,12 +25,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -243,10 +246,15 @@ private fun TaskBody(
     val fallbackName = state.fallback.takeIf { it.isNotEmpty() }?.let { model.ownerName(it) } ?: ""
     val columns = (state.board?.columns?.map { it.name } ?: KanbanModel.statusOrder).let(KanbanModel::chipOrder)
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = net.sitekings.hermeshq.ui.TabBarClearance), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusButton(t.status, columns, busy = "move" in busy) { to -> write("move") { move(t, to) } }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusButton(t.status, columns, busy = "move" in busy) { to -> write("move") { move(t, to) } }
+                    AssignFact(model, t, state, fallbackName) { p -> write("assign") { assign(t, p) } }
+                    PriorityFact(t.priority ?: 0, onPick = { p -> write("priority") { plainWrite { b -> api.patch(t.id, buildJsonObject { put("priority", p) }, b) } } }, onOther = { otherPriority = true })
+                }
                 SelectionContainer { Text(t.title, style = MaterialTheme.typography.headlineSmall) }
                 Text(
                     if (t.status == "blocked") KanbanModel.blockReason(t.blockKind) + "."
@@ -254,7 +262,9 @@ private fun TaskBody(
                     color = colors.secondaryText,
                 )
                 KanbanModel.quickMove(t.status)?.takeIf { !KanbanModel.isLocked(it.first) }?.let { (to, label) ->
-                    Button(onClick = { write("move") { move(t, to) } }, enabled = "move" !in busy, modifier = Modifier.fillMaxWidth()) {
+                    if (t.status == "done") {
+                        FinishedPanel(t.completedAt?.let { stamp(it) }, "move" in busy) { write("move") { move(t, to) } }
+                    } else Button(onClick = { write("move") { move(t, to) } }, enabled = "move" !in busy, modifier = Modifier.fillMaxWidth()) {
                         Text(if ("move" in busy) "Moving…" else label)
                     }
                 }
@@ -271,17 +281,7 @@ private fun TaskBody(
                 onUnblock = { write("move") { move(t, "ready") } },
                 onCopy = { cmd -> clipboard.setText(AnnotatedString(cmd)); notify(KanbanNotice("Copied")) }) }
         }
-        item {
-            Group {
-                AssignFact(model, t, state, fallbackName) { p -> write("assign") { assign(t, p) } }
-                PriorityFact(t.priority ?: 0, onPick = { p -> write("priority") { plainWrite { b -> api.patch(t.id, buildJsonObject { put("priority", p) }, b) } } }, onOther = { otherPriority = true })
-                if (t.status == "running") Fact("Running For", KanbanModel.runningFor(t.currentRunStartedAt ?: t.startedAt))
-                if (t.status == "done" && t.completedAt != null) Fact("Finished", stamp(t.completedAt))
-                if (t.createdAt != null) Fact("Created", stamp(t.createdAt))
-                t.createdBy?.takeIf { it.isNotEmpty() }?.let { Fact("Created By", if (it == "desktop") "You" else model.ownerName(it)) }
-                if ((t.consecutiveFailures ?: 0) > 0) Fact("Failed Runs in a Row", "${t.consecutiveFailures}")
-            }
-        }
+
         if (d.parents.isNotEmpty()) item { LinkGroup("Waiting On", d.parents, d.linkTitles, openTask) }
         if (d.children.isNotEmpty()) item { LinkGroup("Holding Up", d.children, d.linkTitles, openTask) }
         item { Column {
@@ -315,7 +315,22 @@ private fun TaskBody(
         }
         history(model, d, logExists, log, tab, setTab, comment, { comment = it }, busy, write)
         item { Column {
-            Header("Effort")
+            Header("Details")
+            Group {
+                if (t.status == "running") Fact("Running For", KanbanModel.runningFor(t.currentRunStartedAt ?: t.startedAt))
+                if (t.createdAt != null) Fact("Created", stamp(t.createdAt))
+                t.createdBy?.takeIf { it.isNotEmpty() }?.let { Fact("Created By", if (it == "desktop") "You" else model.ownerName(it)) }
+                if ((t.consecutiveFailures ?: 0) > 0) Fact("Failed Runs in a Row", "${t.consecutiveFailures}")
+                Fact("Model", t.modelOverride?.takeIf { it.isNotEmpty() } ?: "The bot’s own")
+                t.workspacePath?.takeIf { it.isNotEmpty() }?.let { path ->
+                    Column(Modifier.fillMaxWidth().clickable { clipboard.setText(AnnotatedString(path)); notify(KanbanNotice("Copied")) }.padding(16.dp)) {
+                        Text("Workspace")
+                        Text(path, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = colors.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Fact("Task ID", t.id) { clipboard.setText(AnnotatedString(t.id)); notify(KanbanNotice("Copied")) }
+            }
+            Spacer(Modifier.height(12.dp))
             Group {
                 Row(
                     Modifier.fillMaxWidth().clickable(enabled = !estimating) {
@@ -329,15 +344,7 @@ private fun TaskBody(
                     Text("Estimate Effort", color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                     Text(if (estimating) "Estimating…" else estimate ?: "", color = colors.secondaryText)
                 }
-                t.workspacePath?.takeIf { it.isNotEmpty() }?.let { path ->
-                    HorizontalDivider(thickness = 0.5.dp)
-                    Column(Modifier.fillMaxWidth().clickable { clipboard.setText(AnnotatedString(path)); notify(KanbanNotice("Copied")) }.padding(16.dp)) {
-                        Text("Workspace")
-                        Text(path, fontSize = 13.sp, color = colors.secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                HorizontalDivider(thickness = 0.5.dp)
-                Fact("Model", t.modelOverride?.takeIf { it.isNotEmpty() } ?: "The bot’s own")
+
             }
             Text("Asks a model for a rough size of the work.", fontSize = 12.sp, color = colors.secondaryText, modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp))
         } }
@@ -514,9 +521,21 @@ private fun Diagnostic(dg: KanbanDiagnostic, onReclaim: () -> Unit, onUnblock: (
 }
 
 @Composable
+internal fun FinishedPanel(time: String?, busy: Boolean, reopen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(androidx.compose.ui.graphics.Color(0x2434C759))
+        .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Finished", fontWeight = FontWeight.SemiBold)
+            if (time != null) Text(time, fontSize = 13.sp, color = LocalChatColors.current.secondaryText)
+        }
+        TextButton(onClick = reopen, enabled = !busy) { Text(if (busy) "Moving…" else "Reopen") }
+    }
+}
+
+@Composable
 private fun Header(text: String) {
     Text(
-        text.uppercase(), fontSize = 12.sp, color = LocalChatColors.current.secondaryText,
+        text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = LocalChatColors.current.secondaryText,
         modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 4.dp),
     )
 }
@@ -546,10 +565,10 @@ private fun AssignFact(model: AppModel, t: KanbanTask, state: KanbanStore.State,
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer).clickable { open = true }.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Assigned To", modifier = Modifier.weight(1f))
+
             if (t.assignee != null) { AssigneeHead(model, t.assignee, 24.dp); Spacer(Modifier.width(6.dp)) }
             Text(t.assignee?.let { model.ownerName(it) } ?: KanbanModel.nobodyWords(fallbackName), color = MaterialTheme.colorScheme.primary)
         }
@@ -559,16 +578,19 @@ private fun AssignFact(model: AppModel, t: KanbanTask, state: KanbanStore.State,
                     open = false; if (p.name != t.assignee) assign(p.name)
                 }
             }
+            HQMenuDivider()
+            HQMenuItem("No One", checked = t.assignee == null) { open = false; if (t.assignee != null) assign("") }
         }
     }
-    HorizontalDivider(thickness = 0.5.dp)
 }
 
 @Composable
 private fun PriorityFact(priority: Int, onPick: (Int) -> Unit, onOther: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Fact("Priority", KanbanModel.priorityWords(priority)) { open = true }
+        Text(if (priority == 0) "None  ▾" else "Priority $priority  ▾", fontSize = 14.sp,
+            modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer)
+                .clickable { open = true }.padding(horizontal = 12.dp, vertical = 8.dp))
         HQMenu(expanded = open, onDismissRequest = { open = false }, title = "Priority · Higher Goes First") {
             (listOf(0, 1, 2, 3, 5, 10) + priority).distinct().sorted().forEach { p ->
                 HQMenuItem(if (p == 0) "None" else "$p", checked = p == priority) { open = false; if (p != priority) onPick(p) }
@@ -577,7 +599,6 @@ private fun PriorityFact(priority: Int, onPick: (Int) -> Unit, onOther: () -> Un
             HQMenuItem("Other Number…", Icons.Outlined.Edit) { open = false; onOther() }
         }
     }
-    HorizontalDivider(thickness = 0.5.dp)
 }
 
 @Composable

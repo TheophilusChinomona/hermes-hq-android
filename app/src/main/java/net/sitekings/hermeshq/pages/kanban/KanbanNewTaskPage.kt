@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -94,8 +96,8 @@ internal fun KanbanNewTaskPage(model: AppModel, store: KanbanStore, initialStart
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = close, enabled = !saving) { Text("✕", fontSize = 18.sp) }
             Text("New Task", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             if (saving) net.sitekings.hermeshq.ui.kit.ActivitySpinner(Modifier.padding(12.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp)
@@ -103,16 +105,21 @@ internal fun KanbanNewTaskPage(model: AppModel, store: KanbanStore, initialStart
         }
         error?.let { Text(it, color = colors.danger, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            net.sitekings.hermeshq.ui.kit.HQField(
-                title, { title = it }, placeholder = { Text("What needs doing?") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            )
-            net.sitekings.hermeshq.ui.kit.HQField(
-                details, { details = it }, placeholder = { Text("Details (optional)") }, minLines = 3,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                net.sitekings.hermeshq.ui.kit.HQField(
+                    title, { title = it }, placeholder = { Text("What needs doing?") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+                net.sitekings.hermeshq.ui.kit.HQField(
+                    details, { details = it }, placeholder = { Text("Details (optional)") }, minLines = 3,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Label("Who Does It")
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(bots, key = { it }) { p -> WhoOption(model, p, model.ownerName(p), selected = assignee == p) { who = p } }
@@ -146,7 +153,7 @@ internal fun KanbanNewTaskPage(model: AppModel, store: KanbanStore, initialStart
                     fontSize = 13.sp, color = colors.secondaryText,
                 )
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(net.sitekings.hermeshq.ui.TabBarClearance))
         }
     }
 }

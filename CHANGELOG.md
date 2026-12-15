@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+- Search Kanban from the header, manage boards from the board picker, and swipe tasks to reveal actions without changing them. Completed tasks offer Reopen and Archive with Undo.
+
 ## [0.4.27] - 2026-12-14
 
 ### Changed

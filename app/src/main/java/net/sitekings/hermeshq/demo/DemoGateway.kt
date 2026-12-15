@@ -46,6 +46,7 @@ class DemoGateway internal constructor(scheduleSeededHero: (Long, () -> Unit) ->
     private val lock = Any()
     internal val state = DemoState(System.currentTimeMillis() / 1000.0)
     private val activity = DemoActivity(state)
+    private val kanban = DemoKanban()
     private val open = CopyOnWriteArraySet<DemoSocket>()
     /** Each chat's turn counter: a stop or a new turn makes the old turn's scheduled frames stale. */
     private val turns = HashMap<String, Int>()
@@ -112,7 +113,7 @@ class DemoGateway internal constructor(scheduleSeededHero: (Long, () -> Unit) ->
             .body(json.toString().toResponseBody(JSON)).build()
     }
 
-    private class DemoRefusal(val status: Int, override val message: String) : Exception(message)
+    internal class DemoRefusal(val status: Int, override val message: String) : Exception(message)
 
     private fun ok() = 200 to buildJsonObject { put("ok", true) }
     private fun notAvailable(): Nothing = throw DemoRefusal(503, NOT_AVAILABLE)
@@ -124,6 +125,7 @@ class DemoGateway internal constructor(scheduleSeededHero: (Long, () -> Unit) ->
         val bot = s.bots[profile ?: "default"] ?: s.bots.getValue("default")
         val segments = path.split('/').filter { it.isNotEmpty() }
         when {
+            path.startsWith("/api/plugins/kanban") -> return kanban.answer(method, path, q, body)
             path == "/api/status" -> 200 to JsonObject(STATUS + mapOf(
                 "gateway_running" to JsonPrimitive(true), "active_sessions" to JsonPrimitive(s.chats.values.count { it.running }),
             ))
