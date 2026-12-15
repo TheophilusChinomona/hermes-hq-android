@@ -8,6 +8,11 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+- Compare light and dark themes, preview app and chat wallpapers separately, browse icons and drag tabs into order.
+
+- Settings, Appearance and Chat use inset cards, illustrated rows and selectable reply previews.
+- Find Android notification channels, sound previews and device permissions in grouped cards, and open Status & Maintenance from either gateway entry point.
+
 ## [0.4.27] - 2026-12-14
 
 ### Changed

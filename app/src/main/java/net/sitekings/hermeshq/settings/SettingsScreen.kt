@@ -244,7 +244,8 @@ private fun SettingsRoot(
 ) {
     val context = LocalContext.current
     val prefs = remember { AppPrefs.get(context) }
-    val theme by prefs.themeMode.collectAsState()
+    val skinId by AppearancePrefs.get(context).skin.collectAsState()
+    val notifications = notificationsAllowed(context)
     val variant by prefs.completionSoundVariant.collectAsState()
     val soundOn by prefs.completionSound.collectAsState()
     val roster by model.roster.collectAsState()
@@ -275,7 +276,7 @@ private fun SettingsRoot(
     BackHandler(enabled = searching) { searching = false; query = "" }
 
     val hasGateway = conn != null
-    SettingsPage(
+    DirectoryPage(
         "Settings", onClose,
         actions = { net.sitekings.hermeshq.ui.kit.GlassCircleButton(Icons.Rounded.Search, "Search Settings") { searching = !searching; query = "" } },
     ) {
@@ -293,14 +294,11 @@ private fun SettingsRoot(
                     hits.forEach { h -> NavRow(h.label, help = h.context) { searching = false; query = ""; open(h.route) } }
                 }
             }
-            return@SettingsPage
+            return@DirectoryPage
         }
 
         item(key = "card") {
-            Column {
-                Spacer(Modifier.height18())
-                GatewayCard(conn, roster.bots.size, version) { open(SettingsRoute.Gateway) }
-            }
+            GatewayCard(conn, roster.bots.size, version) { open(SettingsRoute.Gateway) }
         }
         report?.addOnTitle?.let { title ->
             group("addon", footer = report?.addOnFooter, dividerStart = ICON_DIVIDER) {
@@ -314,9 +312,9 @@ private fun SettingsRoot(
         }
 
         group("app", header = "App", dividerStart = ICON_DIVIDER) {
-            NavRow("Appearance", theme.label, icon = RowIcon(Icons.Rounded.Brush, Tiles.purple)) { open(SettingsRoute.Appearance) }
+            NavRow("Appearance", net.sitekings.hermeshq.ui.SkinCatalog.resolved(skinId).label, icon = RowIcon(Icons.Rounded.Brush, Tiles.purple)) { open(SettingsRoute.Appearance) }
             NavRow("Chat", icon = RowIcon(Icons.Rounded.Forum, Tiles.green)) { open(SettingsRoute.Chat) }
-            NavRow("Notifications", icon = RowIcon(Icons.Rounded.NotificationsActive, Tiles.red)) { open(SettingsRoute.Notifications) }
+            NavRow("Notifications", if (notifications) "On" else "Off", icon = RowIcon(Icons.Rounded.NotificationsActive, Tiles.red)) { open(SettingsRoute.Notifications) }
             NavRow("Sounds & Haptics", if (soundOn) variant.label else "Off", icon = RowIcon(Icons.AutoMirrored.Rounded.VolumeUp, Tiles.pink)) { open(SettingsRoute.Sounds) }
             NavRow("Device Access", DeviceAccess.summary(context), icon = RowIcon(Icons.Rounded.PanTool, Tiles.blue)) { open(SettingsRoute.DeviceAccess) }
         }
@@ -360,13 +358,11 @@ private fun SettingsRoot(
             }
         }
         group("about", header = "Backup & About", dividerStart = ICON_DIVIDER) {
-            NavRow("About", icon = RowIcon(Icons.Rounded.Info, Tiles.gray), badge = if (appUpdate != null) 1 else null) { open(SettingsRoute.About) }
             if (hasGateway) NavRow("Backup & Reset", icon = RowIcon(Icons.Rounded.ImportExport, Tiles.gray)) { open(SettingsRoute.Backup) }
+            NavRow("About", icon = RowIcon(Icons.Rounded.Info, Tiles.gray), badge = if (appUpdate != null) 1 else null) { open(SettingsRoute.About) }
         }
     }
 }
-
-private fun Modifier.height18() = this.then(Modifier.padding(top = 18.dp))
 
 /** The gateway card (spec 1x-settings §3.2–3.3; iOS `GatewayCardView`): the app icon, name and a status line. */
 @Composable
@@ -382,18 +378,17 @@ private fun GatewayCard(conn: GatewayConnection?, bots: Int, version: String?, o
     }
     val account = conn?.http?.account
     Row(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(CARD_CORNER + 4.dp)).background(SettingsColors.card)
-            .clickable(onClick = onClick).heightIn(min = 84.dp).padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier.directoryPanel().clickable(onClick = onClick).heightIn(min = 92.dp).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(painterResource(R.drawable.hq_app_icon), null, Modifier.size(46.dp).clip(RoundedCornerShape(11.dp)))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(account?.let { GatewayNaming.title(it) } ?: "No Gateway", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = HQColors.label, maxLines = 1)
+            Text(account?.let { GatewayNaming.title(it) } ?: "No Gateway", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = HQColors.label, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
                 Spacer(Modifier.width(6.dp))
-                Text(SettingsWords.accountLine(words, bots, version), style = HQType.subheadline, color = HQColors.label2, maxLines = 1)
+                Text(SettingsWords.accountLine(words, bots, version), style = HQType.footnote, color = HQColors.label2)
             }
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = HQColors.label3, modifier = Modifier.size(24.dp))
@@ -450,6 +445,9 @@ internal object SettingsSearch {
             Hit("Chats Under Bots", "App › Appearance", SettingsRoute.ChatsUnderBots), Hit("Reset Appearance", "App › Appearance", SettingsRoute.Appearance),
             Hit("Chat", "App", SettingsRoute.Chat), Hit("Tool Calls", "App › Chat", SettingsRoute.ToolCalls),
             Hit("Message Reactions", "App › Chat", SettingsRoute.Chat), Hit("Text Direction", "App › Chat", SettingsRoute.Chat),
+            Hit("File Changes", "App › Chat", SettingsRoute.Chat), Hit("Greeting on Empty Chats", "App › Chat", SettingsRoute.Chat),
+            Hit("Files Button in Chats", "App › Chat", SettingsRoute.Chat), Hit("Other Chats at the Top", "App › Chat", SettingsRoute.Chat),
+            Hit("New Chat Asks for a Project", "App › Chat", SettingsRoute.Chat),
             Hit("Inline Embeds", "App › Chat", SettingsRoute.Chat), Hit("Largest Attachment", "App › Chat", SettingsRoute.Attachments),
             Hit("Chat Font", "App › Chat", SettingsRoute.Chat), Hit("File Browser", "App › Chat", SettingsRoute.Chat),
             Hit("In-App Tips", "App › Chat", SettingsRoute.Chat), Hit("Vibe Hearts", "App › Chat", SettingsRoute.Chat),

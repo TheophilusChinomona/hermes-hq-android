@@ -1,5 +1,8 @@
 package net.sitekings.hermeshq.ui.kit
 
+import net.sitekings.hermeshq.settings.WallpaperCards
+import androidx.compose.runtime.collectAsState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.Icons
@@ -123,7 +126,7 @@ fun Modifier.glass(shape: Shape, elevation: Dp = 6.dp): Modifier = this
 
 /** A brighter lip at the top and a reflected lower edge, without a live blur over scrolling rows. */
 @Composable
-private fun Modifier.listSurface(shape: Shape, fill: Color, elevation: Dp, panel: Boolean): Modifier {
+internal fun Modifier.listSurface(shape: Shape, fill: Color, elevation: Dp, panel: Boolean): Modifier {
     val dark = net.sitekings.hermeshq.ui.LocalHQDark.current
     val edge = if (dark) Color.White else Color.Black
     val strength = if (panel) 0.6f else 1f
@@ -177,12 +180,27 @@ private val TabHeight = 64.dp
 private val TabMargin = 8.dp
 internal val LocalAwayPillHeight = androidx.compose.runtime.compositionLocalOf { 0.dp }
 
+@Composable
+internal fun Modifier.wallpaperPanel(mode: WallpaperCards): Modifier {
+    val shape = RoundedCornerShape(26.dp)
+    val base = listPanelColor()
+    return when (mode) {
+        WallpaperCards.OFF -> this
+        WallpaperCards.TINTED -> clip(shape).background(base.copy(alpha = 0.78f))
+        WallpaperCards.GLASS -> listSurface(shape, base.copy(alpha = 0.68f), 4.dp, panel = true)
+        WallpaperCards.SOLID -> listSurface(shape, base, 4.dp, panel = true)
+    }
+}
+
 /** Both the bar and panel consume system navigation insets; reserve only the app controls here. */
 @Composable
 internal fun Modifier.listPanel(): Modifier {
     val clearance = TabHeight + TabMargin + LocalAwayPillHeight.current + 10.dp
+    val cards = if (net.sitekings.hermeshq.ui.LocalPageBackdrop.current) {
+        net.sitekings.hermeshq.settings.ChatLookPrefs.get(androidx.compose.ui.platform.LocalContext.current).cards.collectAsState().value
+    } else WallpaperCards.SOLID
     return fillMaxWidth().navigationBarsPadding().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = clearance)
-        .listSurface(RoundedCornerShape(26.dp), listPanelColor(), 4.dp, panel = true)
+        .wallpaperPanel(cards)
 }
 
 /** The grey a pressed row or button takes on iOS (a cell's highlight), over whatever it is drawn on. */

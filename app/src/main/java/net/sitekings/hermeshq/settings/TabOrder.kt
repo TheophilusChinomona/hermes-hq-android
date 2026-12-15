@@ -1,15 +1,28 @@
 package net.sitekings.hermeshq.settings
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.EventRepeat
+import androidx.compose.material.icons.rounded.ViewKanban
+import androidx.compose.material.icons.rounded.Pending
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -68,7 +81,7 @@ object TabOrder {
 
     /** The Tab Bar section's footer (upstream `TabOrderPage`). */
     fun footer(order: List<HQTab>): String = buildString {
-        append("Use the arrows to reorder. Keep Bots or Sessions for opening chats. More stays last.")
+        append("Drag the handles to reorder. Keep Bots or Sessions for opening chats. More stays last.")
         if (HQTab.BOTS !in order) append(" With Bots hidden, the list is in More, and a bot’s chat opens on Sessions.")
         if (HQTab.SESSIONS !in order) append(" With Sessions hidden, a chat opens on Bots.")
     }
@@ -82,34 +95,57 @@ fun TabOrderPage(model: AppModel, onBack: () -> Unit) {
     val account = model.connection?.http?.account?.key
     val order = remember(account, bump) { TabOrder.order(prefs, account) }
     fun save(list: List<HQTab>) { account?.let { TabOrder.save(prefs, it, list) } }
-    SettingsPage("Tabs", onBack) {
-        group("bar", header = "Tab Bar", footer = TabOrder.footer(order)) {
-            order.forEachIndexed { i, tab ->
-                TabRow(
-                    tab.title, on = true, canToggle = TabOrder.canHide(order, tab) && account != null,
-                    up = if (i > 0) ({ save(order.toMutableList().apply { add(i - 1, removeAt(i)) }) }) else null,
-                    down = if (i < order.lastIndex) ({ save(order.toMutableList().apply { add(i + 1, removeAt(i)) }) }) else null,
-                ) { save(order - tab) }
+    DirectoryPage("Tabs", onBack) {
+        group("bar", header = "Tab Bar", footer = TabOrder.footer(order), dividerStart = ICON_DIVIDER) {
+            order.forEachIndexed { index, tab ->
+                TabRow(tab, true, TabOrder.canHide(order, tab) && account != null, index, order.size,
+                    onMove = { target -> save(order.toMutableList().apply { add(target, removeAt(index)) }) },
+                    onToggle = { save(order - tab) })
             }
-            TabRow("More", on = true, canToggle = false, up = null, down = null) {}
+            TabRow(null, true, false) {}
         }
         val hidden = TabOrder.DEFAULT - order.toSet()
         if (hidden.isNotEmpty()) group("add", header = "Add a Tab", footer = "Turn a page on to give it a tab of its own.") {
-            hidden.forEach { tab -> TabRow(tab.title, on = false, canToggle = account != null, up = null, down = null) { save(order + tab) } }
+            hidden.forEach { tab -> TabRow(tab, on = false, canToggle = account != null) { save(order + tab) } }
         }
         if (order != TabOrder.DEFAULT) group("default") { ActionRow("Use Default Tabs", enabled = account != null) { account?.let { prefs.setTabOrder(it, null) } } }
     }
 }
 
 @Composable
-private fun TabRow(title: String, on: Boolean, canToggle: Boolean, up: (() -> Unit)?, down: (() -> Unit)?, onToggle: () -> Unit) {
-    Row(Modifier.heightIn(min = 44.dp).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
-        listOf(Icons.Rounded.KeyboardArrowUp to up, Icons.Rounded.KeyboardArrowDown to down).forEach { (icon, act) ->
-            if (act != null) Icon(icon, if (icon == Icons.Rounded.KeyboardArrowUp) "Move $title up" else "Move $title down", tint = HQColors.label2,
-                modifier = Modifier.padding(horizontal = 4.dp).size(28.dp).clickable(onClick = act))
-        }
-        androidx.compose.foundation.layout.Box(Modifier.padding(start = 6.dp)) { net.sitekings.hermeshq.ui.kit.HQSwitch(on, if (canToggle) ({ _ -> onToggle() }) else null) }
+private fun TabRow(tab: HQTab?, on: Boolean, canToggle: Boolean, index: Int = 0, count: Int = 0,
+    onMove: ((Int) -> Unit)? = null, onToggle: () -> Unit) {
+    val title = tab?.title ?: "More"
+    val icon = when (tab) {
+        HQTab.BOTS -> Icons.Rounded.SmartToy
+        HQTab.SESSIONS -> Icons.Rounded.Forum
+        HQTab.JOBS -> Icons.Rounded.EventRepeat
+        HQTab.WORKSPACE -> Icons.Rounded.ViewKanban
+        null -> Icons.Rounded.Pending
+    }
+    var offset by remember(tab) { mutableFloatStateOf(0f) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).zIndex(if (offset == 0f) 0f else 1f)
+        .graphicsLayer { translationY = offset }.padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        RowIconView(RowIcon(icon))
+        Text(title, style = HQType.subheadline, color = HQColors.label, modifier = Modifier.weight(1f))
+        net.sitekings.hermeshq.ui.kit.HQSwitch(on, if (canToggle) ({ _ -> onToggle() }) else null)
+        if (onMove != null) Icon(Icons.Rounded.DragHandle, "Move $title", tint = HQColors.label2,
+            modifier = Modifier.size(48.dp).semantics {
+                customActions = buildList {
+                    if (index > 0) add(CustomAccessibilityAction("Move up") { onMove(index - 1); true })
+                    if (index < count - 1) add(CustomAccessibilityAction("Move down") { onMove(index + 1); true })
+                }
+            }.pointerInput(tab, index, count) {
+                val step = 56.dp.toPx()
+                detectDragGestures(onDragCancel = { offset = 0f }, onDragEnd = {
+                    val target = (index + (offset / step).roundToInt()).coerceIn(0, count - 1)
+                    offset = 0f
+                    if (target != index) onMove(target)
+                }) { change, delta ->
+                    change.consume()
+                    offset = (offset + delta.y).coerceIn(-index * step, (count - index - 1) * step)
+                }
+            }.padding(11.dp))
     }
 }
 

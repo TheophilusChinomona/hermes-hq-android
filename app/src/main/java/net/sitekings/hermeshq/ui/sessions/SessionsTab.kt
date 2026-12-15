@@ -123,7 +123,6 @@ import net.sitekings.hermeshq.ui.kit.LargeTitleHeader
 import net.sitekings.hermeshq.ui.kit.glass
 import net.sitekings.hermeshq.ui.kit.listCapsule
 import net.sitekings.hermeshq.ui.kit.listPanel
-import net.sitekings.hermeshq.ui.kit.listPanelColor
 import net.sitekings.hermeshq.ui.kit.ListActions
 import net.sitekings.hermeshq.ui.kit.tap
 import net.sitekings.hermeshq.ui.menus.LocalActionUi
@@ -477,7 +476,7 @@ fun SessionsTab(
                                 ) {
                                     val rowPr = pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(it.profile, it.id)]?.takeIf { _ -> center.isCoding(it.cwd, it.profile) }
                                     SessionRowLine(it, head, botName, projectName, detail, prefs.botFaces || !prefs.recentRows, onClick = { open(it) }, onLongClick = openMenu,
-                                        rowColor = if (rootList) listPanelColor() else androidx.compose.material3.MaterialTheme.colorScheme.background,
+                                        rowColor = if (rootList) androidx.compose.ui.graphics.Color.Transparent else androidx.compose.material3.MaterialTheme.colorScheme.background,
                                         pr = rowPr, onPr = rowPr?.takeIf { p -> p.drawsMark }?.let { { prCard = row to net.sitekings.hermeshq.sessions.PullRequestCard.Focus.Lead } })
                                 }
                             }

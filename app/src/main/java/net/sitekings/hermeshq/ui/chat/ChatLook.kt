@@ -165,12 +165,17 @@ fun solid(p: BackdropPreset, dark: Boolean): Long = when (p) {
     BackdropPreset.TERRACOTTA -> if (dark) 0xFF502920 else 0xFFDC9C84
     BackdropPreset.ROSEWOOD -> if (dark) 0xFF4A2434 else 0xFFE0AEBA
     BackdropPreset.PLUM -> if (dark) 0xFF322450 else 0xFFBFAEDE
+    BackdropPreset.LAKE, BackdropPreset.CITY, BackdropPreset.HILLS, BackdropPreset.VILLAGE -> 0xFF142144
     else -> wash(p, dark).stops.first().second
 }
 
 /** One of the app's pictures, drawn to fill the box. */
 @Composable
 fun BackdropPicture(preset: BackdropPreset, dark: Boolean, modifier: Modifier = Modifier) {
+    if (preset.illustrated) {
+        Canvas(modifier) { drawPoster(preset) }
+        return
+    }
     val w = remember(preset, dark) { wash(preset, dark) }
     Canvas(modifier) {
         drawRect(Brush.verticalGradient(*w.stops.map { (at, c) -> at to Color(c) }.toTypedArray()))

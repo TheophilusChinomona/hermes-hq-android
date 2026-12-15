@@ -1,6 +1,7 @@
 package net.sitekings.hermeshq.settings
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,23 @@ import android.provider.Settings
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Photo
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Handyman
+import androidx.compose.material.icons.rounded.InsertEmoticon
+import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material3.Text
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
@@ -36,6 +54,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import net.sitekings.hermeshq.AppModel
 import net.sitekings.hermeshq.BuildConfig
+import net.sitekings.hermeshq.notify.Notifier
 import net.sitekings.hermeshq.net.asStr
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
@@ -56,8 +75,6 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
     val files by prefs.fileChanges.collectAsState()
     val reactions by prefs.messageReactions.collectAsState()
     val intro by prefs.introSplash.collectAsState()
-    val browser by prefs.fileBrowser.collectAsState()
-    val strip by prefs.sessionStrip.collectAsState()
     val direction by prefs.textDirection.collectAsState()
     val embeds by prefs.inlineEmbeds.collectAsState()
     val allowed by prefs.embedAllowed.collectAsState()
@@ -77,15 +94,20 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
     LaunchedEffect(config) { val key = model.connection?.http?.account?.key; if (config != null && key != null) prefs.setResumeLastChat(key, LaunchChat.resumeFrom(config)) }
     val font = ConfigPath.get(config, "desktop.font_family").asStr()?.takeIf { it.isNotBlank() } ?: "System"
 
-    SettingsPage("Chat", onBack) {
-        group("tools", header = "Tool Calls") {
-            NavRow("Tool Calls", style.label) { open(SettingsRoute.ToolCalls) }
-            NavRow("File Changes", files.label) { pick = "files" }
+    DirectoryPage("Chat", onBack) {
+        group("display", header = "Conversation Display", dividerStart = ICON_DIVIDER) {
+            NavRow("Tool Calls", style.label, icon = RowIcon(Icons.Rounded.Handyman, Tiles.gray)) { open(SettingsRoute.ToolCalls) }
+            NavRow("File Changes", files.label, icon = RowIcon(Icons.Rounded.Description, Tiles.teal)) { pick = "files" }
+            SwitchRow("Message Reactions", reactions, icon = RowIcon(Icons.Rounded.InsertEmoticon, Tiles.pink)) { prefs.setMessageReactions(it) }
+            SwitchRow("Greeting on Empty Chats", intro, icon = RowIcon(Icons.Rounded.WavingHand, Tiles.green)) { prefs.setIntroSplash(it) }
         }
-        group("messages", header = "Messages", footer = "Message Reactions are iMessage-style emoji tapbacks: react to messages, and Hermes can react to yours.") {
-            SwitchRow("Message Reactions", reactions) { prefs.setMessageReactions(it) }
+        behaviour.rows(this)
+        group("sending", header = "Sending & New Chats", dividerStart = ICON_DIVIDER) {
+            SwitchRow("New Chat Asks for a Project", asks, icon = RowIcon(Icons.Rounded.Folder, Tiles.blue)) { prefs.setNewChatAsksProject(it) }
+            NavRow("Largest Attachment", "$limit MB", icon = RowIcon(Icons.Rounded.AttachFile, Tiles.gray)) { open(SettingsRoute.Attachments) }
+        }
+        group("messages", header = "Messages") {
             SwitchRow("Vibe Hearts", hearts) { prefs.setVibeHearts(it) }
-            SwitchRow("Greeting on Empty Chats", intro) { prefs.setIntroSplash(it) }
             NavRow("Text Direction", direction.label) { pick = "direction" }
             if (store != null) NavRow("Chat Font", font) { pick = "font" }
         }
@@ -93,15 +115,6 @@ internal fun ChatPrefsPage(model: AppModel, store: ConfigStore?, open: (Settings
             NavRow("Inline Embeds", embeds.label) { pick = "embeds" }
             if (allowed.isNotEmpty()) ActionRow("Reset ${allowed.size} Allowed ${if (allowed.size == 1) "Service" else "Services"}") { prefs.resetEmbedAllowed() }
         }
-        group("files", header = "Files & Projects", footer = "File Browser puts a Files button at the top of chats that have a project folder.") {
-            SwitchRow("Files Button", browser) { prefs.setFileBrowser(it) }
-            SwitchRow("New Chat Asks for a Project", asks) { prefs.setNewChatAsksProject(it) }
-            NavRow("Largest Attachment", "$limit MB") { open(SettingsRoute.Attachments) }
-        }
-        group("app", header = "App") {
-            SwitchRow("Other Chats at the Top", strip) { prefs.setSessionStrip(it) }
-        }
-        behaviour.rows(this)
         // Startup & Models (upstream ChatSettingsPage): Reopen Last Chat is `display.resume_last_session` on the gateway.
         group("startup", header = "Startup & Models") {
             if (store != null) {
@@ -192,16 +205,37 @@ fun NotificationsPage(model: AppModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val keep by model.alertPrefs.keepConnected.collectAsState()
     val previews by model.alertPrefs.previews.collectAsState()
-    val allowed = rememberPermission(context, if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null)
-    SettingsPage("Notifications", onBack) {
-        group("system", footer = if (allowed) null else "Notifications are off for HQ in Android Settings.") {
-            NavRow("Allow Notifications", if (allowed) "On" else "Off") { openAppSettings(context) }
+    val allowed = notificationsAllowed(context)
+    val manager = context.getSystemService(NotificationManager::class.java)
+    var channels by remember { mutableStateOf(manager.notificationChannels) }
+    ResumeEffect { channels = manager.notificationChannels }
+    DirectoryPage("Notifications", onBack) {
+        group("system", footer = "Android controls which alerts HQ can send. Turning notifications off silences all channels.") {
+            NavRow("Allow Notifications", if (allowed) "On" else "Off") { openNotificationSettings(context) }
+        }
+        if (channels.isNotEmpty()) group("channels") {
+            for (id in listOf(Notifier.CH_NEEDS_YOU, Notifier.CH_REPLIES, Notifier.CH_CONNECTION)) {
+                val channel = channels.firstOrNull { it.id == id } ?: continue
+                val enabled = allowed && channel.importance != NotificationManager.IMPORTANCE_NONE
+                NavRow(channel.name.toString(), if (enabled) "On" else "Off", help = channel.description) {
+                    openNotificationSettings(context, if (allowed) id else null)
+                }
+            }
+        }
+        group("previews", footer = "Turn off to hide message text in notifications.") {
+            SwitchRow("Show Previews", previews) { model.alertPrefs.setPreviews(it) }
         }
         group("alerts", footer = "Stay Connected keeps HQ linked to your gateway in the background so replies and questions reach you. It shows a quiet ongoing notification.") {
             SwitchRow("Stay Connected", keep) { model.setKeepConnected(it) }
-            SwitchRow("Show Previews", previews) { model.alertPrefs.setPreviews(it) }
         }
     }
+}
+
+private fun openNotificationSettings(context: Context, channel: String? = null) {
+    val intent = Intent(if (channel == null) Settings.ACTION_APP_NOTIFICATION_SETTINGS else Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    if (channel != null) intent.putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+    runCatching { context.startActivity(intent) }.onFailure { openAppSettings(context) }
 }
 
 // ---- Sounds & Haptics ------------------------------------------------------------------------------------------
@@ -214,16 +248,24 @@ fun SoundsHapticsPage(onBack: () -> Unit) {
     val variant by prefs.completionSoundVariant.collectAsState()
     val haptics by prefs.haptics.collectAsState()
     val saver by prefs.powerSaver.collectAsState()
-    SettingsPage("Sounds & Haptics", onBack) {
-        group("sound", header = "Sounds", footer = "Plays when a bot’s reply finishes.") {
-            SwitchRow("Completion Sound", sound) { prefs.setCompletionSound(it) }
-        }
-        if (sound) group("variant", header = "Sound") {
-            CompletionSoundVariant.entries.forEach { v ->
-                RadioRow(v.label, variant == v) { prefs.setCompletionSoundVariant(v); CompletionCue.preview(v.id) }
+    var picking by remember { mutableStateOf(false) }
+    if (picking && sound) {
+        BackHandler { picking = false }
+        DirectoryPage("Sound", { picking = false }) {
+            group("variant", footer = "Tap a sound to select it and hear a preview.") {
+                CompletionSoundVariant.entries.forEach { v ->
+                    RadioRow(v.label, variant == v) { prefs.setCompletionSoundVariant(v); CompletionCue.preview(v.id) }
+                }
             }
         }
-        group("haptics", header = "Haptics") { SwitchRow("Haptics", haptics) { prefs.setHaptics(it) } }
+        return
+    }
+    DirectoryPage("Sounds & Haptics", onBack) {
+        group("sound", dividerStart = ICON_DIVIDER) {
+            SwitchRow("Completion Sound", sound, icon = RowIcon(Icons.AutoMirrored.Rounded.VolumeUp, Tiles.pink)) { prefs.setCompletionSound(it) }
+            if (sound) NavRow("Sound", variant.label, icon = RowIcon(Icons.Rounded.MusicNote, Tiles.red)) { picking = true }
+            SwitchRow("Haptics", haptics, icon = RowIcon(Icons.Rounded.TouchApp, Tiles.rose)) { prefs.setHaptics(it) }
+        }
         group("power", header = "Power Saver", footer = "Automatic keeps moving decorations still while Android’s Battery Saver is on.") {
             PowerSaverMode.entries.forEach { m -> RadioRow(m.label, saver == m) { prefs.setPowerSaver(m) } }
         }
@@ -234,20 +276,21 @@ fun SoundsHapticsPage(onBack: () -> Unit) {
 
 /** What HQ may use on this phone: Android's runtime permissions, each opened in Android Settings to change. */
 object DeviceAccess {
-    data class Item(val title: String, val permission: String?)
+    data class Item(val title: String, val permission: String?, val icon: RowIcon)
 
     val items: List<Item> = listOfNotNull(
-        Item("Notifications", if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null),
-        Item("Microphone", Manifest.permission.RECORD_AUDIO),
-        Item("Camera", Manifest.permission.CAMERA),
-        Item("Photos", if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE),
-        Item("Location", Manifest.permission.ACCESS_FINE_LOCATION),
-        Item("Contacts", Manifest.permission.READ_CONTACTS),
-        Item("Calendars", Manifest.permission.READ_CALENDAR),
+        Item("Contacts", Manifest.permission.READ_CONTACTS, RowIcon(Icons.Rounded.AccountCircle, Tiles.gray)),
+        Item("Location", Manifest.permission.ACCESS_FINE_LOCATION, RowIcon(Icons.Rounded.LocationOn, Tiles.blue)),
+        Item("Calendars", Manifest.permission.READ_CALENDAR, RowIcon(Icons.Rounded.CalendarToday, Tiles.red)),
+        Item("Photos", if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE, RowIcon(Icons.Rounded.Photo, Tiles.cyan)),
+        Item("Microphone", Manifest.permission.RECORD_AUDIO, RowIcon(Icons.Rounded.Mic, Tiles.orange)),
+        Item("Camera", Manifest.permission.CAMERA, RowIcon(Icons.Rounded.CameraAlt, Tiles.gray)),
+        Item("Notifications", null, RowIcon(Icons.Rounded.NotificationsActive, Tiles.red)),
     )
 
     fun granted(context: Context, permission: String?): Boolean =
-        permission == null || ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        if (permission == null) context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        else ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
     /** "5 On" for the Settings row. */
     fun summary(context: Context): String = "${items.count { granted(context, it.permission) }} On"
@@ -258,11 +301,13 @@ fun DeviceAccessPage(onBack: () -> Unit) {
     val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     ResumeEffect { tick++ }
-    SettingsPage("Device Access", onBack) {
-        group("access", footer = "What HQ can use on this phone. Change one in Android Settings.") {
+    DirectoryPage("Device Access", onBack) {
+        group("access", dividerStart = ICON_DIVIDER, footer = "What HQ can use on this phone. Change one in Android Settings.") {
             @Suppress("UNUSED_EXPRESSION") tick
             DeviceAccess.items.forEach { i ->
-                NavRow(i.title, if (DeviceAccess.granted(context, i.permission)) "On" else "Off") { openAppSettings(context) }
+                NavRow(i.title, if (DeviceAccess.granted(context, i.permission)) "On" else "Off", icon = i.icon) {
+                    if (i.permission == null) openNotificationSettings(context) else openAppSettings(context)
+                }
             }
         }
     }
@@ -275,10 +320,11 @@ private fun openAppSettings(context: Context) {
 }
 
 @Composable
-private fun rememberPermission(context: Context, permission: String?): Boolean {
-    var tick by remember { mutableIntStateOf(0) }
-    ResumeEffect { tick++ }
-    return remember(tick) { DeviceAccess.granted(context, permission) }
+internal fun notificationsAllowed(context: Context): Boolean {
+    val manager = remember(context) { androidx.core.app.NotificationManagerCompat.from(context) }
+    var allowed by remember(manager) { mutableStateOf(manager.areNotificationsEnabled()) }
+    ResumeEffect { allowed = manager.areNotificationsEnabled() }
+    return allowed
 }
 
 /** Runs [onResume] each time the screen comes back (a trip to Android Settings). */
