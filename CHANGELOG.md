@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+- Group voice conversation tips in a scrollable card and compact the in-chat Talk controls and hands-free memo waveform.
+
 ## [0.4.27] - 2026-12-14
 
 ### Changed
