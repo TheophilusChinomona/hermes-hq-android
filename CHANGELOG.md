@@ -8,6 +8,8 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
+- Thinking Bar: Afterburner lights the screen with rising embers and Lightspeed sends stars past the sheet. Both pulse faster as you drag up the effort level, respecting motion and haptic settings.
+
 ## [0.4.27] - 2026-12-14
 
 ### Changed

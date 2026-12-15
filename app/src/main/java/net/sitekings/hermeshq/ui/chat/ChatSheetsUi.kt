@@ -48,6 +48,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import net.sitekings.hermeshq.settings.ThinkingDrive
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -283,11 +287,15 @@ fun ThinkingSlider(effort: String, onPick: (String) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
     val drive by net.sitekings.hermeshq.settings.ChatLookPrefs.get(ctx).thinkingDrive.collectAsState()
-    val still = remember { net.sitekings.hermeshq.settings.AppPrefs.get(ctx).decorativeStill(ctx) }
+    val still = net.sitekings.hermeshq.settings.AppPrefs.get(ctx).decorativeStill(ctx) || !android.animation.ValueAnimator.areAnimatorsEnabled()
     val top = (ThinkingLevels.stops.size - 1).toFloat()
     var felt by remember(effort) { mutableIntStateOf(index.toInt()) }
+    val interaction = remember { MutableInteractionSource() }
+    val sky = rememberDriveEffects(drive, interaction, index / top, still)
+    val calm = drive == ThinkingDrive.CALM
+    val tint = HQColors.tint
     Box(Modifier.fillMaxWidth()) {
-        ThinkingDriveFill(drive, index / top, still, Modifier.matchParentSize())
+        ThinkingDriveFill(drive, index / top, still, sky.pulse, Modifier.matchParentSize())
         Slider(
             value = index,
             onValueChange = { v ->
@@ -298,11 +306,24 @@ fun ThinkingSlider(effort: String, onPick: (String) -> Unit) {
             valueRange = 0f..top,
             steps = ThinkingLevels.stops.size - 2,
             onValueChangeFinished = { onPick(ThinkingLevels.stops[index.roundToInt()]) },
-            thumb = { Box(Modifier.size(30.dp).clip(CircleShape).background(HQColors.tint).border(2.5.dp, Color.White, CircleShape)) },
-            colors = SliderDefaults.colors(
-                activeTrackColor = if (drive == net.sitekings.hermeshq.settings.ThinkingDrive.CALM) HQColors.tint else Color.Transparent,
-                thumbColor = Color.White,
-            ),
+            interactionSource = interaction,
+            thumb = {
+                val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+                androidx.compose.foundation.Canvas(Modifier.size(32.dp).onGloballyPositioned {
+                    sky.knob = it.positionInWindow() + androidx.compose.ui.geometry.Offset(it.size.width / 2f, it.size.height / 2f)
+                    sky.direction = if (rtl) -1f else 1f
+                }) {
+                    val energy = if (still) 0f else sky.pulse.strength
+                    val heat = energy * index / top
+                    val radius = 15.dp.toPx() + energy * (1f + sky.pulse.flare) * 1.5.dp.toPx()
+                    val ink = if (drive == ThinkingDrive.AFTERBURNER) driveFlame(tint, heat) else androidx.compose.ui.graphics.lerp(tint, Color(0xFFC9F4FF), heat)
+                    drawCircle(if (calm) Color.White else Color(0xFF110F1C), radius)
+                    drawCircle(ink, radius - 2.5.dp.toPx())
+                }
+            },
+            colors = if (calm) SliderDefaults.colors(activeTrackColor = tint) else SliderDefaults.colors(
+                activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent,
+                activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
             modifier = Modifier.semantics { contentDescription = "Thinking" },
         )
     }
