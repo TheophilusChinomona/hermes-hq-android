@@ -8,8 +8,10 @@ version section, then run `tools/publish-update.sh`.
 
 ## [Unreleased]
 
-- Compare light and dark themes, preview app and chat wallpapers separately, browse icons and drag tabs into order.
+## [0.4.28] - 2026-12-15
 
+### Changed
+- Compare light and dark themes, preview app and chat wallpapers separately, browse icons and drag tabs into order.
 - Settings, Appearance and Chat use inset cards, illustrated rows and selectable reply previews.
 - Find Android notification channels, sound previews and device permissions in grouped cards, and open Status & Maintenance from either gateway entry point.
 - Organise More into smaller groups, switch gateways from its header and open Edit Tabs directly beside search.
