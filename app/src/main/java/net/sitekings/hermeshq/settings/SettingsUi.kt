@@ -59,13 +59,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
+import net.sitekings.hermeshq.ui.pageColour
 
 /** A settings page: a top bar with Back (small title, as iOS pushed pages), then a grouped list. */
+@Composable
+internal fun DirectoryPage(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalDirectory provides true) {
+        SettingsPage(title, onBack, actions, content)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsPage(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) {
     // The iOS page header: a round glass Back, the title centred, any actions on the right.
-    Column(Modifier.fillMaxSize().background(SettingsColors.page)) {
+    Column(if (LocalDirectory.current) Modifier.fillMaxSize().pageColour(SettingsColors.page) else Modifier.fillMaxSize().background(SettingsColors.page)) {
         Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp).heightIn(min = 48.dp)) {
             Box(Modifier.align(Alignment.CenterStart)) {
                 net.sitekings.hermeshq.ui.kit.GlassCircleButton(
@@ -90,7 +98,8 @@ fun SectionHeader(text: String) {
     // iOS 26 grouped lists: the header in sentence case, semibold and grey, over the card's inset.
     Text(
         text, style = HQType.headline, color = HQColors.label2,
-        modifier = Modifier.fillMaxWidth().padding(start = 36.dp, end = 32.dp, top = 22.dp, bottom = 8.dp),
+        modifier = if (LocalDirectory.current) Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            else Modifier.fillMaxWidth().padding(start = 36.dp, end = 32.dp, top = 22.dp, bottom = 8.dp),
     )
 }
 
@@ -98,7 +107,8 @@ fun SectionHeader(text: String) {
 fun SectionFooter(text: String) {
     Text(
         text, style = HQType.footnote, color = HQColors.label2,
-        modifier = Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 6.dp, bottom = 4.dp),
+        modifier = if (LocalDirectory.current) Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            else Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 6.dp, bottom = 4.dp),
     )
 }
 
@@ -106,7 +116,7 @@ fun SectionFooter(text: String) {
 data class RowIcon(val icon: ImageVector, val tile: Color? = null)
 
 @Composable
-private fun RowIconView(icon: RowIcon) {
+internal fun RowIconView(icon: RowIcon) {
     if (icon.tile != null) {
         Box(Modifier.size(29.dp).clip(RoundedCornerShape(7.dp)).background(icon.tile), Alignment.Center) {
             Icon(icon.icon, null, tint = Color.White, modifier = Modifier.size(19.dp))
@@ -133,21 +143,23 @@ fun NavRow(
     title: String, value: String? = null, help: String? = null, enabled: Boolean = true, icon: RowIcon? = null,
     valueColor: Color? = null, chevron: Boolean = true, badge: Int? = null, onClick: () -> Unit,
 ) {
+    val directory = LocalDirectory.current
     Row(
-        Modifier.fillMaxWidth().rowFrame().heightIn(min = 44.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.fillMaxWidth().rowFrame().heightIn(min = if (directory) 55.dp else 44.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon?.let { RowIconView(it) }
         Column(Modifier.weight(1f)) {
-            Text(title, style = HQType.body, color = if (enabled) HQColors.label else HQColors.label3,
-                maxLines = if (value != null) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+            Text(title, style = if (LocalDirectory.current) HQType.subheadline else HQType.body, color = if (enabled) HQColors.label else HQColors.label3,
+                maxLines = if (value != null && !directory) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
             help?.let { Text(it, style = HQType.footnote, color = HQColors.label2) }
         }
         value?.let {
-            Spacer(Modifier.width(16.dp))
-            Text(it, style = HQType.body, color = valueColor ?: HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.widthIn(max = 180.dp))
+            Spacer(Modifier.width(if (directory) 8.dp else 16.dp))
+            Text(it, style = if (directory) HQType.footnote else HQType.body, color = valueColor ?: HQColors.label2,
+                maxLines = if (directory) 2 else 1, overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.widthIn(max = if (directory) 136.dp else 180.dp))
         }
         if (badge != null && badge > 0) {
             Spacer(Modifier.width(10.dp))
@@ -174,7 +186,7 @@ fun SwitchRow(title: String, checked: Boolean, help: String? = null, enabled: Bo
     ) {
         icon?.let { RowIconView(it) }
         Column(Modifier.weight(1f)) {
-            Text(title, style = HQType.body, color = if (enabled) HQColors.label else HQColors.label3)
+            Text(title, style = if (LocalDirectory.current) HQType.subheadline else HQType.body, color = if (enabled) HQColors.label else HQColors.label3)
             help?.let { Text(it, style = HQType.footnote, color = HQColors.label2) }
         }
         Spacer(Modifier.width(16.dp))
@@ -206,6 +218,8 @@ fun ActionRow(title: String, destructive: Boolean = false, enabled: Boolean = tr
         icon?.let { RowIconView(it) }
         Text(
             title, style = HQType.body,
+            modifier = if (LocalDirectory.current && destructive) Modifier.fillMaxWidth() else Modifier,
+            textAlign = if (LocalDirectory.current && destructive) androidx.compose.ui.text.style.TextAlign.Center else null,
             color = when { !enabled -> HQColors.label3; destructive -> HQColors.red; else -> HQColors.tint },
         )
     }
@@ -214,14 +228,15 @@ fun ActionRow(title: String, destructive: Boolean = false, enabled: Boolean = tr
 
 /** A radio row inside a page (a choice made in place): iOS's title with a tinted checkmark on the chosen row. */
 @Composable
-fun RadioRow(title: String, selected: Boolean, help: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
+fun RadioRow(title: String, selected: Boolean, help: String? = null, enabled: Boolean = true, icon: RowIcon? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+            .padding(horizontal = 16.dp, vertical = if (icon == null) 10.dp else 15.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.let { RowIconView(it) }
         Column(Modifier.weight(1f)) {
-            Text(title, style = HQType.body, color = if (enabled) HQColors.label else HQColors.label3)
+            Text(title, style = if (LocalDirectory.current) HQType.subheadline else HQType.body, color = if (enabled) HQColors.label else HQColors.label3)
             help?.let { Text(it, style = HQType.footnote, color = HQColors.label2) }
         }
         if (selected) Icon(

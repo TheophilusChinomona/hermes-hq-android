@@ -5,7 +5,15 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -92,20 +100,20 @@ fun AppIconPage(onBack: () -> Unit) {
     val context = LocalContext.current
     var worn by remember { mutableStateOf(AppIcons.worn(context)) }
     var failed by remember { mutableStateOf(false) }
-    SettingsPage("App Icon", onBack) {
+    DirectoryPage("App Icon", onBack) {
         group("icons", footer = if (failed) "Couldn’t change the icon. Try again." else "Your Home screen shows the new icon in a moment. Some launchers take a little longer.") {
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                AppIcons.all.chunked(4).forEach { row ->
+                AppIcons.all.chunked(3).forEach { row ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                         row.forEach { c ->
-                            IconCell(c, c == worn) {
+                            IconCell(c, c == worn, Modifier.weight(1f)) {
                                 if (c != worn) {
                                     failed = !AppIcons.wear(context, c)
                                     if (!failed) worn = c
                                 }
                             }
                         }
-                        repeat(4 - row.size) { Spacer(Modifier.width(72.dp)) }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -114,10 +122,13 @@ fun AppIconPage(onBack: () -> Unit) {
 }
 
 @Composable
-private fun IconCell(c: AppIconChoice, selected: Boolean, onClick: () -> Unit) {
-    Column(Modifier.width(72.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        val ring = if (selected) Modifier.border(3.dp, HQColors.tint, RoundedCornerShape(17.dp)).padding(5.dp) else Modifier.padding(5.dp)
-        Image(painterResource(c.preview), c.title, ring.size(64.dp).clip(RoundedCornerShape(13.dp)))
+private fun IconCell(c: AppIconChoice, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+            Image(painterResource(c.preview), null, Modifier.matchParentSize().padding(5.dp).clip(RoundedCornerShape(20.dp)))
+            if (selected) Icon(Icons.Rounded.Check, null, tint = SettingsColors.card, modifier = Modifier.align(Alignment.BottomEnd)
+                .size(24.dp).background(HQColors.tint, CircleShape).border(2.dp, SettingsColors.card, CircleShape).padding(4.dp))
+        }
         Spacer(Modifier.height(4.dp))
         Text(c.title, style = HQType.caption1, color = if (selected) HQColors.label else HQColors.label2, maxLines = 2, textAlign = TextAlign.Center)
     }

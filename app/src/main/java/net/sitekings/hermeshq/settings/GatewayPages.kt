@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +51,18 @@ import net.sitekings.hermeshq.ui.kit.HQType
 fun GatewayPage(model: AppModel, onBack: () -> Unit) {
     val accounts by model.accounts.collectAsState()
     val current = model.connection?.http?.account
+    var child by remember(current?.key) { mutableStateOf<String?>(null) }
+    val backToGateway = { child = null }
+    val backToStatus = { child = "command-center" }
+    when (child) {
+        "command-center" -> return net.sitekings.hermeshq.ui.more.StatusScreen(model, backToGateway) { child = it }
+        "command-center.logs" -> return net.sitekings.hermeshq.ui.more.RecentLogsScreen(model, backToStatus)
+        "messaging" -> return net.sitekings.hermeshq.ui.more.MessagingScreen(model, backToStatus)
+        "notifications" -> {
+            androidx.activity.compose.BackHandler(onBack = backToGateway)
+            return NotificationsPage(model, backToGateway)
+        }
+    }
     var rename by remember { mutableStateOf<GatewayAccount?>(null) }
     var remove by remember { mutableStateOf<GatewayAccount?>(null) }
     var switchTo by remember { mutableStateOf<GatewayAccount?>(null) }
@@ -72,7 +88,7 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
         )
     }
 
-    SettingsPage(title, onBack) {
+    DirectoryPage(title, onBack) {
         group(
             "gateways", header = "Gateways",
             footer = if (accounts.size > 1) {
@@ -100,8 +116,8 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
                     if (inUse) Icon(Icons.Rounded.Check, "In use", tint = HQColors.tint, modifier = Modifier.padding(end = 16.dp))
                 }
             }
-            ActionRow("Add Gateway…") { model.addGateway() }
-            ActionRow(net.sitekings.hermeshq.cloud.CloudCopy.MENU_TITLE) { net.sitekings.hermeshq.cloud.GatewaySheets.openCloud() }
+            ActionRow("Add Gateway…", icon = RowIcon(Icons.Rounded.Add)) { model.addGateway() }
+            ActionRow(net.sitekings.hermeshq.cloud.CloudCopy.MENU_TITLE, icon = RowIcon(Icons.Rounded.CloudQueue)) { net.sitekings.hermeshq.cloud.GatewaySheets.openCloud() }
         }
         // [all-gateways] iOS GatewayPageView: the merged Bots list, offered once two or more gateways are saved.
         if (net.sitekings.hermeshq.gateways.AllGatewaysMode.canEnable(accounts)) {
@@ -121,6 +137,10 @@ fun GatewayPage(model: AppModel, onBack: () -> Unit) {
                 if (net.sitekings.hermeshq.cloud.CloudCopy.isCloud(current.url)) {
                     ActionRow(net.sitekings.hermeshq.cloud.CloudCopy.MANAGE_AGENT) { net.sitekings.hermeshq.cloud.GatewaySheets.openCloud(current.url) }
                 }
+            }
+            group("system", dividerStart = ICON_DIVIDER) {
+                NavRow("Status & Maintenance", icon = RowIcon(Icons.Rounded.Speed, Tiles.indigo)) { child = "command-center" }
+                NavRow("Notifications", icon = RowIcon(Icons.Rounded.NotificationsActive, Tiles.red)) { child = "notifications" }
             }
             accounts.filter { it.key != current.key }.takeIf { it.isNotEmpty() }?.let { others ->
                 group("remove", footer = "Remove a gateway you no longer use. Its sign-in and chats leave this phone.") {

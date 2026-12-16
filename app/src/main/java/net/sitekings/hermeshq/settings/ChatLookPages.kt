@@ -26,6 +26,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.FlashAuto
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Help
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Photo
+import androidx.compose.material.icons.rounded.QuestionAnswer
+import androidx.compose.material.icons.rounded.RemoveCircle
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SubdirectoryArrowRight
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -53,7 +67,13 @@ import kotlinx.coroutines.withContext
 import net.sitekings.hermeshq.ui.LocalHQDark
 import net.sitekings.hermeshq.ui.chat.BackdropPicture
 import net.sitekings.hermeshq.ui.chat.solid
-import net.sitekings.hermeshq.ui.kit.BubbleShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import net.sitekings.hermeshq.ui.kit.HQSegments
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
 
@@ -74,10 +94,10 @@ internal fun rememberChatsAppearanceUi(open: (SettingsRoute) -> Unit): ChatsAppe
     val summary = (if (chat.sameAsApp) app.source else chat.source)?.title ?: "None"
     return ChatsAppearanceUi(
         rows = {
-            group("chats", header = "Chats", footer = "Thinking Bar is the look and feel of the Thinking slider in a chat’s model card.") {
-                NavRow("Chat Bubbles", style.label) { open(SettingsRoute.ChatBubbles) }
-                NavRow("Backgrounds", summary) { open(SettingsRoute.Backgrounds) }
-                NavRow("Thinking Bar", drive.label) { picking = true }
+            group("chats", header = "Chats", dividerStart = ICON_DIVIDER, footer = "Thinking Bar is the look and feel of the Thinking slider in a chat’s model card.") {
+                NavRow("Chat Bubbles", style.label, icon = RowIcon(Icons.Rounded.Forum, Tiles.green)) { open(SettingsRoute.ChatBubbles) }
+                NavRow("Backgrounds", summary, icon = RowIcon(Icons.Rounded.Photo, Tiles.cyan)) { open(SettingsRoute.Backgrounds) }
+                NavRow("Thinking Bar", drive.label, icon = RowIcon(Icons.Rounded.Tune, Tiles.indigo)) { picking = true }
             }
         },
         dialogs = {
@@ -95,6 +115,9 @@ internal class ChatBehaviourUi(val rows: LazyListScope.() -> Unit, val dialogs: 
 @Composable
 internal fun rememberChatBehaviourUi(): ChatBehaviourUi {
     val look = ChatLookPrefs.get(LocalContext.current)
+    val prefs = AppPrefs.get(LocalContext.current)
+    val browser by prefs.fileBrowser.collectAsState()
+    val strip by prefs.sessionStrip.collectAsState()
     val composer by look.composerStyle.collectAsState()
     val links by look.linkBrowser.collectAsState()
     val swipe by look.chatSwipeLeft.collectAsState()
@@ -103,21 +126,36 @@ internal fun rememberChatBehaviourUi(): ChatBehaviourUi {
     var pick by remember { mutableStateOf<String?>(null) }
     return ChatBehaviourUi(
         rows = {
-            group("toolbar", header = "Toolbar & Navigation", footer = "Web links open in this browser. Pages and files your bots make always open in the app.") {
-                NavRow("Message Bar", composer.label) { pick = "composer" }
-                NavRow("Open Links In", links.label) { pick = "links" }
+            group("toolbar", header = "Toolbar & Navigation", dividerStart = ICON_DIVIDER) {
+                NavRow("Message Bar", composer.label, icon = RowIcon(Icons.Rounded.ChatBubble, Tiles.gray)) { pick = "composer" }
+                SwitchRow("Files Button in Chats", browser, icon = RowIcon(Icons.Rounded.Folder, Tiles.blue)) { prefs.setFileBrowser(it) }
+                SwitchRow("Other Chats at the Top", strip, icon = RowIcon(Icons.Rounded.Layers, Tiles.indigo)) { prefs.setSessionStrip(it) }
+                NavRow("Open Links In", links.label, icon = RowIcon(Icons.Rounded.Explore, Tiles.cyan)) { pick = "links" }
             }
-            group("swipe", header = "Swipe Left in a Bot’s Chat", footer = "Swiping in from the right edge of a bot’s chat opens this. So does a tap on the small tab at that edge.") {
-                ChatSwipeLeft.entries.forEach { c -> RadioRow(c.label, swipe == c, help = c.subtitle) { look.setChatSwipeLeft(c) } }
+            group("swipe", header = "Swipe Left in a Bot’s Chat", dividerStart = ICON_DIVIDER,
+                footer = "Swipe in from the right edge of a bot’s chat or tap the small tab at that edge.") {
+                ChatSwipeLeft.entries.forEach { c ->
+                    val icon = when (c) {
+                        ChatSwipeLeft.CHATS -> RowIcon(Icons.Rounded.QuestionAnswer, Tiles.green)
+                        ChatSwipeLeft.SIDE_QUESTION -> RowIcon(Icons.Rounded.Help, Tiles.indigo)
+                        ChatSwipeLeft.THREADS -> RowIcon(Icons.Rounded.SubdirectoryArrowRight, Tiles.orange)
+                        ChatSwipeLeft.OFF -> RowIcon(Icons.Rounded.RemoveCircle, Tiles.gray)
+                    }
+                    RadioRow(c.label, swipe == c, help = c.subtitle, icon = icon) { look.setChatSwipeLeft(c) }
+                }
             }
-            group("sendWhileBusy", header = "Send While Replying", footer = SendWhileBusy.NOTE) {
-                SendWhileBusy.entries.forEach { m -> RadioRow(m.label, send == m, help = m.detail) { look.setSendWhileBusy(m) } }
+            group("camera", header = "Camera", footer = "When off, the camera always opens with flash on Auto. This setting applies only to this device. Android’s camera app keeps its own flash setting.") {
+                SwitchRow("Remember Flash Setting", flash, icon = RowIcon(Icons.Rounded.FlashAuto, Tiles.gray)) { look.setRememberFlash(it) }
             }
-            group(
-                "camera", header = "Camera",
-                footer = "When off, the camera always opens with flash on Auto. This setting applies only to this device. Android’s camera app keeps its own flash setting.",
-            ) {
-                SwitchRow("Remember Flash Setting", flash) { look.setRememberFlash(it) }
+            group("sendWhileBusy", header = "Send While Replying", dividerStart = ICON_DIVIDER, footer = SendWhileBusy.NOTE) {
+                SendWhileBusy.entries.forEach { m ->
+                    val icon = when (m) {
+                        SendWhileBusy.AUTO -> RowIcon(Icons.Rounded.AutoAwesome, Tiles.purple)
+                        SendWhileBusy.STEER -> RowIcon(Icons.Rounded.SubdirectoryArrowRight, Tiles.orange)
+                        SendWhileBusy.QUEUE -> RowIcon(Icons.Rounded.Schedule, Tiles.indigo)
+                    }
+                    RadioRow(m.label, send == m, help = m.detail, icon = icon) { look.setSendWhileBusy(m) }
+                }
             }
         },
         dialogs = {
@@ -151,7 +189,7 @@ internal fun ChatBubblesPage(onBack: () -> Unit) {
     val dark = LocalHQDark.current
     var custom by remember { mutableStateOf(false) }
     val hasBackground = ChatLookPrefs.chatShows(chat, app) != null
-    SettingsPage("Chat Bubbles", onBack) {
+    DirectoryPage("Chat Bubbles", onBack) {
         group("corners", footer = "How round the corners of messages in chats are. 18 dp is the standard. Only on this device.") {
             var value by remember(corners) { mutableFloatStateOf(corners.toFloat()) }
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -159,7 +197,7 @@ internal fun ChatBubblesPage(onBack: () -> Unit) {
                     Text("Corners", style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
                     Text("${value.toInt()} dp", style = HQType.body, color = HQColors.label2)
                 }
-                BubblePreview(value.toInt(), colour.argb(dark))
+                WallpaperPreview(ChatLookPrefs.chatShows(chat, app), false, value.toInt())
                 Slider(
                     value = value, onValueChange = { value = it }, valueRange = ChatLookPrefs.CORNER_RANGE.first.toFloat()..ChatLookPrefs.CORNER_RANGE.last.toFloat(),
                     steps = ChatLookPrefs.CORNER_RANGE.last - 1, onValueChangeFinished = { look.setBubbleCorners(value.toInt()) },
@@ -171,7 +209,7 @@ internal fun ChatBubblesPage(onBack: () -> Unit) {
         }
         group(
             "style", header = "Style",
-            footer = if (style == BubbleStyle.TINTED && !hasBackground) "Tinted takes its colors from your Chat Background. Choose one in Appearance › Backgrounds; until then, messages are solid." else style.line,
+            footer = if (!hasBackground && (style == BubbleStyle.TINTED || style == BubbleStyle.CARD)) "Choose a Chat Background in Appearance › Backgrounds to see the wallpaper tint." else style.line,
         ) {
             BubbleStyle.entries.forEach { s -> RadioRow(s.label, style == s) { look.setBubbleStyle(s) } }
         }
@@ -189,22 +227,6 @@ internal fun ChatBubblesPage(onBack: () -> Unit) {
         }
     }
     if (custom) HexColourDialog((colour as? MessageColour.Custom)?.rgb, onSave = { look.setMessageColour(MessageColour.Custom(it)); custom = false }) { custom = false }
-}
-
-@Composable
-private fun BubblePreview(corners: Int, mine: Long?) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(
-            Modifier.clip(BubbleShape(false, true, corners.dp)).background(net.sitekings.hermeshq.ui.LocalChatColors.current.botBubble)
-                .padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
-        ) { Text("How does this look?", style = HQType.subheadline, color = HQColors.label) }
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Box(
-                Modifier.clip(BubbleShape(true, true, corners.dp)).background(mine?.let { Color(it) } ?: net.sitekings.hermeshq.ui.LocalChatColors.current.userBubble)
-                    .padding(start = 14.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
-            ) { Text("Just right.", style = HQType.subheadline, color = Color.White) }
-        }
-    }
 }
 
 /** The nine named colours as round swatches; the chosen one ticked. */
@@ -248,7 +270,8 @@ internal fun BackgroundsPage(onBack: () -> Unit) {
     val app by look.appBackdrop.collectAsState()
     val scope = rememberCoroutineScope()
     var colourFor by remember { mutableStateOf<Boolean?>(null) }
-    var photoFor by remember { mutableStateOf(false) }
+    var photoFor by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
@@ -257,15 +280,46 @@ internal fun BackgroundsPage(onBack: () -> Unit) {
             if (name != null) look.setBackdropSource(toApp, BackdropSource.Photo(name)) else failure = "Couldn’t use that photo."
         }
     }
-    SettingsPage("Backgrounds", onBack) {
-        group("chat", header = "Chat Background", footer = failure ?: "Behind your chats, under the message bar. Dim lays the page’s color over it so words stay readable.") {
-            SwitchRow("Use App Background", chat.sameAsApp) { look.setChatsUseAppBackground(it) }
-            if (!chat.sameAsApp) BackdropChooser(chat.source, onPick = { look.setBackdropSource(false, it) }, onColour = { colourFor = false }) { photoFor = false; picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            DimAndBlur(chat, onDim = { look.setBackdropDim(false, it) }) { look.setBackdropBlur(false, it) }
+    val toApp = editing
+    if (toApp == null) {
+        DirectoryPage("Backgrounds", onBack) {
+            group("backgrounds", footer = "Choose a picture for the app and one for chats, or use the same picture for both. Photos stay on this device.") {
+                WallpaperRow("App Background", app.copy(sameAsApp = true), app.source?.title ?: "None") { editing = true }
+                WallpaperRow("Chat Background", ChatLookPrefs.chatShows(chat, app), if (chat.sameAsApp) "Same as App" else chat.source?.title ?: "None") { editing = false }
+            }
         }
-        group("app", header = "App Background", footer = "Chats show it while Use App Background is on. Only on this device; photos are never sent.") {
-            BackdropChooser(app.source, onPick = { look.setBackdropSource(true, it) }, onColour = { colourFor = true }) { photoFor = true; picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            DimAndBlur(app, onDim = { look.setBackdropDim(true, it) }) { look.setBackdropBlur(true, it) }
+        return
+    }
+    val close = { editing = null; failure = null }
+    BackHandler(onBack = close)
+    val b = if (toApp) app else chat
+    val shown = if (toApp) app.copy(sameAsApp = true) else ChatLookPrefs.chatShows(chat, app)
+    val cards by look.cards.collectAsState()
+    var dim by remember(toApp, b.dim) { mutableFloatStateOf(b.dim.toFloat()) }
+    DirectoryPage(if (toApp) "App Background" else "Chat Background", close) {
+        item { Box(Modifier.padding(12.dp)) { WallpaperPreview(shown?.copy(dim = dim.toInt()), toApp) } }
+        if (shown?.source != null) group("adjust") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Wash", style = HQType.subheadline, color = HQColors.label)
+                Slider(value = dim, onValueChange = { dim = it }, valueRange = 0f..Backdrop.DIM_RANGE.last.toFloat(),
+                    onValueChangeFinished = { look.setBackdropDim(toApp, dim.toInt()) },
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp).semantics { contentDescription = "Wash" })
+                Text("${dim.toInt()}%", style = HQType.footnote, color = HQColors.label2)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 31 && !shown.source.isSolid) SwitchRow("Blur", b.blur) { look.setBackdropBlur(toApp, it) }
+            if (toApp) Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Text("Cards", style = HQType.subheadline, color = HQColors.label, modifier = Modifier.padding(bottom = 6.dp))
+                HQSegments(WallpaperCards.entries.map { it.label }, cards.ordinal, { look.setCards(WallpaperCards.entries[it]) }, Modifier.fillMaxWidth())
+            }
+        }
+        if (!toApp) group("link", footer = "Chats can use the app picture with their own wash and blur.") {
+            SwitchRow("Use App Background", chat.sameAsApp) { look.setChatsUseAppBackground(it) }
+        }
+        if (toApp || !chat.sameAsApp) group("picker", footer = failure) {
+            BackdropChooser(b.source, onPick = { failure = null; look.setBackdropSource(toApp, it) }, onColour = { colourFor = toApp }) {
+                photoFor = toApp
+                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
         }
     }
     colourFor?.let { toApp ->
@@ -277,45 +331,34 @@ internal fun BackgroundsPage(onBack: () -> Unit) {
 @Composable
 private fun BackdropChooser(current: BackdropSource?, onPick: (BackdropSource?) -> Unit, onColour: () -> Unit, onPhoto: () -> Unit) {
     val dark = LocalHQDark.current
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BackdropTile("None", current == null, { onPick(null) }) { Box(Modifier.matchParentSize().background(HQColors.fill3)) }
-        BackdropPreset.entries.forEach { p ->
-            BackdropTile(p.label, (current as? BackdropSource.Preset)?.preset == p, { onPick(BackdropSource.Preset(p)) }) {
-                if (p.solid) Box(Modifier.matchParentSize().background(Color(solid(p, dark)))) else BackdropPicture(p, dark, Modifier.matchParentSize())
+    val preset = (current as? BackdropSource.Preset)?.preset
+    val tabs = listOf("Classic", "Solids", "Illustrated")
+    var tab by rememberSaveable { mutableStateOf(when { preset?.illustrated == true -> 2; current?.isSolid == true -> 1; else -> 0 }) }
+    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+        HQSegments(tabs, tab, { tab = it }, Modifier.fillMaxWidth())
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+            val columns = (maxWidth / 80.dp).toInt().coerceIn(2, 4)
+            val width = (maxWidth - 10.dp * (columns - 1)) / columns - 1.dp
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val choices = BackdropPreset.entries.filter { when (tab) { 1 -> it.solid; 2 -> it.illustrated; else -> !it.solid && !it.illustrated } }
+                for (p in choices) {
+                    val selected = p == preset
+                    val shape = RoundedCornerShape(12.dp)
+                    Column(Modifier.width(width).selectable(selected, role = Role.RadioButton) { onPick(BackdropSource.Preset(p)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(0.6f).border(if (selected) 2.5.dp else 0.5.dp,
+                            if (selected) HQColors.tint else HQColors.separator, shape).padding(4.dp).clip(RoundedCornerShape(9.dp))) {
+                            if (p.solid) Box(Modifier.matchParentSize().background(Color(solid(p, dark)))) else BackdropPicture(p, dark, Modifier.matchParentSize())
+                            if (selected) Icon(Icons.Rounded.Check, null, tint = HQColors.label, modifier = Modifier.align(Alignment.BottomEnd).background(SettingsColors.card, CircleShape).size(20.dp))
+                        }
+                        Text(p.label, style = HQType.caption1, color = HQColors.label2, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
             }
         }
     }
+    RadioRow("None", current == null) { onPick(null) }
     NavRow("Photo…", if (current is BackdropSource.Photo) "Chosen" else null) { onPhoto() }
     NavRow("Color…", (current as? BackdropSource.Colour)?.let { MessageColour.hex(it.rgb) }) { onColour() }
-}
-
-@Composable
-private fun BackdropTile(label: String, selected: Boolean, onClick: () -> Unit, picture: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
-    Column(Modifier.width(58.dp).clickable(onClick = onClick).semantics { contentDescription = label }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(width = 52.dp, height = 76.dp).clip(RoundedCornerShape(10.dp))
-                .border(if (selected) 2.5.dp else 0.5.dp, if (selected) HQColors.tint else HQColors.separator, RoundedCornerShape(10.dp)),
-        ) { picture() }
-        Text(label, style = HQType.caption2, color = HQColors.label2, maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.dp))
-    }
-}
-
-@Composable
-private fun DimAndBlur(b: Backdrop, onDim: (Int) -> Unit, onBlur: (Boolean) -> Unit) {
-    var dim by remember(b.dim) { mutableFloatStateOf(b.dim.toFloat()) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Dim", style = HQType.body, color = HQColors.label, modifier = Modifier.weight(1f))
-            Text("${dim.toInt()}%", style = HQType.body, color = HQColors.label2)
-        }
-        Slider(
-            value = dim, onValueChange = { dim = it }, valueRange = Backdrop.DIM_RANGE.first.toFloat()..Backdrop.DIM_RANGE.last.toFloat(),
-            onValueChangeFinished = { onDim(dim.toInt()) },
-            colors = SliderDefaults.colors(activeTrackColor = HQColors.tint, thumbColor = Color.White),
-            modifier = Modifier.height(36.dp).semantics { contentDescription = "Dim" },
-        )
-    }
-    SwitchRow("Blur", b.blur, help = if (android.os.Build.VERSION.SDK_INT < 31) "Needs Android 12 or later." else null) { onBlur(it) }
 }
 
 /** A chosen photo kept as one JPEG, at most 2560 px on its long side, with no metadata (re-encoded). */

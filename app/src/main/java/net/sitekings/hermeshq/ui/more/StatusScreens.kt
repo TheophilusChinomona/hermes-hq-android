@@ -40,6 +40,7 @@ import net.sitekings.hermeshq.ui.kit.GlassCircleButton
 import net.sitekings.hermeshq.ui.kit.HQMenu
 import net.sitekings.hermeshq.ui.kit.HQMenuItem
 import net.sitekings.hermeshq.ui.kit.tap
+import net.sitekings.hermeshq.settings.directoryPanel
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -170,7 +171,7 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = TabBarClearance)) {
                 // Owner's screenshot (upstream `CommandCenterSystem`): Version, Messaging with its dot, Active Sessions.
                 item {
-                    MoreGroup(header = "Status") {
+                    StatusGroup(header = "Status") {
                         StatusFact("Version", r.versionWords)
                         RowDivider(16)
                         StatusFact("Messaging", r.gatewayWords, dot = r.gatewayRunning?.let { if (it) SysColors.green(LocalHQDark.current) else HQColors.red })
@@ -179,11 +180,15 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
                     }
                 }
                 if (r.platforms.isNotEmpty()) item {
-                    MoreGroup(header = "Messaging Platforms", footer = "For the whole gateway, all bots together. Each bot’s apps are set up in Messaging.") {
+                    StatusGroup(header = "Messaging Platforms", footer = "For the whole gateway, all bots together. Each bot’s apps are set up in Messaging.") {
                         r.platforms.forEachIndexed { i, p ->
                             if (i > 0) RowDivider(16)
-                            FactRow(p.name, p.errorMessage ?: p.words, valueColor = when { p.isDown -> HQColors.red; p.isUp -> SysColors.green(LocalHQDark.current); else -> HQColors.label2 },
-                                onClick = if (p.isDown || !p.isUp) ({ open("messaging") }) else null)
+                            if (p.isUp && !p.isDown && p.errorMessage == null) {
+                                StatusFact(p.name, p.words, SysColors.green(LocalHQDark.current))
+                            } else {
+                                FactRow(p.name, p.errorMessage ?: p.words, valueColor = if (p.isDown) HQColors.red else HQColors.label2,
+                                    onClick = { open("messaging") })
+                            }
                         }
                     }
                 }
@@ -195,7 +200,7 @@ fun StatusScreen(model: AppModel, onBack: () -> Unit, open: (String) -> Unit) {
                         u?.message?.takeIf { (!u.canUpdateNow || !r.canUpdateHermes) && u.behind != 0 },
                         "Run a health check, security audit, or backup on ${MoreWire.hostPhrase}. Nothing is sent anywhere else.",
                     ).joinToString("\n")
-                    MoreGroup(header = "Maintenance", footer = footer) {
+                    StatusGroup(header = "Maintenance", footer = footer) {
                         MaintenanceRow(MaintenanceAction.RESTART.title, Icons.Rounded.Refresh, busy = running == MaintenanceAction.RESTART, enabled = running == null) {
                             confirm = MaintenanceAction.RESTART
                         }
@@ -313,11 +318,20 @@ internal fun updateBusyWords(w: HermesActiveWork): String {
 
 /** A Status row: its label, and at the far right its value (after a coloured dot for Messaging). */
 @Composable
+private fun StatusGroup(header: String, footer: String? = null, content: @Composable () -> Unit) {
+    Column(Modifier.directoryPanel()) {
+        Text(header, style = HQType.headline, color = HQColors.label2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        content()
+        if (footer != null) Text(footer, style = HQType.footnote, color = HQColors.label2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    }
+}
+
+@Composable
 private fun StatusFact(label: String, value: String, dot: Color? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = HQType.body, color = HQColors.label, maxLines = 1, modifier = Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = HQType.subheadline, color = HQColors.label, modifier = Modifier.weight(1f))
         dot?.let { Box(Modifier.padding(start = 12.dp, end = 8.dp).size(9.dp).clip(CircleShape).background(it)) }
-        Text(value, style = HQType.body, color = HQColors.label2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (dot == null) 12.dp else 0.dp))
+        Text(value, style = HQType.subheadline, color = HQColors.label2, modifier = Modifier.padding(start = if (dot == null) 12.dp else 0.dp))
     }
 }
 

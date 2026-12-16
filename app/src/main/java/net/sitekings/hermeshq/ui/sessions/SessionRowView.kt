@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -249,7 +251,16 @@ internal fun SwipeRow(item: SessionItem, onToggleRead: () -> Unit, onArchive: ()
             val toEnd = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
             val (color, icon, label) = if (toEnd) Triple(UnreadBlue, if (item.unread) Icons.Rounded.MarkEmailRead else Icons.Rounded.MarkEmailUnread, if (item.unread) "Read" else "Unread")
             else Triple(Color(0xFF8E8E93), if (item.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (item.archived) "Unarchive" else "Archive")
-            Box(Modifier.fillMaxSize().background(color).padding(horizontal = 24.dp), if (toEnd) Alignment.CenterStart else Alignment.CenterEnd) {
+            // Draw only the area revealed by the swipe. Wallpaper rows are transparent at rest.
+            Box(Modifier.fillMaxSize().drawWithContent {
+                val distance = kotlin.math.abs(state.requireOffset()).coerceIn(0f, size.width)
+                if (distance > 0f) {
+                    val left = toEnd == (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr)
+                    clipRect(left = if (left) 0f else size.width - distance, right = if (left) distance else size.width) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+            }.background(color).padding(horizontal = 24.dp), if (toEnd) Alignment.CenterStart else Alignment.CenterEnd) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
                     Text(label, style = HQType.caption1, color = Color.White)

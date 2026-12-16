@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import net.sitekings.hermeshq.ui.LocalHQDark
 import net.sitekings.hermeshq.ui.kit.HQColors
 import net.sitekings.hermeshq.ui.kit.HQType
+import net.sitekings.hermeshq.ui.kit.listSurface
 
 /** The grouped page and its cards (iOS `systemGroupedBackground` / `secondarySystemGroupedBackground`). */
 object SettingsColors {
@@ -93,6 +94,21 @@ fun LazyListScope.groupWithHeader(
     item(key = key) { DividedGroupBody(headerContent, footer, 16.dp, content) }
 }
 
+/** Only the directory, Appearance and Chat put headings and notes inside the panel. */
+internal val LocalDirectory = staticCompositionLocalOf { false }
+
+@Composable
+internal fun Modifier.directoryPanel(): Modifier = padding(horizontal = 10.dp).padding(top = 10.dp)
+    .fillMaxWidth().listSurface(RoundedCornerShape(CARD_CORNER), directoryFill(), 3.dp, panel = true)
+    .padding(6.dp)
+
+@Composable
+private fun directoryFill(): Color = when {
+    net.sitekings.hermeshq.ui.LocalHQSkinned.current -> androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh
+    LocalHQDark.current -> Color(0xFF232733)
+    else -> SettingsColors.card
+}.copy(alpha = 0.94f)
+
 /** [SettingsGroup] with the hairlines drawn between its rows. */
 @Composable
 fun DividedGroup(header: String?, footer: String?, dividerStart: Dp = 16.dp, content: @Composable () -> Unit) =
@@ -100,14 +116,16 @@ fun DividedGroup(header: String?, footer: String?, dividerStart: Dp = 16.dp, con
 
 @Composable
 private fun DividedGroupBody(header: (@Composable () -> Unit)?, footer: String?, dividerStart: Dp, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        if (header != null) header() else androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 18.dp))
+    val directory = LocalDirectory.current
+    Column(if (directory) Modifier.directoryPanel() else Modifier.fillMaxWidth()) {
+        if (header != null) header() else if (!directory) androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 18.dp))
         val separator = HQColors.separator
         val card = SettingsColors.card
         val cuts = remember { ArrayList<Float>() }
         Layout(
             content = { CompositionLocalProvider(LocalInGroup provides true) { content() } },
-            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(CARD_CORNER)).background(card)
+            modifier = (if (directory) Modifier.fillMaxWidth() else Modifier.padding(horizontal = 16.dp)
+                .fillMaxWidth().clip(RoundedCornerShape(CARD_CORNER)).background(card))
                 .drawBehind {
                     val start = dividerStart.toPx()
                     cuts.forEach { y -> drawLine(separator, Offset(start, y), Offset(size.width - 16.dp.toPx(), y), strokeWidth = 0.5.dp.toPx()) }

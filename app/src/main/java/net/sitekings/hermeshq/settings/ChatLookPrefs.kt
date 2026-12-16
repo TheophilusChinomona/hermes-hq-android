@@ -202,13 +202,15 @@ enum class SendWhileBusy(val raw: String, val label: String, val detail: String)
 }
 
 /** A code-drawn background (upstream `BackdropPreset`): the classic washes and the solids, each in Light and Dark. */
-enum class BackdropPreset(val raw: String, val label: String, val solid: Boolean = false) {
+enum class BackdropPreset(val raw: String, val label: String, val solid: Boolean = false, val illustrated: Boolean = false) {
     AURORA("aurora", "Aurora"), SUNSET("sunset", "Sunset"), OCEAN("ocean", "Ocean"), MEADOW("meadow", "Meadow"),
     BLOSSOM("blossom", "Blossom"), DUNES("dunes", "Dunes"), NEBULA("nebula", "Nebula"),
     STONE("solidStone", "Stone", true), GRAPHITE("solidGraphite", "Graphite", true), SLATE("solidSlate", "Slate", true),
     COBALT("solidCobalt", "Cobalt", true), SPRUCE("solidSpruce", "Spruce", true), SAGE("solidSage", "Sage", true),
     SAND("solidSand", "Sand", true), TERRACOTTA("solidTerracotta", "Terracotta", true), ROSEWOOD("solidRosewood", "Rosewood", true),
-    PLUM("solidPlum", "Plum", true);
+    PLUM("solidPlum", "Plum", true),
+    LAKE("posterLake", "Emerald Lake", illustrated = true), VILLAGE("snowyVillage", "Snowy Village", illustrated = true),
+    CITY("cityDusk", "City at Dusk", illustrated = true), HILLS("rollingHills", "Rolling Hills", illustrated = true);
 
     companion object {
         fun from(raw: String?): BackdropPreset? = entries.firstOrNull { it.raw == raw }
@@ -233,6 +235,8 @@ data class Backdrop(val source: BackdropSource?, val dim: Int, val blur: Boolean
     }
 }
 
+enum class WallpaperCards(val label: String) { OFF("Off"), TINTED("Tinted"), GLASS("Glass"), SOLID("Solid") }
+
 /**
  * This phone's chat look and chat behaviour (upstream `ThemeStore`'s bubble keys, `Backdrop`, `ThinkingDrive`,
  * `ComposerStyle`, `LinkBrowserChoice`, `ChatSwipeLeft`, `SendWhileBusy`, `CameraPreferences`, `BotMessageColour`), under
@@ -240,6 +244,13 @@ data class Backdrop(val source: BackdropSource?, val dim: Int, val blur: Boolean
  */
 class ChatLookPrefs internal constructor(private val prefs: SharedPreferences, private val files: File) {
     private fun str(key: String) = prefs.getString(key, null)
+
+    private val _cards = MutableStateFlow(WallpaperCards.entries.firstOrNull { it.name == str("app.cards") } ?: WallpaperCards.SOLID)
+    val cards: StateFlow<WallpaperCards> = _cards
+    fun setCards(mode: WallpaperCards) {
+        prefs.edit().putString("app.cards", mode.name).apply()
+        _cards.value = mode
+    }
     private fun put(key: String, value: String?) = prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
 
     private val _bubbleCorners = MutableStateFlow(clampCorners(prefs.getInt(KEY_BUBBLE_CORNERS, DEFAULT_CORNERS)))
@@ -364,6 +375,7 @@ class ChatLookPrefs internal constructor(private val prefs: SharedPreferences, p
     /** Backup & Reset › Reset App Settings: every choice here back to its default, and the photos removed. */
     fun resetAll() {
         prefs.edit().clear().apply()
+        _cards.value = WallpaperCards.SOLID
         folder(APP).deleteRecursively(); folder(CHAT).deleteRecursively()
         _bubbleCorners.value = DEFAULT_CORNERS; _bubbleStyle.value = BubbleStyle.SOLID; _plainReplies.value = false
         _messageColour.value = MessageColour.Theme; _botColours.value++; reload()

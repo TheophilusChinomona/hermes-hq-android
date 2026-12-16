@@ -126,6 +126,7 @@ class DemoGateway internal constructor(scheduleSeededHero: (Long, () -> Unit) ->
         when {
             path == "/api/status" -> 200 to JsonObject(STATUS + mapOf(
                 "gateway_running" to JsonPrimitive(true), "active_sessions" to JsonPrimitive(s.chats.values.count { it.running }),
+                "gateway_platforms" to JsonObject(mapOf("api_server" to JsonPrimitive("running"), "telegram" to JsonPrimitive("connected"))),
             ))
             // Status & Maintenance: the update check and Recent Logs answer; the actions themselves stay offline-only.
             path == "/api/hermes/update/check" -> 200 to updateCheck()
