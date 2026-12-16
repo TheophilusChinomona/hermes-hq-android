@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -35,13 +37,25 @@ import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Unarchive
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.IntOffset
+import net.sitekings.hermeshq.actions.SessionMenuItem
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -230,44 +244,57 @@ internal fun WorkingRing(size: Dp, modifier: Modifier = Modifier, color: Color =
 /** Screenshots draw still rings (an endless animation never lets a test's clock go idle). */
 val StillRings = androidx.compose.runtime.staticCompositionLocalOf { false }
 
-/**
- * Swipe actions (upstream `SessionsOrganizer`): toward the end, Read/Unread; toward the start, Archive (Unarchive on an
- * archived row). The row springs back; the write shows at once.
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Reveal actions beside the moving row. A swipe alone never mutates a chat. */
 @Composable
-internal fun SwipeRow(item: SessionItem, onToggleRead: () -> Unit, onArchive: () -> Unit, content: @Composable () -> Unit) {
-    val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-        when (v) {
-            SwipeToDismissBoxValue.StartToEnd -> onToggleRead()
-            SwipeToDismissBoxValue.EndToStart -> onArchive()
-            else -> {}
+internal fun SwipeRow(
+    unread: Boolean, pinned: Boolean, archived: Boolean, title: String,
+    onMore: () -> Unit, onAction: (SessionMenuItem) -> Unit, content: @Composable () -> Unit,
+) {
+    var confirm by remember { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds()) {
+        val cell = minOf(72.dp, maxWidth / 3)
+        val unit = with(LocalDensity.current) { cell.toPx() }
+        var drag by remember(unit) { mutableFloatStateOf(0f) }
+        fun perform(action: SessionMenuItem) {
+            drag = 0f
+            if (action == SessionMenuItem.DELETE) confirm = true else onAction(action)
         }
-        false
-    })
-    SwipeToDismissBox(
-        state = state,
-        backgroundContent = {
-            val toEnd = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            val (color, icon, label) = if (toEnd) Triple(UnreadBlue, if (item.unread) Icons.Rounded.MarkEmailRead else Icons.Rounded.MarkEmailUnread, if (item.unread) "Read" else "Unread")
-            else Triple(Color(0xFF8E8E93), if (item.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (item.archived) "Unarchive" else "Archive")
-            // Draw only the area revealed by the swipe. Wallpaper rows are transparent at rest.
-            Box(Modifier.fillMaxSize().drawWithContent {
-                val distance = kotlin.math.abs(state.requireOffset()).coerceIn(0f, size.width)
-                if (distance > 0f) {
-                    val left = toEnd == (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr)
-                    clipRect(left = if (left) 0f else size.width - distance, right = if (left) distance else size.width) {
-                        this@drawWithContent.drawContent()
-                    }
+        Box(Modifier.fillMaxWidth().draggable(
+            state = rememberDraggableState { drag = (drag + it).coerceIn(-3 * unit, 2 * unit) },
+            orientation = Orientation.Horizontal,
+            reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
+            onDragStopped = {
+                drag = when {
+                    drag >= unit -> 2 * unit
+                    drag <= -1.5f * unit -> -3 * unit
+                    else -> 0f
                 }
-            }.background(color).padding(horizontal = 24.dp), if (toEnd) Alignment.CenterStart else Alignment.CenterEnd) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    Text(label, style = HQType.caption1, color = Color.White)
-                }
+            },
+        )) {
+            if (drag > 0) Row(Modifier.align(Alignment.CenterStart).offset { IntOffset((drag - 2 * unit).roundToInt(), 0) }) {
+                SwipeButton(cell, if (unread) "Read" else "Unread", if (unread) Icons.Rounded.MarkEmailRead else Icons.Rounded.MarkEmailUnread, Color(0xFF7466CD)) { perform(SessionMenuItem.UNREAD) }
+                SwipeButton(cell, if (pinned) "Unpin" else "Pin", Icons.Rounded.PushPin, Color(0xFFCC6700)) { perform(SessionMenuItem.PIN) }
             }
-        },
-    ) { content() }
+            if (drag < 0) Row(Modifier.align(Alignment.CenterEnd).offset { IntOffset((drag + 3 * unit).roundToInt(), 0) }) {
+                SwipeButton(cell, "More", Icons.Rounded.MoreHoriz, Color(0xFF60616B)) { drag = 0f; onMore() }
+                SwipeButton(cell, "Delete", Icons.Rounded.Delete, Color(0xFFD52F38)) { perform(SessionMenuItem.DELETE) }
+                SwipeButton(cell, if (archived) "Unarchive" else "Archive", if (archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, Color(0xFF524EC2)) { perform(SessionMenuItem.ARCHIVE) }
+            }
+            Box(Modifier.offset { IntOffset(drag.roundToInt(), 0) }) { content() }
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Delete Chat?") },
+        text = { Text(title) }, dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { confirm = false; onAction(SessionMenuItem.DELETE) }) { Text("Delete", color = HQColors.red) } })
+}
+
+@Composable
+private fun SwipeButton(width: Dp, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, color: Color, onClick: () -> Unit) {
+    Column(Modifier.width(width).padding(horizontal = 2.dp).clip(CircleShape).background(color).tap(onClick = onClick)
+        .heightIn(min = 52.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Text(label, style = HQType.caption2, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** The Other Apps row: chats from messaging platforms and background runs, opened on their own page. */

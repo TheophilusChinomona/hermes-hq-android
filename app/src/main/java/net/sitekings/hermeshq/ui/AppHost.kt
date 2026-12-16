@@ -387,6 +387,7 @@ private fun SignedIn(model: AppModel) {
                 3 -> if (kanbanTab) net.sitekings.hermeshq.pages.kanban.KanbanScreen(model, openChat)
                      else net.sitekings.hermeshq.pages.artifacts.ArtifactsScreen(model, openChat)
                 else -> when (morePage) {
+                    "edit-tabs" -> net.sitekings.hermeshq.settings.TabOrderPage(model) { morePage = null }
                     "settings" -> net.sitekings.hermeshq.settings.SettingsScreen(
                         model, net.sitekings.hermeshq.settings.SettingsHooks(
                             openRoute = { morePage = it },

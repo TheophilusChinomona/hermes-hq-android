@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
@@ -79,8 +80,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import net.sitekings.hermeshq.AppModel
-import net.sitekings.hermeshq.actions.ref
-import net.sitekings.hermeshq.actions.setSessionUnread
+import net.sitekings.hermeshq.actions.SessionMenuItem
 import net.sitekings.hermeshq.model.BOT_CHAT_TITLE
 import net.sitekings.hermeshq.model.Head
 import net.sitekings.hermeshq.model.RosterRules
@@ -122,12 +122,13 @@ import net.sitekings.hermeshq.ui.kit.HQType
 import net.sitekings.hermeshq.ui.kit.LargeTitleHeader
 import net.sitekings.hermeshq.ui.kit.glass
 import net.sitekings.hermeshq.ui.kit.listCapsule
-import net.sitekings.hermeshq.ui.kit.listPanel
+import net.sitekings.hermeshq.ui.kit.workspaceCard
+import net.sitekings.hermeshq.ui.kit.WorkspaceCardPart as SessionCardPart
 import net.sitekings.hermeshq.ui.kit.ListActions
 import net.sitekings.hermeshq.ui.kit.tap
 import net.sitekings.hermeshq.ui.menus.LocalActionUi
 import net.sitekings.hermeshq.ui.menus.SessionRowMenu
-import net.sitekings.hermeshq.ui.menus.archive
+
 
 /** Where the Sessions tab is: its list, a project's page, the Other Apps page. */
 sealed class SessionsPlace {
@@ -326,8 +327,8 @@ fun SessionsTab(
                         SearchField(query, ::searchFor, pageName?.let { "Search $it" } ?: botFilter?.let { "Search ${botNames[it] ?: it}’s chats" } ?: "Search all chats",
                             autoFocus = initialSearch == null)
                     }
-                    Text("Cancel", style = HQType.body, color = HQColors.tintText,
-                        modifier = Modifier.padding(end = 16.dp).tap { endSearch() })
+                    GlassCircleButton(Icons.Rounded.Close, "Cancel", onClick = { endSearch() })
+                    Spacer(Modifier.width(16.dp))
                 }
             } else if (p is SessionsPlace.Project) {
                 // A project's page (owner's screenshot): "‹ Projects" and the same Filter, Search and Compose capsule.
@@ -361,6 +362,9 @@ fun SessionsTab(
                         }
                     }
                 }
+            }
+        }
+        if (place == SessionsPlace.List) {
                 ControlsRow(
                     pills = prefs.pills, showPills = !noProjects, bots = bots, botFilter = botFilter, counts = counts, chip = chip,
                     onPills = {
@@ -375,14 +379,13 @@ fun SessionsTab(
                         center.setPrefs(next.prefs)
                     }
                 }
-            }
         }
 
         val loading = state.loading && state.rows.isEmpty()
         when {
             loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { net.sitekings.hermeshq.ui.kit.ActivitySpinner() }
             state.rows.isEmpty() && state.error != null -> ErrorState(state.error!!) { model.refreshSessions() }
-            searchesHere -> SearchResults(
+            searchesHere && query.isNotBlank() -> SearchResults(
                 query = query,
                 local = liveItems.filter { (botFilter == null || it.profile == botFilter) && inPage(it.cwd, it.profile) && SessionSearch.localMatch(it, query) },
                 search = if (place is SessionsPlace.Project) search.copy(hits = search.hits.filter { h ->
@@ -414,10 +417,8 @@ fun SessionsTab(
                     val detail = prefs.shownDetail
                     val showBot = botFilter == null && bots.size > 1
                     val byProject = prefs.groupBy == SessionGroupBy.PROJECT || place is SessionsPlace.Project
-                    val rootList = place == SessionsPlace.List
-                    val listModifier = if (rootList) Modifier.listPanel() else Modifier.fillMaxSize()
-                    LazyColumn(listModifier.testTag("sessions.list"), state = sessionsList,
-                        contentPadding = PaddingValues(bottom = if (rootList) 10.dp else TabBarClearance)) {
+                    LazyColumn(Modifier.fillMaxSize().testTag("sessions.list"), state = sessionsList,
+                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = TabBarClearance)) {
                         // The list keeps its first visible row in place; this fixed top row keeps a list at the top at
                         // the top when Needs You or Working appears above Pinned.
                         item("top") { Spacer(Modifier.fillMaxWidth().height(1.dp)) }
@@ -466,17 +467,17 @@ fun SessionsTab(
                                 model, row,
                                 onMove = if (noProjects) null else ({ moveFor = row }),
                                 onInfo = { infoFor = row },
-                            ) { openMenu ->
+                            ) { openMenu, perform ->
                                 SwipeRow(
-                                    it,
-                                    onToggleRead = { ui.run(if (row.unread) "Couldn’t Mark as Read" else "Couldn’t Mark as Unread") { model.setSessionUnread(row.ref, !row.unread) } },
-                                    onArchive = {
-                                        if (row.archived) ui.run("Couldn’t Unarchive Chat") { center.unarchive(row) } else archive(model, ui, row)
+                                    row.unread, row.pinned, row.archived, row.displayTitle, onMore = openMenu,
+                                    onAction = { action ->
+                                        if (action == SessionMenuItem.ARCHIVE && row.archived) ui.run("Couldn’t Unarchive Chat") { center.unarchive(row) }
+                                        else perform(action)
                                     },
                                 ) {
                                     val rowPr = pullRequests[net.sitekings.hermeshq.sessions.PullRequests.key(it.profile, it.id)]?.takeIf { _ -> center.isCoding(it.cwd, it.profile) }
                                     SessionRowLine(it, head, botName, projectName, detail, prefs.botFaces || !prefs.recentRows, onClick = { open(it) }, onLongClick = openMenu,
-                                        rowColor = if (rootList) androidx.compose.ui.graphics.Color.Transparent else androidx.compose.material3.MaterialTheme.colorScheme.background,
+                                        rowColor = Color.Transparent,
                                         pr = rowPr, onPr = rowPr?.takeIf { p -> p.drawsMark }?.let { { prCard = row to net.sitekings.hermeshq.sessions.PullRequestCard.Focus.Lead } })
                                 }
                             }
@@ -630,46 +631,63 @@ private fun LazyListScope.sessionGroups(
     page: PageControls,
     row: @Composable (SessionItem) -> Unit,
 ) {
+    val lastProject = groups.lastOrNull { SessionListPipeline.isProject(it.id) }?.id
     var projectsHeader = false
     for (g in groups) {
         when {
             g.id == SessionListPipeline.otherAppsId -> item("g-" + g.id) {
-                OtherAppsLine(g.total, g.platforms.joinToString(", ") { ChatSource.folderLabel(it) }, g.waiting, onOtherApps)
+                SessionCardPart(true, true) { OtherAppsLine(g.total, g.platforms.joinToString(", ") { ChatSource.folderLabel(it) }, g.waiting, onOtherApps) }
             }
-            g.id == SessionListPipeline.pageId -> item("g-page") { ProjectPageHeader(g, names, colors, emojis, page) { onNewInProject(g.pageKey ?: SessionProjects.homeKey) } }
+            g.id == SessionListPipeline.pageId -> item("g-page") {
+                Box(Modifier.fillMaxWidth().padding(top = 10.dp).workspaceCard()) {
+                    ProjectPageHeader(g, names, colors, emojis, page) { onNewInProject(g.pageKey ?: SessionProjects.homeKey) }
+                }
+            }
             SessionListPipeline.isProject(g.id) && place == SessionsPlace.List -> {
                 val key = SessionListPipeline.projectKey(g.id) ?: continue
                 val home = key == SessionProjects.homeKey
+                val startsCard = !projectsHeader && !directory && home
                 if (!projectsHeader) {
                     projectsHeader = true
                     val count = if (directory) groups.count { SessionListPipeline.isProject(it.id) } else null
                     if (directory || !home) item("h-projects") {
-                        ProjectsCaption(count, if (directory) "Edit" else "See All", if (directory) onEdit else onSeeAll,
-                            onCreate = if (directory) onCreateProject else null)
+                        SessionCardPart(true, false) {
+                            ProjectsCaption(count, if (directory) "Edit" else "See All", if (directory) onEdit else onSeeAll,
+                                onCreate = if (directory) onCreateProject else null)
+                        }
                     }
                 }
                 item("g-" + g.id) {
-                    ProjectDirectoryRow(
-                        key = key, title = if (home) SessionProjects.homeLabel else projectLabel(key, names),
-                        home = home, color = colors[key], status = ProjectRowWords.status(g), state = g.digestState,
-                        preview = ProjectRowWords.preview(g, home),
-                        favorite = g.favorite, onClick = { onProject(key) }, onNewChat = { onNewInProject(key) }, emoji = emojis[key], working = g.busy > 0,
-                    )
+                    SessionCardPart(startsCard, g.id == lastProject) {
+                        ProjectDirectoryRow(
+                            key = key, title = if (home) SessionProjects.homeLabel else projectLabel(key, names),
+                            home = home, color = colors[key], status = ProjectRowWords.status(g), state = g.digestState,
+                            preview = ProjectRowWords.preview(g, home),
+                            favorite = g.favorite, onClick = { onProject(key) }, onNewChat = { onNewInProject(key) }, emoji = emojis[key], working = g.busy > 0,
+                        )
+                    }
                 }
             }
-            g.title.isEmpty() -> items(g.sessions, key = { "r-" + g.id + "/" + SessionListPipeline.key(it) }) { row(it) }
+            g.title.isEmpty() -> itemsIndexed(g.sessions, key = { _, s -> "r-" + g.id + "/" + SessionListPipeline.key(s) }) { i, s ->
+                SessionCardPart(i == 0, i == g.sessions.lastIndex) { row(s) }
+            }
             else -> {
                 val folds = SessionListPipeline.folds(g) || g.source != null
+                val footer = g.more > 0 || g.expanded
                 item("g-" + g.id) {
-                    GroupHeader(g.title, g.total, if (folds) !g.collapsed else null, working = g.title == "Working" && g.sessions.isNotEmpty(),
-                        onClick = if (folds) ({ onToggle(g) }) else null)
+                    SessionCardPart(true, g.sessions.isEmpty() && !footer) {
+                        GroupHeader(g.title, g.total, if (folds) !g.collapsed else null, working = g.title == "Working" && g.sessions.isNotEmpty(),
+                            onClick = if (folds) ({ onToggle(g) }) else null)
+                    }
                 }
-                items(g.sessions, key = { "r-" + g.id + "/" + SessionListPipeline.key(it) }) { row(it) }
-                if (g.more > 0 || g.expanded) item("m-" + g.id) {
-                    Text(
-                        SessionRowWords.showMoreLabel(g.more), style = HQType.subheadline, color = HQColors.tintText,
-                        modifier = Modifier.fillMaxWidth().tap { onMore(g) }.padding(start = 60.dp, top = 8.dp, bottom = 8.dp),
-                    )
+                itemsIndexed(g.sessions, key = { _, s -> "r-" + g.id + "/" + SessionListPipeline.key(s) }) { i, s ->
+                    SessionCardPart(false, i == g.sessions.lastIndex && !footer) { row(s) }
+                }
+                if (footer) item("m-" + g.id) {
+                    SessionCardPart(false, true) {
+                        Text(SessionRowWords.showMoreLabel(g.more), style = HQType.subheadline, color = HQColors.tintText,
+                            modifier = Modifier.fillMaxWidth().tap { onMore(g) }.padding(start = 60.dp, top = 8.dp, bottom = 8.dp))
+                    }
                 }
             }
         }

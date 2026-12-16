@@ -12,6 +12,9 @@ version section, then run `tools/publish-update.sh`.
 
 - Settings, Appearance and Chat use inset cards, illustrated rows and selectable reply previews.
 - Find Android notification channels, sound previews and device permissions in grouped cards, and open Status & Maintenance from either gateway entry point.
+- Organise More into smaller groups, switch gateways from its header and open Edit Tabs directly beside search.
+- Give each gateway its own collapsible Bots card and show activity beside running chats under a bot.
+- Browse Sessions and Projects in grouped cards. Swipe a chat to reveal Read/Unread and Pin, or More, Delete and Archive. Swiping alone no longer changes a chat.
 
 ## [0.4.27] - 2026-12-14
 
