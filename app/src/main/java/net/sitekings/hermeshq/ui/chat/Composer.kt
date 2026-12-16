@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -103,6 +104,7 @@ fun ChatComposer(
     onCommands: () -> Unit = {},
     modelPill: String = "",
     onModel: () -> Unit = {},
+    attachmentTray: (@Composable () -> Unit)? = null,
 ) {
     val slots = LocalChatSlots.current
     val query = if (state.editingQueued == null && state.editingMessage == null && state.cardStrip == null) {
@@ -144,7 +146,7 @@ fun ChatComposer(
             state.editingMessage != null -> "Editing Message"
             else -> null
         }
-        Column(Modifier.fillMaxWidth().composerCapsule().padding(4.dp)) {
+        ComposerSurface(attachmentTray) {
             if (threadFrom != null && banner == null) ThreadBanner(threadFrom, onCancelThread, hasAttachments)
             if (banner != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(banner, style = HQType.footnote.copy(fontWeight = FontWeight.SemiBold), color = HQColors.tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -219,6 +221,19 @@ fun ChatComposer(
                 Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
             }
         }
+    }
+}
+
+/** One raised composer surface: staged media and the editable row share the same capsule and IME movement. */
+@Composable
+internal fun ComposerSurface(
+    attachmentTray: (@Composable () -> Unit)?,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxWidth().composerCapsule().padding(4.dp)) {
+        attachmentTray?.invoke()
+        content()
     }
 }
 

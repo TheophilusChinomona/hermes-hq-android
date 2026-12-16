@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -435,7 +436,11 @@ fun ChatScreen(
         net.sitekings.hermeshq.ui.menus.LocalOpenChat provides { id -> onOpenChat(id, "New Chat") },
         net.sitekings.hermeshq.ui.voice.LocalChatVoice provides voice, // [voice] LocalChatVoice
         net.sitekings.hermeshq.ui.chat.cards.LocalCards provides cards) {
-    ChatViewport(Modifier.fillMaxSize().imePadding(), transcript = {
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+    // On short IME viewports let media scroll with the queue and approval cards, not the input.
+    val dockMedia = maxHeight < 360.dp
+    val stagedMedia: @Composable () -> Unit = { media?.let { AttachmentTray(it, tray) } }
+    ChatViewport(Modifier.fillMaxSize(), transcript = {
         if (sheets.finding) FindBar(findQuery, { findQuery = it; findIndex = 0 }, net.sitekings.hermeshq.chat.ChatFind.countText(findIndex.takeIf { matches.isNotEmpty() }, matches.size, findQuery, state.olderAvailable), matches.size,
             onPrev = { if (matches.isNotEmpty()) findIndex = (findIndex + 1) % matches.size },
             onNext = { if (matches.isNotEmpty()) findIndex = (findIndex - 1 + matches.size) % matches.size },
@@ -513,7 +518,7 @@ fun ChatScreen(
                 is Ask.Value -> ValueSheet(ask) { v -> requests?.answerValue(ask, v) }
             }
         }
-        media?.let { AttachmentTray(it, tray) }
+        if (dockMedia) stagedMedia()
         net.sitekings.hermeshq.ui.voice.VoiceAboveComposer(voice) // [voice] notices, Read Aloud strip, memo drafts
     }, composer = {
         net.sitekings.hermeshq.ui.voice.VoiceComposerFrame(voice) { // [voice] Talk bar, memo/dictation rows, held memo
@@ -533,9 +538,11 @@ fun ChatScreen(
             },
             style = composerStyle, threadFrom = sheets.threadFrom, onCancelThread = { sheets.threadFrom = null },
             onCommands = { sheets.commands = true }, modelPill = state.model.pill, onModel = { sheets.models = true },
+            attachmentTray = if (dockMedia) null else stagedMedia,
         )
         } // [/voice]
     })
+    }
 
     if (sheets.usage) net.sitekings.hermeshq.ui.chat.UsageLimitsSheet(chat) { sheets.usage = false }
     if (sheets.prices) net.sitekings.hermeshq.ui.chat.ModelPricesSheet(chat) { sheets.prices = false }

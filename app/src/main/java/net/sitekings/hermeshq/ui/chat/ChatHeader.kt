@@ -115,7 +115,7 @@ fun ChatHeader(
             },
             more = { key(sheets) { more() } },
         )
-        if (!status.isNullOrBlank()) {
+        if (!status.isNullOrBlank() && status.trim() != title.trim()) {
             Spacer(Modifier.height(4.dp))
             Text(
                 status, style = HQType.footnote, color = statusColor, maxLines = 1, overflow = TextOverflow.Ellipsis,

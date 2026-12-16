@@ -6,6 +6,11 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
@@ -94,6 +99,24 @@ class AttachmentPickerTest {
             center.remove(id)
             center.retry(id)
             org.junit.Assert.assertTrue(center.tray("atlas/demo").value.isEmpty())
+        } finally { gate.countDown() }
+    }
+
+    @Test fun removalTargetFitsTheTrayAndAcceptsAnEdgeTap() {
+        val http = GatewayHttp(DemoGateway.account(), onAccountChanged = {}, onRejected = {})
+        val center = AttachmentCenter(rule.activity, GatewayConnection(http, scope, defaultProfile = { "default" }), scope)
+        val media = ChatMediaContext(center, "atlas", "demo", "atlas/demo")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        try {
+            center.add(media.chatKey, media.profile, listOf(Unit), AttachmentKind.IMAGE) { _, _ ->
+                gate.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                throw AttachmentPrepareError.unreadablePhoto
+            }
+            rule.setContent { HermesTheme { AttachmentTray(media, rememberTray(media)) } }
+            rule.onNodeWithContentDescription("Remove attachment")
+                .assertWidthIsAtLeast(44.dp).assertHeightIsAtLeast(44.dp)
+                .performTouchInput { click(androidx.compose.ui.geometry.Offset(width - 2f, 2f)) }
+            rule.waitUntil(5000) { center.tray(media.chatKey).value.isEmpty() }
         } finally { gate.countDown() }
     }
 
