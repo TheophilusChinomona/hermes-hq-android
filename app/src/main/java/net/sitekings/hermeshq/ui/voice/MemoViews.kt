@@ -253,18 +253,15 @@ private fun SendCircle(onClick: () -> Unit) {
 internal fun LockedRow(ui: MemoController.Ui) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundControl("Delete", Color.Transparent, { Icon(Icons.Rounded.Delete, null, tint = RecordRed) }) { MemoController.input(MemoInput.Delete) }
-        Row(
-            Modifier.weight(1f).height(40.dp).padding(horizontal = 6.dp).clip(CircleShape).background(HQColors.fill3).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val pulse by rememberInfiniteTransition(label = "dot").animateFloat(1f, 0.3f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
-            Box(Modifier.size(8.dp).clip(CircleShape).background(RecordRed.copy(alpha = pulse)))
-            Spacer(Modifier.width(8.dp))
-            LiveWave(ui.levels, Modifier.weight(1f).height(24.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(MemoPolicy.length(ui.gesture.seconds), style = HQType.subheadline, color = HQColors.label)
-        }
-        RoundControl("Stop Recording", HQColors.fill3, { Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(RecordRed)) }) {
+        Spacer(Modifier.width(4.dp))
+        val pulse by rememberInfiniteTransition(label = "dot").animateFloat(1f, 0.3f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
+        Box(Modifier.size(7.dp).clip(CircleShape).background(RecordRed.copy(alpha = pulse)))
+        Spacer(Modifier.width(8.dp))
+        Text(MemoPolicy.length(ui.gesture.seconds), style = HQType.subheadline, color = HQColors.label)
+        Spacer(Modifier.width(10.dp))
+        LiveWave(ui.levels, Modifier.weight(1f).height(24.dp))
+        Spacer(Modifier.width(8.dp))
+        RoundControl("Stop Recording", HQColors.red, { Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).background(Color.White)) }) {
             MemoController.input(MemoInput.Stop)
         }
         Spacer(Modifier.width(6.dp))

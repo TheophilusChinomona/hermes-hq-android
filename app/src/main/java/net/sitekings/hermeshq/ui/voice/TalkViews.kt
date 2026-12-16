@@ -18,12 +18,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -188,27 +193,33 @@ fun introRows(name: String, info: Boolean, sendOnRelease: Boolean): List<IntroRo
 
 @Composable
 fun TalkIntroContent(name: String, info: Boolean, sendOnRelease: Boolean, onStart: () -> Unit, onLater: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).navigationBarsPadding()) {
+    Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()
+        .verticalScroll(rememberScrollState())) {
         Text(if (info) "How Voice Works" else "Talk with $name", style = HQType.title2, color = HQColors.label,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-        introRows(name, info, sendOnRelease).forEach { r ->
-            Row(Modifier.padding(vertical = 8.dp)) {
-                Icon(r.icon, null, tint = HQColors.tint, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(r.title, style = HQType.headline, color = HQColors.label)
-                    Text(r.body, style = HQType.subheadline, color = HQColors.label2)
+            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp), textAlign = TextAlign.Center)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(HQColors.fill).padding(horizontal = 16.dp, vertical = 10.dp)) {
+            introRows(name, info, sendOnRelease).forEach { r ->
+                Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 68.dp).padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(HQColors.fill3), Alignment.Center) {
+                        Icon(r.icon, null, tint = HQColors.tint, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(r.title, style = HQType.headline, color = HQColors.label)
+                        Text(r.body, style = HQType.subheadline, color = HQColors.label2)
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         if (info) {
-            Button(onClick = onLater, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("Done") }
+            Button(onClick = onLater, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp)) { Text("Done") }
         } else {
-            Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("Start Talking") }
-            TextButton(onClick = onLater, modifier = Modifier.fillMaxWidth()) { Text("Not Now") }
+            Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(25.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = HQColors.tint)) { Text("Start Talking") }
+            TextButton(onClick = onLater, modifier = Modifier.fillMaxWidth().height(42.dp)) { Text("Not Now") }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -239,14 +250,14 @@ fun TalkBar(ui: Talk.Ui) {
             )
         }
         Row(
-            Modifier.fillMaxWidth().height(56.dp).glass(CircleShape, 8.dp).padding(start = 16.dp, end = 6.dp),
+            Modifier.fillMaxWidth().height(50.dp).glass(CircleShape, 6.dp).padding(start = 4.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TalkVisual(view.visual, ui.level, Modifier.size(26.dp, 22.dp))
-            Spacer(Modifier.width(10.dp))
+            TalkVisual(view.visual, ui.level, Modifier.size(20.dp, 16.dp))
+            Spacer(Modifier.width(6.dp))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                Text(TalkDockState.barStatus(view, ui.firstHint), style = HQType.callout, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(TalkDockState.barDetail(ui.name, TalkDockState.formatElapsed(ui.elapsed)), style = HQType.footnote, color = HQColors.label2, maxLines = 1)
+                Text(TalkDockState.barStatus(view, ui.firstHint), style = HQType.footnote, color = HQColors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(TalkDockState.barDetail(ui.name, TalkDockState.formatElapsed(ui.elapsed)), style = HQType.caption2, color = HQColors.label2, maxLines = 1)
             }
             val external = TalkDockState.routeIsExternal(ui.route.kind)
             BarIcon(
@@ -259,12 +270,12 @@ fun TalkBar(ui: Talk.Ui) {
                 if (controls.centerIsInterrupt) Icons.Rounded.PanTool else if (view.center == TalkDockView.Center.STOP) Icons.Rounded.Stop else Icons.Rounded.Check,
                 controls.centerLabel, HQColors.label,
             ) { if (view.center == TalkDockView.Center.SEND_NOW) Talk.sendNow() else Talk.stopOrInterrupt() }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             Box(
-                Modifier.height(40.dp).clip(CircleShape).background(HQColors.tint).tap { Talk.end() }.padding(horizontal = 18.dp)
+                Modifier.height(34.dp).clip(CircleShape).background(HQColors.tint).tap { Talk.end() }.padding(horizontal = 15.dp)
                     .semantics { contentDescription = "End Voice Conversation" },
                 Alignment.Center,
-            ) { Text("End", style = HQType.headline, color = Color.White) }
+            ) { Text("End", style = HQType.subheadline, color = Color.White) }
         }
     }
 }
