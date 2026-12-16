@@ -35,6 +35,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import net.sitekings.hermeshq.ui.kit.GlassCircleButton
+import net.sitekings.hermeshq.ui.kit.listPanelColor
+import net.sitekings.hermeshq.ui.kit.glass
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -141,13 +152,16 @@ fun KanbanScreen(model: AppModel, openChat: (storedId: String, profile: String, 
 @Composable
 private fun NoticeBar(n: KanbanNotice, modifier: Modifier, dismiss: () -> Unit) {
     Row(
-        modifier.padding(16.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.inverseSurface)
+        modifier.padding(bottom = net.sitekings.hermeshq.ui.TabBarClearance).padding(horizontal = 16.dp).glass(RoundedCornerShape(22.dp))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(n.text, color = MaterialTheme.colorScheme.inverseOnSurface, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
+        Column(Modifier.weight(1f)) {
+            Text(n.text.substringBefore(". Archived tasks"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            if (n.text.startsWith("Archived. ")) Text(n.text.removePrefix("Archived. "), fontSize = 13.sp)
+        }
         if (n.action != null && n.run != null) {
-            TextButton(onClick = { dismiss(); n.run.invoke() }) { Text(n.action, color = MaterialTheme.colorScheme.inversePrimary) }
+            TextButton(onClick = { dismiss(); n.run.invoke() }) { Text(n.action, color = MaterialTheme.colorScheme.primary) }
         }
     }
 }
@@ -196,6 +210,10 @@ private fun KanbanBoardPage(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf(false) }
+    fun closeSearch() { searching = false; query = "" }
+    BackHandler(searching) { closeSearch() }
     var refreshing by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<KanbanTask?>(null) }
@@ -239,25 +257,41 @@ private fun KanbanBoardPage(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Kanban", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(list)) {
+    BackHandler(managing) { managing = false }
+    if (managing) {
+        ManageBoards(state, allowDelete = model.connection?.http?.isDemo == false, back = { managing = false }, select = {
+            store.choose(it.slug)
+            managing = false
+            closeSearch()
+        }, rename = { renaming = it }, delete = { deletingBoard = it })
+    } else Column(Modifier.fillMaxSize().imePadding()) {
+        if (searching) {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SearchField(query, { query = it }, "Search Tasks", autoFocus = true) }
+                GlassCircleButton(Icons.Rounded.Close, "Close search", onClick = ::closeSearch)
+            }
+        } else net.sitekings.hermeshq.ui.kit.LargeTitleHeader("Kanban", collapsed = net.sitekings.hermeshq.ui.kit.rememberTitleCollapsed(list),
+            subtitle = if (model.accounts.collectAsState().value.size > 1) ({ net.sitekings.hermeshq.ui.GatewaySubtitle(model) }) else null) {
             net.sitekings.hermeshq.ui.kit.GlassActions(
                 androidx.compose.material.icons.Icons.Outlined.Info to ("About Kanban" to { showHelp = true }),
+                Icons.Rounded.Search to ("Search Tasks" to { searching = true }),
                 androidx.compose.material.icons.Icons.Rounded.Add to ("New Task" to { newTask(if (status == "ready") "ready" else "triage") }),
             )
         }
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            BoardPicker(state, store, onRename = { renaming = it }, onDelete = { deletingBoard = it }, onPick = { query = "" })
-        }
-        SearchField(query, { query = it }, "Search tasks")
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(order, key = { it }) { s ->
-                StatusChip(s, counts[s] ?: 0, selected = s == status) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    store.chooseStatus(s)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(26.dp)).background(listPanelColor().copy(alpha = 0.84f)).padding(vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                BoardPicker(state, store, onRename = { renaming = it }, manage = { managing = true }, onPick = { query = "" })
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(order, key = { it }) { s ->
+                    StatusChip(s, counts[s] ?: 0, selected = s == status) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        store.chooseStatus(s)
+                    }
                 }
             }
         }
@@ -280,12 +314,14 @@ private fun KanbanBoardPage(
                         item(key = "h-$heading-${rows.first().id}") {
                             Text(
                                 heading, fontSize = 13.sp, color = LocalChatColors.current.secondaryText,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 12.dp)
+                                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                                    .background(listPanelColor().copy(alpha = 0.84f)).padding(start = 20.dp, top = 14.dp, bottom = 4.dp),
                             )
                         }
-                        items(rows, key = { it.id }) { t ->
+                        itemsIndexed(rows, key = { _, task -> "${state.effectiveSlug}:${task.id}" }) { index, t ->
                             TaskRow(
-                                model, t, state, fallbackName,
+                                model, t, state, fallbackName, last = index == rows.lastIndex,
                                 open = { openTask(t.id) },
                                 move = { to -> write(t, "move") { move(t, to) } },
                                 assign = { p -> write(t, "assign") { assign(t, p) } },
@@ -334,7 +370,7 @@ private fun BoardPicker(
     state: KanbanStore.State,
     store: KanbanStore,
     onRename: (KanbanBoardMeta) -> Unit,
-    onDelete: (KanbanBoardMeta) -> Unit,
+    manage: () -> Unit,
     onPick: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -361,8 +397,43 @@ private fun BoardPicker(
             if (current != null) {
                 HQMenuDivider()
                 HQMenuItem("Rename Board…", Icons.Outlined.Edit) { open = false; onRename(current) }
-                if (KanbanModel.canDelete(current.slug)) {
-                    HQMenuItem("Delete Board…", Icons.Outlined.Delete, destructive = true) { open = false; onDelete(current) }
+            }
+            HQMenuItem("Manage Boards…", Icons.AutoMirrored.Outlined.DriveFileMove) { open = false; manage() }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ManageBoards(
+    state: KanbanStore.State, allowDelete: Boolean, back: () -> Unit, select: (KanbanBoardMeta) -> Unit,
+    rename: (KanbanBoardMeta) -> Unit, delete: (KanbanBoardMeta) -> Unit,
+) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            GlassCircleButton(Icons.Rounded.Close, "Close boards", onClick = back)
+            Text("Boards", fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center))
+        }
+        LazyColumn(contentPadding = PaddingValues(bottom = net.sitekings.hermeshq.ui.TabBarClearance)) {
+            items(state.boards?.boards.orEmpty(), key = { it.slug }) { meta ->
+                var open by remember { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(22.dp))
+                    .background(listPanelColor()).combinedClickable(onClick = { select(meta) }, onLongClick = { open = true })
+                    .padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(KanbanModel.boardTitle(meta.slug, meta.name), fontWeight = FontWeight.Medium)
+                        meta.total?.let { Text(if (it == 1) "1 task" else "$it tasks", color = LocalChatColors.current.secondaryText, fontSize = 13.sp) }
+                    }
+                    if (state.effectiveSlug == meta.slug) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
+                    Box {
+                        androidx.compose.material3.IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreHoriz, "Board actions") }
+                        HQMenu(open, { open = false }) {
+                            HQMenuItem("Rename Board…", Icons.Outlined.Edit) { open = false; rename(meta) }
+                            if (allowDelete && KanbanModel.canDelete(meta.slug)) HQMenuItem("Delete Board…", Icons.Outlined.Delete, destructive = true) {
+                                open = false; delete(meta)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -403,6 +474,7 @@ private fun TaskRow(
     task: KanbanTask,
     state: KanbanStore.State,
     fallbackName: String,
+    last: Boolean,
     open: () -> Unit,
     move: (String) -> Unit,
     assign: (String) -> Unit,
@@ -415,30 +487,44 @@ private fun TaskRow(
     val who = task.assignee?.let { model.ownerName(it) } ?: ""
     val bits = KanbanModel.rowMeta(task, who, fallbackName)
     val head = task.assignee ?: state.fallback.takeIf { task.status == "ready" && it.isNotEmpty() }
-    Box {
-        Row(
-            Modifier.fillMaxWidth()
-                .combinedClickable(onClick = open, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = RowMenu.MAIN })
-                .padding(horizontal = 16.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            AssigneeHead(model, head, 32.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(task.title, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(
-                    buildAnnotatedString {
-                        bits.forEachIndexed { i, bit ->
-                            if (i > 0) append(" · ")
-                            if (bit.alert) withStyle(SpanStyle(color = colors.danger, fontWeight = FontWeight.SemiBold)) { append(bit.text) }
-                            else append(bit.text)
+    val radius = if (last) 26.dp else 0.dp
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+        .clip(RoundedCornerShape(bottomStart = radius, bottomEnd = radius))
+        .background(listPanelColor().copy(alpha = 0.84f))) {
+        TaskSwipe(task.status, move, { menu = RowMenu.MAIN }, archive, delete) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .combinedClickable(onClick = open, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = RowMenu.MAIN })
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                AssigneeHead(model, head, 32.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(task.title, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        buildAnnotatedString {
+                            (if (task.status == "done") bits.take(1) else bits).forEachIndexed { i, bit ->
+                                if (i > 0) append(" · ")
+                                if (bit.alert) withStyle(SpanStyle(color = colors.danger, fontWeight = FontWeight.SemiBold)) { append(bit.text) }
+                                else append(bit.text)
+                            }
+                        },
+                        fontSize = 13.sp, color = colors.secondaryText,
+                    )
+                }
+                if (task.status == "done") {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.CheckCircle, "Done", tint = Color(0xFF34C759), modifier = Modifier.size(14.dp))
+                            Text(KanbanModel.shortAge(task.completedAt ?: task.createdAt), fontSize = 12.sp, color = colors.secondaryText, modifier = Modifier.padding(start = 4.dp))
                         }
-                    },
-                    fontSize = 13.sp, color = colors.secondaryText,
-                )
+                        task.commentCount?.takeIf { it > 0 }?.let { Text(if (it == 1) "1 comment" else "$it comments", color = colors.secondaryText, fontSize = 12.sp) }
+                    }
+                }
             }
-            TextButton(onClick = { menu = RowMenu.MAIN }) { Text("⋯", fontSize = 18.sp) }
         }
+        if (!last) HorizontalDivider(Modifier.padding(start = 62.dp), thickness = 0.5.dp)
         HQMenu(expanded = menu != null, onDismissRequest = { menu = null }, title = task.title) {
             KanbanModel.quickMove(task.status)?.takeIf { !KanbanModel.isLocked(it.first) }?.let { (to, label) ->
                 HQMenuItem(label, Icons.Outlined.CheckCircle) { menu = null; move(to) }
@@ -456,14 +542,17 @@ private fun TaskRow(
                         menu = null; if (p.name != task.assignee) assign(p.name)
                     }
                 }
-                if (state.profiles.isEmpty()) HQMenuItem("No bots listed yet", enabled = false) { menu = null }
+                HQMenuDivider()
+                HQMenuItem("No One", checked = task.assignee == null) {
+                    menu = null
+                    if (task.assignee != null) assign("")
+                }
             }
             HQMenuDivider()
             if (task.status == "done") HQMenuItem("Archive", Icons.Outlined.Archive) { menu = null; archive() }
-            HQMenuItem("Delete", Icons.Outlined.Delete, destructive = true) { menu = null; delete() }
+            HQMenuItem("Delete Task…", Icons.Outlined.Delete, destructive = true) { menu = null; delete() }
         }
     }
-    HorizontalDivider(Modifier.padding(start = 62.dp), thickness = 0.5.dp)
 }
 
 @Composable
