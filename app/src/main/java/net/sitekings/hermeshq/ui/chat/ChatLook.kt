@@ -1,6 +1,6 @@
 package net.sitekings.hermeshq.ui.chat
 
-import androidx.compose.animation.core.animateFloat
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -411,43 +411,52 @@ fun driveFlame(tint: Color, t: Float): Color {
  * nothing (the slider's own track). Still while decorations stand still (Power Saver).
  */
 @Composable
-fun ThinkingDriveFill(drive: net.sitekings.hermeshq.settings.ThinkingDrive, fraction: Float, still: Boolean, modifier: Modifier = Modifier) {
+internal fun ThinkingDriveFill(drive: net.sitekings.hermeshq.settings.ThinkingDrive, fraction: Float, still: Boolean, pulse: DrivePulse, modifier: Modifier = Modifier) {
     if (drive == net.sitekings.hermeshq.settings.ThinkingDrive.CALM) return
     val tint = HQColors.tint
-    val phase = if (still) 0f else {
-        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "drive")
-        t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.LinearEasing)), label = "phase").value
-    }
     Canvas(modifier) {
-        val trackH = 6.dp.toPx()
-        val inset = 10.dp.toPx()
+        val phase = if (still) 0f else pulse.phase
+        val energy = if (still) 0f else pulse.strength
+        val trackH = 15.dp.toPx()
+        val inset = 16.dp.toPx()
+        if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) {
+            drawContext.canvas.scale(-1f, 1f)
+            drawContext.canvas.translate(-size.width, 0f)
+        }
         val y = size.height / 2
         val end = inset + (size.width - 2 * inset) * fraction.coerceIn(0f, 1f)
-        if (end <= inset) return@Canvas
-        val top = y - trackH / 2
-        if (drive == net.sitekings.hermeshq.settings.ThinkingDrive.AFTERBURNER) {
-            drawRoundRect(
-                Brush.horizontalGradient(listOf(tint, driveFlame(tint, fraction * 0.6f), driveFlame(tint, fraction)), inset, end),
-                Offset(inset, top), androidx.compose.ui.geometry.Size(end - inset, trackH), androidx.compose.ui.geometry.CornerRadius(trackH / 2),
-            )
+        drawLine(Color.Gray.copy(alpha = 0.22f), Offset(inset, y), Offset(size.width - inset, y), trackH, androidx.compose.ui.graphics.StrokeCap.Round)
+        if (end > inset && drive == net.sitekings.hermeshq.settings.ThinkingDrive.AFTERBURNER) {
+            val tip = driveFlame(tint, fraction * energy)
+            drawLine(Brush.horizontalGradient(listOf(driveFlame(tint, fraction * energy * 0.48f), driveFlame(tint, fraction * energy * 0.77f), tip), inset, end),
+                Offset(inset, y), Offset(end, y), trackH, androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = energy * (0.25f + 0.35f * pulse.flare)), Offset(inset, y), Offset(end, y), 4.dp.toPx())
+        } else if (end > inset) {
+            drawLine(tint, Offset(inset, y), Offset(end, y), trackH, androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+        if (energy > 0f && end > inset && drive == net.sitekings.hermeshq.settings.ThinkingDrive.AFTERBURNER) {
             // Heat streams back down the plume.
             val waves = 3 + (fraction * 5).toInt()
             for (i in 0 until waves) {
-                val k = ((i.toFloat() / waves) + phase * (0.6f + fraction)) % 1f
+                val k = ((i.toFloat() / waves) + phase) % 1f
                 val x = end - (end - inset) * k
-                drawCircle(driveFlame(tint, fraction * (1 - k)).copy(alpha = 0.55f * (1 - k)), trackH * (0.5f + fraction * 0.6f) * (1 - k * 0.5f), Offset(x, y))
+                drawLine(Color.White.copy(alpha = 0.82f * energy * (1 - k)), Offset(x, y), Offset((x + 20.dp.toPx()).coerceAtMost(end), y), (2f + 5f * pulse.flare).dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
             }
-        } else {
-            drawRoundRect(tint, Offset(inset, top), androidx.compose.ui.geometry.Size(end - inset, trackH), androidx.compose.ui.geometry.CornerRadius(trackH / 2))
+        } else if (energy > 0f && end > inset) {
             // Stars: dots near Off, streaks higher, lines at the top, pouring into the knob.
             val stars = 4 + (fraction * 10).toInt()
             val len = trackH * (0.4f + fraction * 6f)
             for (i in 0 until stars) {
-                val k = ((i * 0.6180339f) + phase * (0.5f + fraction * 2.5f)) % 1f
+                val k = ((i * 0.6180339f) + phase) % 1f
                 val x = inset + (end - inset) * k
                 val dy = ((i * 0.37f) % 1f - 0.5f) * trackH * 0.8f
-                drawLine(Color(0xFFCCEDFF).copy(alpha = 0.9f), Offset((x - len).coerceAtLeast(inset), y + dy), Offset(x, y + dy), strokeWidth = 1.5.dp.toPx())
+                drawLine(Color(0xFFCCEDFF).copy(alpha = 0.9f * energy), Offset((x - len).coerceAtLeast(inset), y + dy), Offset(x, y + dy), strokeWidth = 1.5.dp.toPx())
             }
+        }
+        val last = net.sitekings.hermeshq.chat.ThinkingLevels.stops.lastIndex
+        for (i in 0..last) {
+            val x = inset + (size.width - 2 * inset) * i / last
+            drawCircle(if (x <= end) Color(0xCC140F22) else Color.Gray, 2.6.dp.toPx(), Offset(x, y))
         }
     }
 }

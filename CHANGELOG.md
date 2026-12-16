@@ -16,6 +16,7 @@ version section, then run `tools/publish-update.sh`.
 - Give each gateway its own collapsible Bots card and show activity beside running chats under a bot.
 - Browse Sessions and Projects in grouped cards. Swipe a chat to reveal Read/Unread and Pin, or More, Delete and Archive. Swiping alone no longer changes a chat.
 - Preview selected attachments inside the chat composer, with larger removal targets, and avoid repeating the chat title in the status pill.
+- Thinking Bar: Afterburner lights the screen with rising embers and Lightspeed sends stars past the sheet. Both pulse faster as you drag up the effort level, respecting motion and haptic settings.
 
 ## [0.4.27] - 2026-12-14
 
